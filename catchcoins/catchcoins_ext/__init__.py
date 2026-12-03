@@ -1,6 +1,11 @@
 import asyncio
+import io
 import logging
+import os
 import random
+import re
+import time
+import unicodedata
 from datetime import datetime, timedelta
 
 import discord
@@ -11,13 +16,23 @@ from django.db.models.signals import post_save
 from django.utils import timezone
 
 from bd_models.models import BallInstance, Player
+from catchcoins.models import Club
 from settings.models import settings
 
 CATCH_REWARD = 1
+
 DAILY_MIN = 10
 DAILY_MAX = 30
 DAILY_COOLDOWN = timedelta(hours=24)
+STREAK_GRACE = timedelta(hours=48)  # claim within this long to keep your streak
+WEEK_BONUS = 10  # extra bonus added for every 7 days of streak
 DAILY_KEY = "catchcoins_last_daily"
+STREAK_KEY = "catchcoins_daily_streak"
+
+GUESS_REWARD = 4
+GUESS_TIME = 60  # seconds a round stays open
+GUESS_COOLDOWN = 10  # seconds before the same person can start another round
+
 UID = "catchcoins_give_coin"
 
 log = logging.getLogger("catchcoins")
@@ -32,6 +47,110 @@ def give_coin(sender, instance, created, **kwargs):
         Player.objects.filter(pk=instance.player_id).update(money=F("money") + CATCH_REWARD)
     except Exception:
         log.exception("Could not give catch reward")
+
+
+def normalise(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def accepted_answers(club: Club) -> set[str]:
+    answers = {normalise(club.name)}
+    for part in re.split(r"[,\n]", club.alternative_names):
+        answers.add(normalise(part))
+    answers.discard("")
+    return answers
+
+
+def read_image(club: Club) -> bytes:
+    with club.image.open("rb") as f:
+        return f.read()
+
+
+class AnswerModal(discord.ui.Modal, title="Which club is this?"):
+    answer = discord.ui.TextInput(label="Club name", placeholder="Type your answer", max_length=100)
+
+    def __init__(self, quiz: "QuizView"):
+        super().__init__()
+        self.quiz = quiz
+
+    async def on_submit(self, interaction: discord.Interaction):
+        quiz = self.quiz
+        user = interaction.user
+
+        if quiz.finished:
+            await interaction.response.send_message("Too late, this round is already over.", ephemeral=True)
+            return
+        if user.id in quiz.wrong_users:
+            await interaction.response.send_message("You already guessed wrong on this one.", ephemeral=True)
+            return
+
+        guess = normalise(self.answer.value)
+        if guess and guess in quiz.answers:
+            quiz.finished = True
+            quiz.stop()
+            await interaction.response.defer()
+            text = f"🎉 {user.mention} got it! It was **{quiz.club.name}**."
+            if settings.currency_name:
+                player, _ = await Player.objects.aget_or_create(discord_id=user.id)
+                await player.add_money(GUESS_REWARD)
+                text += f" +{GUESS_REWARD} {settings.currency_name}"
+            await interaction.followup.send(text)
+            await quiz.close()
+        else:
+            quiz.wrong_users.add(user.id)
+            await interaction.response.send_message("❌ Wrong! You can't guess again on this one.", ephemeral=True)
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception):
+        log.exception("Error in club guess", exc_info=error)
+        if not interaction.response.is_done():
+            await interaction.response.send_message("Something went wrong.", ephemeral=True)
+
+
+class QuizView(discord.ui.View):
+    def __init__(self, club: Club, answers: set[str], embed: discord.Embed):
+        super().__init__(timeout=GUESS_TIME)
+        self.club = club
+        self.answers = answers
+        self.embed = embed
+        self.finished = False
+        self.wrong_users: set[int] = set()
+        self.message = None
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await interaction.client.blacklist_check(interaction)
+
+    async def close(self, embed: discord.Embed | None = None):
+        for child in self.children:
+            child.disabled = True
+        if self.message is None:
+            return
+        try:
+            if embed is None:
+                await self.message.edit(view=self)
+            else:
+                await self.message.edit(embed=embed, view=self)
+        except discord.HTTPException:
+            pass
+
+    async def on_timeout(self):
+        if self.finished:
+            return
+        self.finished = True
+        self.embed.title = "The Club Got Away!"
+        self.embed.description = f"Nobody got it in time. It was **{self.club.name}**."
+        await self.close(self.embed)
+
+    @discord.ui.button(label="Answer", style=discord.ButtonStyle.primary)
+    async def answer_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.finished:
+            await interaction.response.send_message("This round is already over.", ephemeral=True)
+            return
+        if interaction.user.id in self.wrong_users:
+            await interaction.response.send_message("You already guessed wrong on this one.", ephemeral=True)
+            return
+        await interaction.response.send_modal(AnswerModal(self))
 
 
 class Scudettini(commands.GroupCog, name="earn-coins"):
@@ -69,18 +188,95 @@ class Scudettini(commands.GroupCog, name="earn-coins"):
                 )
                 return
 
+            previous = data.get(STREAK_KEY, 0)
+            if not isinstance(previous, int):
+                previous = 0
+            if last is not None and now - last < STREAK_GRACE:
+                streak = previous + 1
+            else:
+                streak = 1
+
+            bonus = streak + WEEK_BONUS * (streak // 7)
+            reward = random.randint(DAILY_MIN, DAILY_MAX) + bonus
+
             data[DAILY_KEY] = now.isoformat()
+            data[STREAK_KEY] = streak
             player.extra_data = data
             await player.asave(update_fields=["extra_data"])
-            reward = random.randint(DAILY_MIN, DAILY_MAX)
             await player.add_money(reward)
 
-        await interaction.response.send_message(f"You claimed {reward} {settings.currency_name}!")
+        await interaction.response.send_message(
+            f"You claimed {reward} {settings.currency_name}!\n"
+            f"You are currently on a streak of {streak}! (+{bonus} {settings.currency_name}!)"
+        )
+
+
+class ClubGame(commands.Cog):
+    def __init__(self, bot):
+        self.bot = bot
+        self.cooldowns: dict[int, float] = {}
+        self.rounds: dict[int, QuizView] = {}
+
+    @app_commands.command(name="guess-the-club")
+    async def guess_the_club(self, interaction: discord.Interaction):
+        """Guess the club from its picture."""
+        current = self.rounds.get(interaction.channel_id)
+        if current is not None and not current.finished:
+            await interaction.response.send_message("There's already a round running in this channel!", ephemeral=True)
+            return
+
+        now = time.monotonic()
+        wait = self.cooldowns.get(interaction.user.id, 0) - now
+        if wait > 0:
+            await interaction.response.send_message(f"Slow down! Try again in {int(wait) + 1} seconds.", ephemeral=True)
+            return
+
+        club = await Club.objects.order_by("?").afirst()
+        if club is None:
+            await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
+            return
+
+        await interaction.response.defer()
+        try:
+            data = await asyncio.to_thread(read_image, club)
+        except Exception:
+            log.exception("Could not load the image for club %s", club.name)
+            await interaction.followup.send("Couldn't load this club's image, try again.")
+            return
+
+        self.cooldowns[interaction.user.id] = now + GUESS_COOLDOWN
+
+        ext = os.path.splitext(club.image.name)[1] or ".png"
+        filename = f"club{ext}"
+        reward = (
+            f" The first correct answer wins {GUESS_REWARD} {settings.currency_name}."
+            if settings.currency_name
+            else ""
+        )
+        embed = discord.Embed(
+            title="Guess the club!",
+            description=(
+                f"Which club is this? You have {GUESS_TIME} seconds.{reward}\n"
+                "One wrong guess and you're out for this round."
+            ),
+        )
+        embed.set_image(url=f"attachment://{filename}")
+
+        view = QuizView(club, accepted_answers(club), embed)
+        message = await interaction.followup.send(
+            embed=embed,
+            file=discord.File(io.BytesIO(data), filename=filename),
+            view=view,
+            wait=True,
+        )
+        view.message = message
+        self.rounds[interaction.channel_id] = view
 
 
 async def setup(bot):
     post_save.connect(give_coin, sender=BallInstance, dispatch_uid=UID)
     await bot.add_cog(Scudettini(bot))
+    await bot.add_cog(ClubGame(bot))
 
 
 async def teardown(bot):
