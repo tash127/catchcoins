@@ -353,12 +353,13 @@ class ClubGame(commands.Cog):
 
         lines = []
         for club in clubs:
+            star = f"{LEGACY_MARK} " if club.is_legacy else ""
             if club.id in owned_ids:
-                lines.append(f"✅ {club.name}")
+                lines.append(f"{star}✅ {club.name}")
             elif SHOW_MISSING_NAMES:
-                lines.append(f"❌ {club.name}")
+                lines.append(f"{star}❌ {club.name}")
             else:
-                lines.append("❓ ???")
+                lines.append(f"{star}❓ ???")
 
         view = CollectionView(interaction.user.id, lines, len(owned_ids), len(clubs))
         view.message = await interaction.followup.send(embed=view.make_embed(), view=view, wait=True)
