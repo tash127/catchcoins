@@ -30,13 +30,25 @@ DAILY_KEY = "catchcoins_last_daily"
 STREAK_KEY = "catchcoins_daily_streak"
 
 GUESS_REWARD = 3
+GUESS_REWARD_LEGACY = 6
 GUESS_TIME = 60  # seconds a round stays open
 GUESS_COOLDOWN = 10  # seconds before the same person can start another round
-LEGACY_WEIGHT = 0.3  # legacy clubs come up this many times as often as normal ones (1.0 = same)
+LEGACY_WEIGHT = 0.3  # legacy clubs come up this many times as often in /guesstheclub (1.0 = same)
 
-COLLECTION_PER_PAGE = 15  # clubs shown per page in /club-collection
+PACK_PRICE = 100
+PACK_SIZE = 3
+PACK_LEGACY_WEIGHT = 0.3  # legacy clubs come up this many times as often in packs
+DUPLICATE_REFUND = 0  # coins given back for each club in a pack that you already own
+
+COLLECTION_PER_PAGE = 15  # clubs shown per page in /club collection
 SHOW_MISSING_NAMES = False  # True = show the names of clubs you haven't found (spoils the quiz!)
-LEGACY_MARK = "(⭐)"  # shown in front of legacy clubs in /club-collection
+LEGACY_MARK = "(⭐)"  # shown in front of legacy clubs
+
+CLUB_GROUP = "club"  # the /club command group
+GUESS_COMMAND = "guesstheclub"
+
+GREEN = discord.Color.green()
+RED = discord.Color.red()
 
 UID = "catchcoins_give_coin"
 
@@ -73,15 +85,26 @@ def read_image(club: Club) -> bytes:
         return f.read()
 
 
+def weighted_sample(items, weights, k):
+    items = list(items)
+    weights = list(weights)
+    chosen = []
+    for _ in range(min(k, len(items))):
+        if sum(weights) <= 0:
+            weights = [1.0] * len(items)
+        index = random.choices(range(len(items)), weights=weights, k=1)[0]
+        chosen.append(items.pop(index))
+        weights.pop(index)
+    return chosen
+
+
 async def pick_club() -> Club | None:
     rows = [row async for row in Club.objects.values_list("id", "is_legacy")]
     if not rows:
         return None
-    ids = [club_id for club_id, _ in rows]
-    weights = [LEGACY_WEIGHT if legacy else 1.0 for _, legacy in rows]
-    if sum(weights) <= 0:
-        weights = [1.0] * len(ids)
-    chosen = random.choices(ids, weights=weights, k=1)[0]
+    ids = [row[0] for row in rows]
+    weights = [LEGACY_WEIGHT if row[1] else 1.0 for row in rows]
+    chosen = weighted_sample(ids, weights, 1)[0]
     return await Club.objects.aget(id=chosen)
 
 
@@ -97,7 +120,7 @@ class AnswerModal(discord.ui.Modal, title="Which club is this?"):
         user = interaction.user
 
         if quiz.finished:
-            await interaction.response.send_message("Too late, this round is already over.", ephemeral=True)
+            await quiz.too_late(interaction)
             return
         if user.id in quiz.wrong_users:
             await interaction.response.send_message("You already guessed wrong on this one.", ephemeral=True)
@@ -106,25 +129,32 @@ class AnswerModal(discord.ui.Modal, title="Which club is this?"):
         guess = normalise(self.answer.value)
         if guess and guess in quiz.answers:
             quiz.finished = True
+            quiz.winner = user.mention
             quiz.stop()
             await interaction.response.defer()
             player, _ = await Player.objects.aget_or_create(discord_id=user.id)
             is_new = False
             try:
                 _, is_new = await ClubOwnership.objects.aget_or_create(player=player, club=quiz.club)
+                if not is_new:
+                    await ClubOwnership.objects.filter(player=player, club=quiz.club).aupdate(count=F("count") + 1)
             except Exception:
                 log.exception("Could not save club ownership")
             text = f"🎉 {user.mention} got it! It was **{quiz.club.name}**."
             if is_new:
                 text += " (New)"
             if settings.currency_name:
-                await player.add_money(GUESS_REWARD)
-                text += f" +{GUESS_REWARD} {settings.currency_name}"
+                await player.add_money(quiz.reward)
+                text += f" +{quiz.reward} {settings.currency_name}."
             await interaction.followup.send(text)
-            await quiz.close()
+            quiz.embed.color = GREEN
+            await quiz.close(quiz.embed)
         else:
             quiz.wrong_users.add(user.id)
-            await interaction.response.send_message("❌ Wrong! You can't guess again on this one.", ephemeral=True)
+            await interaction.response.send_message(
+                f"❌ {user.mention} guessed wrong and is out for this round.",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
 
     async def on_error(self, interaction: discord.Interaction, error: Exception):
         log.exception("Error in club guess", exc_info=error)
@@ -133,17 +163,27 @@ class AnswerModal(discord.ui.Modal, title="Which club is this?"):
 
 
 class QuizView(discord.ui.View):
-    def __init__(self, club: Club, answers: set[str], embed: discord.Embed):
+    def __init__(self, club: Club, answers: set[str], embed: discord.Embed, starter_id: int, reward: int):
         super().__init__(timeout=GUESS_TIME)
         self.club = club
         self.answers = answers
         self.embed = embed
+        self.starter_id = starter_id
+        self.reward = reward
         self.finished = False
+        self.winner: str | None = None
         self.wrong_users: set[int] = set()
         self.message = None
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await interaction.client.blacklist_check(interaction)
+
+    async def too_late(self, interaction: discord.Interaction):
+        if self.winner:
+            text = f"⏱️ {interaction.user.mention}, too late! {self.winner} already got it."
+        else:
+            text = f"⏱️ {interaction.user.mention}, this round is already over."
+        await interaction.response.send_message(text, allowed_mentions=discord.AllowedMentions.none())
 
     async def close(self, embed: discord.Embed | None = None):
         for child in self.children:
@@ -164,17 +204,33 @@ class QuizView(discord.ui.View):
         self.finished = True
         self.embed.title = "The Club Got Away!"
         self.embed.description = f"Nobody got it in time. It was **{self.club.name}**."
+        self.embed.color = RED
         await self.close(self.embed)
 
     @discord.ui.button(label="Answer", style=discord.ButtonStyle.primary)
     async def answer_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.finished:
-            await interaction.response.send_message("This round is already over.", ephemeral=True)
+            await self.too_late(interaction)
             return
         if interaction.user.id in self.wrong_users:
             await interaction.response.send_message("You already guessed wrong on this one.", ephemeral=True)
             return
         await interaction.response.send_modal(AnswerModal(self))
+
+    @discord.ui.button(label="Skip", style=discord.ButtonStyle.danger)
+    async def skip_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.finished:
+            await self.too_late(interaction)
+            return
+        if interaction.user.id != self.starter_id:
+            await interaction.response.send_message("Only the person who started this round can skip it.", ephemeral=True)
+            return
+        self.finished = True
+        self.stop()
+        self.embed.color = RED
+        for child in self.children:
+            child.disabled = True
+        await interaction.response.edit_message(embed=self.embed, view=self)
 
 
 class PageModal(discord.ui.Modal, title="Go to page"):
@@ -207,12 +263,14 @@ class PageModal(discord.ui.Modal, title="Go to page"):
 
 
 class CollectionView(discord.ui.View):
-    def __init__(self, user_id: int, lines: list[str], owned: int, total: int):
+    def __init__(self, user_id: int, lines: list[str], owned: int, total: int, legacy_owned: int, legacy_total: int):
         super().__init__(timeout=120)
         self.user_id = user_id
         self.lines = lines
         self.owned = owned
         self.total = total
+        self.legacy_owned = legacy_owned
+        self.legacy_total = legacy_total
         self.page = 0
         self.pages = max(1, (len(lines) + COLLECTION_PER_PAGE - 1) // COLLECTION_PER_PAGE)
         self.message = None
@@ -222,17 +280,20 @@ class CollectionView(discord.ui.View):
         start = self.page * COLLECTION_PER_PAGE
         chunk = self.lines[start : start + COLLECTION_PER_PAGE]
         percent = round(self.owned / self.total * 100, 1) if self.total else 0
-        embed = discord.Embed(
-            title="Club collection",
-            description=f"**{self.owned}/{self.total}** clubs found ({percent}%)\n\n" + "\n".join(chunk),
-        )
+        description = f"**{self.owned}/{self.total}** clubs found ({percent}%)"
+        if self.legacy_total:
+            legacy_percent = round(self.legacy_owned / self.legacy_total * 100, 1)
+            description += f"\nLegacy completion: {legacy_percent}%"
+        description += "\n\n" + "\n".join(chunk)
+        embed = discord.Embed(title="Club collection", description=description)
         embed.set_footer(text=f"Page {self.page + 1}/{self.pages}")
         return embed
 
     def update_buttons(self):
         self.prev_button.disabled = self.page <= 0
-        self.goto_button.disabled = self.pages <= 1
         self.next_button.disabled = self.page >= self.pages - 1
+        self.goto_button.disabled = self.pages <= 1
+        self.last_button.disabled = self.page >= self.pages - 1
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
@@ -255,13 +316,19 @@ class CollectionView(discord.ui.View):
         self.update_buttons()
         await interaction.response.edit_message(embed=self.make_embed(), view=self)
 
+    @discord.ui.button(label="Next", style=discord.ButtonStyle.secondary)
+    async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.page = min(self.pages - 1, self.page + 1)
+        self.update_buttons()
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
     @discord.ui.button(label="Go to page", style=discord.ButtonStyle.primary)
     async def goto_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(PageModal(self))
 
-    @discord.ui.button(label="Next", style=discord.ButtonStyle.secondary)
-    async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        self.page = min(self.pages - 1, self.page + 1)
+    @discord.ui.button(label="»", style=discord.ButtonStyle.secondary)
+    async def last_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.page = self.pages - 1
         self.update_buttons()
         await interaction.response.edit_message(embed=self.make_embed(), view=self)
 
@@ -324,13 +391,158 @@ class Scudettini(commands.GroupCog, name="earn-coins"):
         )
 
 
+class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
+    """Club commands."""
+
+    def __init__(self, bot):
+        self.bot = bot
+
+    @app_commands.command(name="collection")
+    async def collection(self, interaction: discord.Interaction):
+        """See which clubs you've found."""
+        await interaction.response.defer()
+        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+
+        clubs = [club async for club in Club.objects.order_by("id")]
+        if not clubs:
+            await interaction.followup.send("There are no clubs yet.")
+            return
+
+        owned_ids = {
+            club_id
+            async for club_id in ClubOwnership.objects.filter(player=player).values_list("club_id", flat=True)
+        }
+        legacy_ids = {club.id for club in clubs if club.is_legacy}
+
+        lines = []
+        for club in clubs:
+            star = f"{LEGACY_MARK} " if club.is_legacy else ""
+            if club.id in owned_ids:
+                lines.append(f"{star}✅ {club.name}")
+            elif SHOW_MISSING_NAMES:
+                lines.append(f"{star}❌ {club.name}")
+            else:
+                lines.append(f"{star}❓ ???")
+
+        view = CollectionView(
+            interaction.user.id,
+            lines,
+            len(owned_ids & {club.id for club in clubs}),
+            len(clubs),
+            len(owned_ids & legacy_ids),
+            len(legacy_ids),
+        )
+        view.message = await interaction.followup.send(embed=view.make_embed(), view=view, wait=True)
+
+    @app_commands.command(name="pack")
+    async def pack(self, interaction: discord.Interaction):
+        """Buy a club pack with random clubs."""
+        if not settings.currency_name:
+            await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
+            return
+
+        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        if player.money < PACK_PRICE:
+            await interaction.response.send_message(
+                f"A club pack costs {PACK_PRICE} {settings.currency_name}. You have {player.money}.",
+                ephemeral=True,
+            )
+            return
+
+        rows = [row async for row in Club.objects.values_list("id", "is_legacy")]
+        if not rows:
+            await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
+            return
+
+        await interaction.response.defer()
+        try:
+            await player.remove_money(PACK_PRICE)
+        except ValueError:
+            await interaction.followup.send(f"You need {PACK_PRICE} {settings.currency_name} for a club pack.")
+            return
+
+        try:
+            ids = [row[0] for row in rows]
+            weights = [PACK_LEGACY_WEIGHT if row[1] else 1.0 for row in rows]
+            chosen_ids = weighted_sample(ids, weights, PACK_SIZE)
+            found = {club.id: club async for club in Club.objects.filter(id__in=chosen_ids)}
+            clubs = [found[club_id] for club_id in chosen_ids]
+
+            featured = next((club for club in clubs if club.is_legacy), clubs[0])
+            data = await asyncio.to_thread(read_image, featured)
+
+            owned_before = {
+                club_id
+                async for club_id in ClubOwnership.objects.filter(player=player, club_id__in=chosen_ids).values_list(
+                    "club_id", flat=True
+                )
+            }
+            lines = []
+            duplicates = 0
+            for club in clubs:
+                star = f"{LEGACY_MARK} " if club.is_legacy else ""
+                if club.id in owned_before:
+                    duplicates += 1
+                    await ClubOwnership.objects.filter(player=player, club=club).aupdate(count=F("count") + 1)
+                    lines.append(f"{star}**{club.name}** (Duplicate)")
+                else:
+                    await ClubOwnership.objects.aget_or_create(player=player, club=club)
+                    lines.append(f"{star}**{club.name}** (New)")
+
+            refund = duplicates * DUPLICATE_REFUND
+            if refund:
+                await player.add_money(refund)
+        except Exception:
+            log.exception("Club pack failed")
+            await player.add_money(PACK_PRICE)
+            await interaction.followup.send("Something went wrong opening your pack, so you were refunded.")
+            return
+
+        ext = os.path.splitext(featured.image.name)[1] or ".png"
+        filename = f"club{ext}"
+        embed = discord.Embed(title="Club pack opened!", description="\n".join(lines))
+        embed.set_image(url=f"attachment://{filename}")
+        footer = f"Pictured: {featured.name} • Spent {PACK_PRICE} {settings.currency_name}"
+        if refund:
+            footer += f" • Refunded {refund} for duplicates"
+        footer += f" • Balance: {player.money}"
+        embed.set_footer(text=footer)
+        await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename=filename))
+
+    @app_commands.command(name="top")
+    async def top(self, interaction: discord.Interaction):
+        """See which clubs you have caught the most."""
+        await interaction.response.defer()
+        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        rows = [
+            row
+            async for row in ClubOwnership.objects.filter(player=player)
+            .select_related("club")
+            .order_by("-count", "club__name")[:10]
+        ]
+        if not rows:
+            await interaction.followup.send("You haven't found any clubs yet.")
+            return
+
+        medals = ["🥇", "🥈", "🥉"]
+        lines = []
+        for index, row in enumerate(rows):
+            marker = medals[index] if index < 3 else f"**{index + 1}.**"
+            star = f"{LEGACY_MARK} " if row.club.is_legacy else ""
+            lines.append(f"{marker} {star}{row.club.name} - x{row.count}")
+
+        embed = discord.Embed(title="Your top 10 most caught clubs", description="\n".join(lines))
+        embed.set_footer(text=f"{await ClubOwnership.objects.filter(player=player).acount()} different clubs found")
+        await interaction.followup.send(embed=embed)
+
+
 class ClubGame(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.cooldowns: dict[int, float] = {}
         self.rounds: dict[int, QuizView] = {}
 
-    @app_commands.command(name="guess-the-club")
+    @app_commands.command(name=GUESS_COMMAND)
     async def guess_the_club(self, interaction: discord.Interaction):
         """Guess the club from its picture."""
         current = self.rounds.get(interaction.channel_id)
@@ -361,8 +573,9 @@ class ClubGame(commands.Cog):
 
         ext = os.path.splitext(club.image.name)[1] or ".png"
         filename = f"club{ext}"
+        reward_amount = GUESS_REWARD_LEGACY if club.is_legacy else GUESS_REWARD
         reward = (
-            f" The first correct answer wins {GUESS_REWARD} {settings.currency_name}."
+            f" The first correct answer wins {reward_amount} {settings.currency_name}."
             if settings.currency_name
             else ""
         )
@@ -375,7 +588,7 @@ class ClubGame(commands.Cog):
         )
         embed.set_image(url=f"attachment://{filename}")
 
-        view = QuizView(club, accepted_answers(club), embed)
+        view = QuizView(club, accepted_answers(club), embed, interaction.user.id, reward_amount)
         message = await interaction.followup.send(
             embed=embed,
             file=discord.File(io.BytesIO(data), filename=filename),
@@ -385,39 +598,11 @@ class ClubGame(commands.Cog):
         view.message = message
         self.rounds[interaction.channel_id] = view
 
-    @app_commands.command(name="club-collection")
-    async def club_collection(self, interaction: discord.Interaction):
-        """See which clubs you've found."""
-        await interaction.response.defer()
-        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-
-        clubs = [club async for club in Club.objects.order_by("id")]
-        if not clubs:
-            await interaction.followup.send("There are no clubs yet.")
-            return
-
-        owned_ids = {
-            club_id
-            async for club_id in ClubOwnership.objects.filter(player=player).values_list("club_id", flat=True)
-        }
-
-        lines = []
-        for club in clubs:
-            star = f"{LEGACY_MARK} " if club.is_legacy else ""
-            if club.id in owned_ids:
-                lines.append(f"{star}✅ {club.name}")
-            elif SHOW_MISSING_NAMES:
-                lines.append(f"{star}❌ {club.name}")
-            else:
-                lines.append(f"{star}❓ ???")
-
-        view = CollectionView(interaction.user.id, lines, len(owned_ids), len(clubs))
-        view.message = await interaction.followup.send(embed=view.make_embed(), view=view, wait=True)
-
 
 async def setup(bot):
     post_save.connect(give_coin, sender=BallInstance, dispatch_uid=UID)
     await bot.add_cog(Scudettini(bot))
+    await bot.add_cog(ClubGroup(bot))
     await bot.add_cog(ClubGame(bot))
 
 
