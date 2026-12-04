@@ -29,12 +29,13 @@ WEEK_BONUS = 10  # extra bonus added for every 7 days of streak
 DAILY_KEY = "catchcoins_last_daily"
 STREAK_KEY = "catchcoins_daily_streak"
 
-GUESS_REWARD = 4
+GUESS_REWARD = 3
 GUESS_TIME = 60  # seconds a round stays open
 GUESS_COOLDOWN = 10  # seconds before the same person can start another round
 
 COLLECTION_PER_PAGE = 15  # clubs shown per page in /club-collection
 SHOW_MISSING_NAMES = False  # True = show the names of clubs you haven't found (spoils the quiz!)
+LEGACY_MARK = "(⭐)"  # shown in front of legacy clubs in /club-collection
 
 UID = "catchcoins_give_coin"
 
