@@ -13,3 +13,15 @@ class Club(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class ClubOwnership(models.Model):
+    player = models.ForeignKey("bd_models.Player", on_delete=models.CASCADE, related_name="club_ownerships")
+    club = models.ForeignKey(Club, on_delete=models.CASCADE, related_name="ownerships")
+    obtained_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["player", "club"], name="catchcoins_unique_player_club")]
+
+    def __str__(self):
+        return f"{self.player_id} - {self.club}"
