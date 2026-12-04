@@ -5,7 +5,9 @@ from .models import Club, ClubOwnership
 
 @admin.register(Club)
 class ClubAdmin(admin.ModelAdmin):
-    list_display = ("name",)
+    list_display = ("name", "is_legacy")
+    list_editable = ("is_legacy",)
+    list_filter = ("is_legacy",)
     search_fields = ("name", "alternative_names")
 
 
