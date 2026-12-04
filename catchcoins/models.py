@@ -10,7 +10,10 @@ class Club(models.Model):
         blank=True,
         help_text="Other accepted answers, separated by commas or new lines (e.g. Man United, Manchester Utd).",
     )
-
+    is_legacy = models.BooleanField(
+        default=False,
+        help_text="Tick for old/legendary logos. Only changes how the club is shown in the collection.",
+    )
     def __str__(self):
         return self.name
 
