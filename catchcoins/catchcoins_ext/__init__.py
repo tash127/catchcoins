@@ -32,6 +32,7 @@ STREAK_KEY = "catchcoins_daily_streak"
 GUESS_REWARD = 3
 GUESS_TIME = 60  # seconds a round stays open
 GUESS_COOLDOWN = 10  # seconds before the same person can start another round
+LEGACY_WEIGHT = 0.3  # legacy clubs come up this many times as often as normal ones (1.0 = same)
 
 COLLECTION_PER_PAGE = 15  # clubs shown per page in /club-collection
 SHOW_MISSING_NAMES = False  # True = show the names of clubs you haven't found (spoils the quiz!)
@@ -72,6 +73,18 @@ def read_image(club: Club) -> bytes:
         return f.read()
 
 
+async def pick_club() -> Club | None:
+    rows = [row async for row in Club.objects.values_list("id", "is_legacy")]
+    if not rows:
+        return None
+    ids = [club_id for club_id, _ in rows]
+    weights = [LEGACY_WEIGHT if legacy else 1.0 for _, legacy in rows]
+    if sum(weights) <= 0:
+        weights = [1.0] * len(ids)
+    chosen = random.choices(ids, weights=weights, k=1)[0]
+    return await Club.objects.aget(id=chosen)
+
+
 class AnswerModal(discord.ui.Modal, title="Which club is this?"):
     answer = discord.ui.TextInput(label="Club name", placeholder="Type your answer", max_length=100)
 
@@ -96,11 +109,14 @@ class AnswerModal(discord.ui.Modal, title="Which club is this?"):
             quiz.stop()
             await interaction.response.defer()
             player, _ = await Player.objects.aget_or_create(discord_id=user.id)
+            is_new = False
             try:
-                await ClubOwnership.objects.aget_or_create(player=player, club=quiz.club)
+                _, is_new = await ClubOwnership.objects.aget_or_create(player=player, club=quiz.club)
             except Exception:
                 log.exception("Could not save club ownership")
             text = f"🎉 {user.mention} got it! It was **{quiz.club.name}**."
+            if is_new:
+                text += " (New)"
             if settings.currency_name:
                 await player.add_money(GUESS_REWARD)
                 text += f" +{GUESS_REWARD} {settings.currency_name}"
@@ -161,6 +177,35 @@ class QuizView(discord.ui.View):
         await interaction.response.send_modal(AnswerModal(self))
 
 
+class PageModal(discord.ui.Modal, title="Go to page"):
+    page = discord.ui.TextInput(label="Page number", placeholder="e.g. 3", max_length=5)
+
+    def __init__(self, collection: "CollectionView"):
+        super().__init__()
+        self.collection = collection
+
+    async def on_submit(self, interaction: discord.Interaction):
+        collection = self.collection
+        try:
+            number = int(self.page.value.strip())
+        except ValueError:
+            await interaction.response.send_message("Please enter a number.", ephemeral=True)
+            return
+        if number < 1 or number > collection.pages:
+            await interaction.response.send_message(
+                f"Pick a page between 1 and {collection.pages}.", ephemeral=True
+            )
+            return
+        collection.page = number - 1
+        collection.update_buttons()
+        await interaction.response.edit_message(embed=collection.make_embed(), view=collection)
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception):
+        log.exception("Error in page jump", exc_info=error)
+        if not interaction.response.is_done():
+            await interaction.response.send_message("Something went wrong.", ephemeral=True)
+
+
 class CollectionView(discord.ui.View):
     def __init__(self, user_id: int, lines: list[str], owned: int, total: int):
         super().__init__(timeout=120)
@@ -186,6 +231,7 @@ class CollectionView(discord.ui.View):
 
     def update_buttons(self):
         self.prev_button.disabled = self.page <= 0
+        self.goto_button.disabled = self.pages <= 1
         self.next_button.disabled = self.page >= self.pages - 1
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -208,6 +254,10 @@ class CollectionView(discord.ui.View):
         self.page = max(0, self.page - 1)
         self.update_buttons()
         await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+    @discord.ui.button(label="Go to page", style=discord.ButtonStyle.primary)
+    async def goto_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(PageModal(self))
 
     @discord.ui.button(label="Next", style=discord.ButtonStyle.secondary)
     async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -294,7 +344,7 @@ class ClubGame(commands.Cog):
             await interaction.response.send_message(f"Slow down! Try again in {int(wait) + 1} seconds.", ephemeral=True)
             return
 
-        club = await Club.objects.order_by("?").afirst()
+        club = await pick_club()
         if club is None:
             await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
             return
