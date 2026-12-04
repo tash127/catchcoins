@@ -1,9 +1,17 @@
 from django.contrib import admin
 
-from .models import Club
+from .models import Club, ClubOwnership
 
 
 @admin.register(Club)
 class ClubAdmin(admin.ModelAdmin):
     list_display = ("name",)
     search_fields = ("name", "alternative_names")
+
+
+@admin.register(ClubOwnership)
+class ClubOwnershipAdmin(admin.ModelAdmin):
+    list_display = ("player", "club", "obtained_at")
+    list_select_related = ("player", "club")
+    raw_id_fields = ("player",)
+    search_fields = ("club__name",)
