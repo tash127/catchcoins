@@ -16,7 +16,7 @@ from django.db.models.signals import post_save
 from django.utils import timezone
 
 from bd_models.models import BallInstance, Player
-from catchcoins.models import Club
+from catchcoins.models import Club, ClubOwnership
 from settings.models import settings
 
 CATCH_REWARD = 1
@@ -32,6 +32,9 @@ STREAK_KEY = "catchcoins_daily_streak"
 GUESS_REWARD = 4
 GUESS_TIME = 60  # seconds a round stays open
 GUESS_COOLDOWN = 10  # seconds before the same person can start another round
+
+COLLECTION_PER_PAGE = 15  # clubs shown per page in /club-collection
+SHOW_MISSING_NAMES = False  # True = show the names of clubs you haven't found (spoils the quiz!)
 
 UID = "catchcoins_give_coin"
 
@@ -91,9 +94,13 @@ class AnswerModal(discord.ui.Modal, title="Which club is this?"):
             quiz.finished = True
             quiz.stop()
             await interaction.response.defer()
+            player, _ = await Player.objects.aget_or_create(discord_id=user.id)
+            try:
+                await ClubOwnership.objects.aget_or_create(player=player, club=quiz.club)
+            except Exception:
+                log.exception("Could not save club ownership")
             text = f"🎉 {user.mention} got it! It was **{quiz.club.name}**."
             if settings.currency_name:
-                player, _ = await Player.objects.aget_or_create(discord_id=user.id)
                 await player.add_money(GUESS_REWARD)
                 text += f" +{GUESS_REWARD} {settings.currency_name}"
             await interaction.followup.send(text)
@@ -151,6 +158,61 @@ class QuizView(discord.ui.View):
             await interaction.response.send_message("You already guessed wrong on this one.", ephemeral=True)
             return
         await interaction.response.send_modal(AnswerModal(self))
+
+
+class CollectionView(discord.ui.View):
+    def __init__(self, user_id: int, lines: list[str], owned: int, total: int):
+        super().__init__(timeout=120)
+        self.user_id = user_id
+        self.lines = lines
+        self.owned = owned
+        self.total = total
+        self.page = 0
+        self.pages = max(1, (len(lines) + COLLECTION_PER_PAGE - 1) // COLLECTION_PER_PAGE)
+        self.message = None
+        self.update_buttons()
+
+    def make_embed(self) -> discord.Embed:
+        start = self.page * COLLECTION_PER_PAGE
+        chunk = self.lines[start : start + COLLECTION_PER_PAGE]
+        percent = round(self.owned / self.total * 100, 1) if self.total else 0
+        embed = discord.Embed(
+            title="Club collection",
+            description=f"**{self.owned}/{self.total}** clubs found ({percent}%)\n\n" + "\n".join(chunk),
+        )
+        embed.set_footer(text=f"Page {self.page + 1}/{self.pages}")
+        return embed
+
+    def update_buttons(self):
+        self.prev_button.disabled = self.page <= 0
+        self.next_button.disabled = self.page >= self.pages - 1
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your collection. Run the command yourself!", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        for child in self.children:
+            child.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
+
+    @discord.ui.button(label="Previous", style=discord.ButtonStyle.secondary)
+    async def prev_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.page = max(0, self.page - 1)
+        self.update_buttons()
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+    @discord.ui.button(label="Next", style=discord.ButtonStyle.secondary)
+    async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.page = min(self.pages - 1, self.page + 1)
+        self.update_buttons()
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
 
 
 class Scudettini(commands.GroupCog, name="earn-coins"):
@@ -271,6 +333,34 @@ class ClubGame(commands.Cog):
         )
         view.message = message
         self.rounds[interaction.channel_id] = view
+
+    @app_commands.command(name="club-collection")
+    async def club_collection(self, interaction: discord.Interaction):
+        """See which clubs you've found."""
+        await interaction.response.defer()
+        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+
+        clubs = [club async for club in Club.objects.order_by("id")]
+        if not clubs:
+            await interaction.followup.send("There are no clubs yet.")
+            return
+
+        owned_ids = {
+            club_id
+            async for club_id in ClubOwnership.objects.filter(player=player).values_list("club_id", flat=True)
+        }
+
+        lines = []
+        for club in clubs:
+            if club.id in owned_ids:
+                lines.append(f"✅ {club.name}")
+            elif SHOW_MISSING_NAMES:
+                lines.append(f"❌ {club.name}")
+            else:
+                lines.append("❓ ???")
+
+        view = CollectionView(interaction.user.id, lines, len(owned_ids), len(clubs))
+        view.message = await interaction.followup.send(embed=view.make_embed(), view=view, wait=True)
 
 
 async def setup(bot):
