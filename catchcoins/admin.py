@@ -1,13 +1,21 @@
 from django.contrib import admin
 
-from .models import Club, ClubOwnership
+from .models import Club, ClubFamily, ClubOwnership
+
+
+@admin.register(ClubFamily)
+class ClubFamilyAdmin(admin.ModelAdmin):
+    list_display = ("name", "position")
+    list_editable = ("position",)
+    search_fields = ("name",)
 
 
 @admin.register(Club)
 class ClubAdmin(admin.ModelAdmin):
-    list_display = ("name", "is_legacy")
-    list_editable = ("is_legacy",)
-    list_filter = ("is_legacy",)
+    list_display = ("name", "family", "is_legacy", "enabled")
+    list_editable = ("family", "is_legacy", "enabled")
+    list_filter = ("enabled", "is_legacy", "family")
+    list_select_related = ("family",)
     search_fields = ("name", "alternative_names")
 
 
