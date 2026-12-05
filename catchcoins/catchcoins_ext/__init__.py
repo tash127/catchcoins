@@ -36,7 +36,7 @@ FEATURED_REWARD = 100  # coins for guessing a featured club (beats the legacy re
 GUESS_TIME = 60  # seconds a round stays open
 GUESS_COOLDOWN = 10  # seconds before the same person can start another round
 LEGACY_WEIGHT = 0.3  # legacy clubs come up this many times as often in /guesstheclub (1.0 = same)
-FEATURED_WEIGHT = 1.0  # raise this (e.g. 3.0) to make featured clubs come up more often in /guesstheclub
+FEATURED_WEIGHT = 5.0  # featured clubs come up this many times as often in /guesstheclub
 
 PACK_PRICE = 100
 PACK_SIZE = 5
@@ -48,6 +48,7 @@ LEGACY_PACK_PRICE = 200  # price of /club legacypack (always gives one legacy cl
 COLLECTION_PER_PAGE = 15  # clubs shown per page in /club collection (family headers don't count)
 SHOW_MISSING_NAMES = False  # True = show the names of clubs you haven't found (spoils the quiz!)
 LEGACY_MARK = "(⭐)"  # shown in front of legacy clubs
+FEATURED_MARK = "(🔥)"  # shown in front of featured clubs in /club collection
 NO_FAMILY_TITLE = "Other clubs"  # heading for clubs without a family
 
 FAVOURITES_KEY = "catchcoins_favourites"
@@ -102,13 +103,16 @@ def make_hint(name: str) -> str:
     positions = [index for index, char in enumerate(name) if char.isalnum()]
     if not positions:
         return name
-    first, last = positions[0], positions[-1]
+    revealed = {positions[0], positions[-1]}
+    middle = positions[1:-1]
+    if middle:
+        revealed.add(random.choice(middle))
     tokens = []
     for index, char in enumerate(name):
         if char == " ":
             tokens.append(" ")
         elif char.isalnum():
-            tokens.append(char if index in (first, last) else "_")
+            tokens.append(char if index in revealed else "_")
         else:
             tokens.append(char)
     return " ".join(tokens)
@@ -193,12 +197,15 @@ async def pick_club() -> Club | None:
     return await Club.objects.aget(id=chosen)
 
 
-def paginate(groups) -> list[list[str]]:
-    """groups: list of (title or None, lines, owned, total). Returns pages, each a list of text lines.
+def paginate(groups):
+    """groups: list of (title or None, lines, owned, total).
 
-    Each page holds up to COLLECTION_PER_PAGE clubs. Family headers and blank lines don't count.
+    Returns (pages, family_pages). Each page is a list of text lines holding up to
+    COLLECTION_PER_PAGE clubs (family headers and blank lines don't count).
+    family_pages maps a family title to the index of the first page it appears on.
     """
     pages: list[list[str]] = [[]]
+    family_pages: dict[str, int] = {}
     count = 0
     for title, lines, owned, total in groups:
         if title is not None:
@@ -209,16 +216,17 @@ def paginate(groups) -> list[list[str]]:
                 pages[-1].append("")
             pages[-1].append(f"**{title}** - {owned}/{total}")
             pages[-1].append("")
+            family_pages[title] = len(pages) - 1
         for line in lines:
             if count >= COLLECTION_PER_PAGE:
                 pages.append([])
                 count = 0
                 if title is not None:
-                    pages[-1].append(f"**{title}** (continued)")
+                    pages[-1].append(f"**{title}** (continued) - {owned}/{total}")
                     pages[-1].append("")
             pages[-1].append(line)
             count += 1
-    return pages
+    return pages, family_pages
 
 
 class AnswerModal(discord.ui.Modal, title="Which club is this?"):
@@ -256,6 +264,8 @@ class AnswerModal(discord.ui.Modal, title="Which club is this?"):
             text = f"🎉 {user.mention} got it! It was **{quiz.club.name}**."
             if is_new:
                 text += " (New)"
+            if quiz.club.featured:
+                text += " (You caught today's featured club)"
             if settings.currency_name:
                 await player.add_money(quiz.reward)
                 text += f" +{quiz.reward} {settings.currency_name}."
@@ -360,26 +370,53 @@ class QuizView(discord.ui.View):
         await interaction.response.edit_message(embed=self.embed, view=self)
 
 
-class PageModal(discord.ui.Modal, title="Go to page"):
-    page = discord.ui.TextInput(label="Page number", placeholder="e.g. 3", max_length=5)
+class PageModal(discord.ui.Modal, title="Jump to"):
+    page = discord.ui.TextInput(label="Page number", placeholder="e.g. 3", required=False, max_length=5)
 
     def __init__(self, collection: "CollectionView"):
         super().__init__()
         self.collection = collection
+        self.family = None
+        if collection.family_pages:
+            self.family = discord.ui.TextInput(
+                label="OR family name", placeholder="e.g. Italy", required=False, max_length=100
+            )
+            self.add_item(self.family)
 
     async def on_submit(self, interaction: discord.Interaction):
         collection = self.collection
-        try:
-            number = int(self.page.value.strip())
-        except ValueError:
-            await interaction.response.send_message("Please enter a number.", ephemeral=True)
+        family_text = self.family.value.strip() if self.family is not None else ""
+        page_text = self.page.value.strip()
+
+        if family_text:
+            wanted = normalise(family_text)
+            titles = list(collection.family_pages)
+            matches = [title for title in titles if normalise(title) == wanted]
+            if not matches and wanted:
+                matches = [title for title in titles if wanted in normalise(title)]
+            if not matches:
+                names = ", ".join(titles)[:1500]
+                await interaction.response.send_message(
+                    f"I couldn't find that family. Families: {names}", ephemeral=True
+                )
+                return
+            collection.page = collection.family_pages[matches[0]]
+        elif page_text:
+            try:
+                number = int(page_text)
+            except ValueError:
+                await interaction.response.send_message("Please enter a number.", ephemeral=True)
+                return
+            if number < 1 or number > collection.pages:
+                await interaction.response.send_message(
+                    f"Pick a page between 1 and {collection.pages}.", ephemeral=True
+                )
+                return
+            collection.page = number - 1
+        else:
+            await interaction.response.send_message("Fill in a page number or a family name.", ephemeral=True)
             return
-        if number < 1 or number > collection.pages:
-            await interaction.response.send_message(
-                f"Pick a page between 1 and {collection.pages}.", ephemeral=True
-            )
-            return
-        collection.page = number - 1
+
         collection.update_buttons()
         await interaction.response.edit_message(embed=collection.make_embed(), view=collection)
 
@@ -394,6 +431,7 @@ class CollectionView(discord.ui.View):
         self,
         user_id: int,
         page_lines: list[list[str]],
+        family_pages: dict[str, int],
         owned: int,
         total: int,
         legacy_owned: int,
@@ -402,6 +440,7 @@ class CollectionView(discord.ui.View):
         super().__init__(timeout=120)
         self.user_id = user_id
         self.page_lines = page_lines
+        self.family_pages = family_pages
         self.owned = owned
         self.total = total
         self.legacy_owned = legacy_owned
@@ -456,7 +495,7 @@ class CollectionView(discord.ui.View):
         self.update_buttons()
         await interaction.response.edit_message(embed=self.make_embed(), view=self)
 
-    @discord.ui.button(label="Go to page", style=discord.ButtonStyle.primary)
+    @discord.ui.button(label="Jump to", style=discord.ButtonStyle.primary)
     async def goto_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(PageModal(self))
 
@@ -548,12 +587,16 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         legacy_ids = {club.id for club in clubs if club.is_legacy}
 
         def make_line(club: Club) -> str:
-            star = f"{LEGACY_MARK} " if club.is_legacy else ""
+            marks = ""
+            if club.is_legacy:
+                marks += f"{LEGACY_MARK} "
+            if club.featured:
+                marks += f"{FEATURED_MARK} "
             if club.id in owned_ids:
-                return f"{star}✅ {club.name}"
+                return f"{marks}✅ {club.name}"
             if SHOW_MISSING_NAMES:
-                return f"{star}❌ {club.name}"
-            return f"{star}❓ ???"
+                return f"{marks}❌ {club.name}"
+            return f"{marks}❓ ???"
 
         grouped: dict[int | None, list[Club]] = {}
         families = {}
@@ -572,7 +615,8 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
         groups = []
         for key in keys:
-            members = grouped[key]
+            # normal clubs first, legacy clubs at the back of the family (order otherwise unchanged)
+            members = sorted(grouped[key], key=lambda club: club.is_legacy)
             if has_families:
                 title = families[key].name if key is not None else NO_FAMILY_TITLE
             else:
@@ -580,9 +624,11 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             owned = sum(1 for club in members if club.id in owned_ids)
             groups.append((title, [make_line(club) for club in members], owned, len(members)))
 
+        pages, family_pages = paginate(groups)
         view = CollectionView(
             interaction.user.id,
-            paginate(groups),
+            pages,
+            family_pages,
             len(owned_ids & club_ids),
             len(clubs),
             len(owned_ids & legacy_ids),
@@ -892,7 +938,7 @@ class ClubGame(commands.Cog):
             if settings.currency_name
             else ""
         )
-        featured_line = "🌟 **Featured club!**\n" if club.featured else ""
+        featured_line = "🔥 **Featured club!**\n" if club.featured else ""
         embed = discord.Embed(
             title="Guess the club!",
             description=(
