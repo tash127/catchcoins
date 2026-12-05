@@ -45,6 +45,10 @@ class Club(models.Model):
         default=True,
         help_text="Untick to hide this club from the game, packs and collection without deleting it.",
     )
+    featured = models.BooleanField(
+        default=False,
+        help_text="Featured clubs pay extra coins when guessed correctly in /guesstheclub.",
+    )
 
     def __str__(self):
         return self.name
