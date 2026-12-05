@@ -36,13 +36,14 @@ GUESS_COOLDOWN = 10  # seconds before the same person can start another round
 LEGACY_WEIGHT = 0.3  # legacy clubs come up this many times as often in /guesstheclub (1.0 = same)
 
 PACK_PRICE = 100
-PACK_SIZE = 5
+PACK_SIZE = 3
 PACK_LEGACY_WEIGHT = 0.3  # legacy clubs come up this many times as often in packs
 DUPLICATE_REFUND = 0  # coins given back for each club in a pack that you already own
 
-COLLECTION_PER_PAGE = 15  # clubs shown per page in /club collection
+COLLECTION_PER_PAGE = 15  # lines shown per page in /club collection (family headers count as lines)
 SHOW_MISSING_NAMES = False  # True = show the names of clubs you haven't found (spoils the quiz!)
 LEGACY_MARK = "(⭐)"  # shown in front of legacy clubs
+NO_FAMILY_TITLE = "Other clubs"  # heading for clubs without a family
 
 CLUB_GROUP = "club"  # the /club command group
 GUESS_COMMAND = "guesstheclub"
@@ -99,13 +100,30 @@ def weighted_sample(items, weights, k):
 
 
 async def pick_club() -> Club | None:
-    rows = [row async for row in Club.objects.values_list("id", "is_legacy")]
+    rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
     if not rows:
         return None
     ids = [row[0] for row in rows]
     weights = [LEGACY_WEIGHT if row[1] else 1.0 for row in rows]
     chosen = weighted_sample(ids, weights, 1)[0]
     return await Club.objects.aget(id=chosen)
+
+
+def paginate(groups) -> list[list[str]]:
+    """groups: list of (title or None, lines, owned, total). Returns a list of pages, each a list of lines."""
+    pages: list[list[str]] = [[]]
+    for title, lines, owned, total in groups:
+        if title is not None:
+            if pages[-1] and len(pages[-1]) + 2 > COLLECTION_PER_PAGE:
+                pages.append([])
+            pages[-1].append(f"**{title}** - {owned}/{total}")
+        for line in lines:
+            if len(pages[-1]) >= COLLECTION_PER_PAGE:
+                pages.append([])
+                if title is not None:
+                    pages[-1].append(f"**{title}** (continued)")
+            pages[-1].append(line)
+    return pages
 
 
 class AnswerModal(discord.ui.Modal, title="Which club is this?"):
@@ -263,22 +281,29 @@ class PageModal(discord.ui.Modal, title="Go to page"):
 
 
 class CollectionView(discord.ui.View):
-    def __init__(self, user_id: int, lines: list[str], owned: int, total: int, legacy_owned: int, legacy_total: int):
+    def __init__(
+        self,
+        user_id: int,
+        page_lines: list[list[str]],
+        owned: int,
+        total: int,
+        legacy_owned: int,
+        legacy_total: int,
+    ):
         super().__init__(timeout=120)
         self.user_id = user_id
-        self.lines = lines
+        self.page_lines = page_lines
         self.owned = owned
         self.total = total
         self.legacy_owned = legacy_owned
         self.legacy_total = legacy_total
         self.page = 0
-        self.pages = max(1, (len(lines) + COLLECTION_PER_PAGE - 1) // COLLECTION_PER_PAGE)
+        self.pages = max(1, len(page_lines))
         self.message = None
         self.update_buttons()
 
     def make_embed(self) -> discord.Embed:
-        start = self.page * COLLECTION_PER_PAGE
-        chunk = self.lines[start : start + COLLECTION_PER_PAGE]
+        chunk = self.page_lines[self.page] if self.page_lines else []
         percent = round(self.owned / self.total * 100, 1) if self.total else 0
         description = f"**{self.owned}/{self.total}** clubs found ({percent}%)"
         if self.legacy_total:
@@ -403,7 +428,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         await interaction.response.defer()
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
 
-        clubs = [club async for club in Club.objects.order_by("id")]
+        clubs = [club async for club in Club.objects.filter(enabled=True).select_related("family").order_by("id")]
         if not clubs:
             await interaction.followup.send("There are no clubs yet.")
             return
@@ -412,22 +437,46 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             club_id
             async for club_id in ClubOwnership.objects.filter(player=player).values_list("club_id", flat=True)
         }
+        club_ids = {club.id for club in clubs}
         legacy_ids = {club.id for club in clubs if club.is_legacy}
 
-        lines = []
-        for club in clubs:
+        def make_line(club: Club) -> str:
             star = f"{LEGACY_MARK} " if club.is_legacy else ""
             if club.id in owned_ids:
-                lines.append(f"{star}✅ {club.name}")
-            elif SHOW_MISSING_NAMES:
-                lines.append(f"{star}❌ {club.name}")
+                return f"{star}✅ {club.name}"
+            if SHOW_MISSING_NAMES:
+                return f"{star}❌ {club.name}"
+            return f"{star}❓ ???"
+
+        grouped: dict[int | None, list[Club]] = {}
+        families = {}
+        for club in clubs:
+            grouped.setdefault(club.family_id, []).append(club)
+            if club.family is not None:
+                families[club.family_id] = club.family
+
+        keys = sorted(
+            (key for key in grouped if key is not None),
+            key=lambda key: (families[key].position, families[key].name.lower()),
+        )
+        if None in grouped:
+            keys.append(None)
+        has_families = bool(families)
+
+        groups = []
+        for key in keys:
+            members = grouped[key]
+            if has_families:
+                title = families[key].name if key is not None else NO_FAMILY_TITLE
             else:
-                lines.append(f"{star}❓ ???")
+                title = None
+            owned = sum(1 for club in members if club.id in owned_ids)
+            groups.append((title, [make_line(club) for club in members], owned, len(members)))
 
         view = CollectionView(
             interaction.user.id,
-            lines,
-            len(owned_ids & {club.id for club in clubs}),
+            paginate(groups),
+            len(owned_ids & club_ids),
             len(clubs),
             len(owned_ids & legacy_ids),
             len(legacy_ids),
@@ -449,7 +498,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             )
             return
 
-        rows = [row async for row in Club.objects.values_list("id", "is_legacy")]
+        rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
         if not rows:
             await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
             return
@@ -514,12 +563,8 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         """See which clubs you have caught the most."""
         await interaction.response.defer()
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-        rows = [
-            row
-            async for row in ClubOwnership.objects.filter(player=player)
-            .select_related("club")
-            .order_by("-count", "club__name")[:10]
-        ]
+        owned = ClubOwnership.objects.filter(player=player, club__enabled=True)
+        rows = [row async for row in owned.select_related("club").order_by("-count", "club__name")[:10]]
         if not rows:
             await interaction.followup.send("You haven't found any clubs yet.")
             return
@@ -532,7 +577,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             lines.append(f"{marker} {star}{row.club.name} - x{row.count}")
 
         embed = discord.Embed(title="Your top 10 most caught clubs", description="\n".join(lines))
-        embed.set_footer(text=f"{await ClubOwnership.objects.filter(player=player).acount()} different clubs found")
+        embed.set_footer(text=f"{await owned.acount()} different clubs found")
         await interaction.followup.send(embed=embed)
 
 
@@ -604,6 +649,10 @@ async def setup(bot):
     await bot.add_cog(Scudettini(bot))
     await bot.add_cog(ClubGroup(bot))
     await bot.add_cog(ClubGame(bot))
+
+
+async def teardown(bot):
+    post_save.disconnect(sender=BallInstance, dispatch_uid=UID)
 
 
 async def teardown(bot):
