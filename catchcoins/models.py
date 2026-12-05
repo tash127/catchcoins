@@ -1,6 +1,25 @@
 from django.db import models
 
 
+class ClubFamily(models.Model):
+    name = models.CharField(
+        max_length=100,
+        unique=True,
+        help_text="Name of the family, e.g. Italy, England or National Teams.",
+    )
+    position = models.PositiveIntegerField(
+        default=0,
+        help_text="Families with lower numbers are shown first in the collection.",
+    )
+
+    class Meta:
+        ordering = ["position", "name"]
+        verbose_name_plural = "club families"
+
+    def __str__(self):
+        return self.name
+
+
 class Club(models.Model):
     name = models.CharField(max_length=100, help_text="The correct club name.")
     image = models.ImageField(
@@ -14,6 +33,18 @@ class Club(models.Model):
         default=False,
         help_text="Tick for old/legendary logos. Only changes how the club is shown in the collection.",
     )
+    family = models.ForeignKey(
+        ClubFamily,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="clubs",
+        help_text="Optional group this club belongs to. Only changes how it is shown in the collection.",
+    )
+    enabled = models.BooleanField(
+        default=True,
+        help_text="Untick to hide this club from the game, packs and collection without deleting it.",
+    )
 
     def __str__(self):
         return self.name
@@ -26,10 +57,6 @@ class ClubOwnership(models.Model):
     count = models.PositiveIntegerField(default=1, help_text="How many times this player has caught this club.")
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["player", "club"], name="catchcoins_unique_player_club")]
-
-    def __str__(self):
-        return f"{self.player_id} - {self.club}"
         constraints = [models.UniqueConstraint(fields=["player", "club"], name="catchcoins_unique_player_club")]
 
     def __str__(self):
