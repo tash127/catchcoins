@@ -40,7 +40,9 @@ PACK_SIZE = 5
 PACK_LEGACY_WEIGHT = 0.2  # legacy clubs come up this many times as often in packs
 DUPLICATE_REFUND = 0  # coins given back for each club in a pack that you already own
 
-COLLECTION_PER_PAGE = 15  # lines shown per page in /club collection (family headers count as lines)
+LEGACY_PACK_PRICE = 200  # price of /club legacypack (always gives one legacy club)
+
+COLLECTION_PER_PAGE = 15  # clubs shown per page in /club collection (family headers don't count)
 SHOW_MISSING_NAMES = False  # True = show the names of clubs you haven't found (spoils the quiz!)
 LEGACY_MARK = "(⭐)"  # shown in front of legacy clubs
 NO_FAMILY_TITLE = "Other clubs"  # heading for clubs without a family
@@ -110,19 +112,30 @@ async def pick_club() -> Club | None:
 
 
 def paginate(groups) -> list[list[str]]:
-    """groups: list of (title or None, lines, owned, total). Returns a list of pages, each a list of lines."""
+    """groups: list of (title or None, lines, owned, total). Returns pages, each a list of text lines.
+
+    Each page holds up to COLLECTION_PER_PAGE clubs. Family headers and blank lines don't count.
+    """
     pages: list[list[str]] = [[]]
+    count = 0
     for title, lines, owned, total in groups:
         if title is not None:
-            if pages[-1] and len(pages[-1]) + 2 > COLLECTION_PER_PAGE:
+            if count >= COLLECTION_PER_PAGE:
                 pages.append([])
+                count = 0
+            if pages[-1]:
+                pages[-1].append("")
             pages[-1].append(f"**{title}** - {owned}/{total}")
+            pages[-1].append("")
         for line in lines:
-            if len(pages[-1]) >= COLLECTION_PER_PAGE:
+            if count >= COLLECTION_PER_PAGE:
                 pages.append([])
+                count = 0
                 if title is not None:
                     pages[-1].append(f"**{title}** (continued)")
+                    pages[-1].append("")
             pages[-1].append(line)
+            count += 1
     return pages
 
 
@@ -558,6 +571,59 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         embed.set_footer(text=footer)
         await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename=filename))
 
+    @app_commands.command(name="legacypack")
+    async def legacypack(self, interaction: discord.Interaction):
+        """Buy a legacy pack with one random legacy club."""
+        if not settings.currency_name:
+            await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
+            return
+
+        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        if player.money < LEGACY_PACK_PRICE:
+            await interaction.response.send_message(
+                f"A legacy pack costs {LEGACY_PACK_PRICE} {settings.currency_name}. You have {player.money}.",
+                ephemeral=True,
+            )
+            return
+
+        ids = [
+            club_id
+            async for club_id in Club.objects.filter(enabled=True, is_legacy=True).values_list("id", flat=True)
+        ]
+        if not ids:
+            await interaction.response.send_message("There are no legacy clubs yet.", ephemeral=True)
+            return
+
+        await interaction.response.defer()
+        try:
+            await player.remove_money(LEGACY_PACK_PRICE)
+        except ValueError:
+            await interaction.followup.send(f"You need {LEGACY_PACK_PRICE} {settings.currency_name} for a legacy pack.")
+            return
+
+        try:
+            club = await Club.objects.aget(id=random.choice(ids))
+            data = await asyncio.to_thread(read_image, club)
+            _, is_new = await ClubOwnership.objects.aget_or_create(player=player, club=club)
+            if not is_new:
+                await ClubOwnership.objects.filter(player=player, club=club).aupdate(count=F("count") + 1)
+        except Exception:
+            log.exception("Legacy pack failed")
+            await player.add_money(LEGACY_PACK_PRICE)
+            await interaction.followup.send("Something went wrong opening your pack, so you were refunded.")
+            return
+
+        ext = os.path.splitext(club.image.name)[1] or ".png"
+        filename = f"club{ext}"
+        status = "(New)" if is_new else "(Duplicate)"
+        embed = discord.Embed(
+            title="Legacy pack opened!",
+            description=f"{LEGACY_MARK} **{club.name}** {status}",
+        )
+        embed.set_image(url=f"attachment://{filename}")
+        embed.set_footer(text=f"Spent {LEGACY_PACK_PRICE} {settings.currency_name} • Balance: {player.money}")
+        await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename=filename))
+
     @app_commands.command(name="top")
     async def top(self, interaction: discord.Interaction):
         """See which clubs you have caught the most."""
@@ -649,10 +715,6 @@ async def setup(bot):
     await bot.add_cog(Scudettini(bot))
     await bot.add_cog(ClubGroup(bot))
     await bot.add_cog(ClubGame(bot))
-
-
-async def teardown(bot):
-    post_save.disconnect(sender=BallInstance, dispatch_uid=UID)
 
 
 async def teardown(bot):
