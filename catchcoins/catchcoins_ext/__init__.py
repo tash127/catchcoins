@@ -32,7 +32,7 @@ STREAK_KEY = "catchcoins_daily_streak"
 
 GUESS_REWARD = 3
 GUESS_REWARD_LEGACY = 6
-FEATURED_REWARD = 10  # coins for guessing a featured club (beats the legacy reward)
+FEATURED_REWARD = 100  # coins for guessing a featured club (beats the legacy reward)
 GUESS_TIME = 60  # seconds a round stays open
 GUESS_COOLDOWN = 10  # seconds before the same person can start another round
 LEGACY_WEIGHT = 0.3  # legacy clubs come up this many times as often in /guesstheclub (1.0 = same)
