@@ -12,9 +12,9 @@ class ClubFamilyAdmin(admin.ModelAdmin):
 
 @admin.register(Club)
 class ClubAdmin(admin.ModelAdmin):
-    list_display = ("name", "family", "is_legacy", "enabled")
-    list_editable = ("family", "is_legacy", "enabled")
-    list_filter = ("enabled", "is_legacy", "family")
+    list_display = ("name", "family", "is_legacy", "featured", "enabled")
+    list_editable = ("family", "is_legacy", "featured", "enabled")
+    list_filter = ("enabled", "featured", "is_legacy", "family")
     list_select_related = ("family",)
     search_fields = ("name", "alternative_names")
 
