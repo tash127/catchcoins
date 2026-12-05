@@ -33,11 +33,11 @@ GUESS_REWARD = 3
 GUESS_REWARD_LEGACY = 6
 GUESS_TIME = 60  # seconds a round stays open
 GUESS_COOLDOWN = 10  # seconds before the same person can start another round
-LEGACY_WEIGHT = 0.3  # legacy clubs come up this many times as often in /guesstheclub (1.0 = same)
+LEGACY_WEIGHT = 0.2  # legacy clubs come up this many times as often in /guesstheclub (1.0 = same)
 
 PACK_PRICE = 100
 PACK_SIZE = 5
-PACK_LEGACY_WEIGHT = 0.3  # legacy clubs come up this many times as often in packs
+PACK_LEGACY_WEIGHT = 0.2  # legacy clubs come up this many times as often in packs
 DUPLICATE_REFUND = 0  # coins given back for each club in a pack that you already own
 
 COLLECTION_PER_PAGE = 15  # lines shown per page in /club collection (family headers count as lines)
