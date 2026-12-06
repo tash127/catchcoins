@@ -31,18 +31,19 @@ WEEK_BONUS = 10  # extra bonus added for every 7 days of streak
 DAILY_KEY = "catchcoins_last_daily"
 STREAK_KEY = "catchcoins_daily_streak"
 
-GUESS_REWARD = 3
-GUESS_REWARD_LEGACY = 6
-FEATURED_REWARD = 100  # coins for guessing a featured club
-SHINY_REWARD = 20  # coins for guessing a shiny club (a featured shiny pays both added together)
+GUESS_REWARD = 3  # a normal club
+LEGACY_REWARD = 25  # added when the club is legacy
+FEATURED_REWARD = 100  # added when the club is featured
+SHINY_REWARD = 15  # added when the club is shiny
 GUESS_TIME = 60  # seconds a single round stays open
 TWIN_TIME = 90  # seconds a twin round stays open
 TWIN_CHANCE = 0.10  # chance that /guesstheclub shows two clubs (0.10 = 10%)
 GUESS_COOLDOWN = 10  # seconds before the same person can start another round
 LEGACY_WEIGHT = 0.3  # legacy clubs come up this many times as often in /guesstheclub (1.0 = same)
 FEATURED_WEIGHT = 3.0  # featured clubs come up this many times as often in /guesstheclub
-SHINY_CHANCE = 1 / 15  # chance that a spawned club is shiny (about 1 in 15)
+SHINY_CHANCE = 1 / 20  # chance that a spawned club is shiny (about 1 in 20)
 SHINY_STRENGTH = 0.22  # how strong the rainbow tint on shiny logos is (0 = none, 1 = full)
+RANKUP_COST = 5  # normal copies of a club needed to rank it up into a shiny
 
 PACK_PRICE = 100
 PACK_SIZE = 5
@@ -81,6 +82,48 @@ THEMES = {
         "line": (190, 170, 130),
         "text": (60, 48, 30),
         "accent": (150, 60, 40),
+    },
+    "parchment": {
+        "bg": (232, 216, 185),
+        "slot": (244, 232, 205),
+        "line": (170, 140, 95),
+        "text": (70, 50, 28),
+        "accent": (140, 70, 40),
+    },
+    "sand": {
+        "bg": (236, 224, 204),
+        "slot": (248, 240, 226),
+        "line": (196, 176, 140),
+        "text": (66, 56, 40),
+        "accent": (176, 110, 60),
+    },
+    "mint": {
+        "bg": (222, 240, 230),
+        "slot": (240, 251, 245),
+        "line": (150, 200, 175),
+        "text": (30, 60, 48),
+        "accent": (30, 130, 90),
+    },
+    "sky": {
+        "bg": (218, 234, 248),
+        "slot": (238, 246, 253),
+        "line": (140, 180, 215),
+        "text": (28, 50, 80),
+        "accent": (40, 110, 190),
+    },
+    "blush": {
+        "bg": (248, 226, 226),
+        "slot": (253, 242, 242),
+        "line": (214, 160, 160),
+        "text": (80, 40, 44),
+        "accent": (190, 60, 80),
+    },
+    "lavender": {
+        "bg": (232, 226, 246),
+        "slot": (245, 242, 252),
+        "line": (180, 168, 214),
+        "text": (50, 40, 80),
+        "accent": (110, 80, 190),
     },
     "dark": {
         "bg": (24, 26, 31),
@@ -165,13 +208,13 @@ def accepted_answers(club: Club) -> set[str]:
 
 def club_reward(club: Club, shiny: bool = False) -> int:
     total = 0
+    if club.is_legacy:
+        total += LEGACY_REWARD
     if club.featured:
         total += FEATURED_REWARD
     if shiny:
         total += SHINY_REWARD
-    if total:
-        return total
-    return GUESS_REWARD_LEGACY if club.is_legacy else GUESS_REWARD
+    return total or GUESS_REWARD
 
 
 def club_kind(club: Club, shiny: bool) -> str:
@@ -528,11 +571,13 @@ async def pick_clubs(count: int):
 
 async def load_groups(player: Player):
     clubs = [club async for club in Club.objects.filter(enabled=True).select_related("family").order_by("id")]
+    club_ids = {club.id for club in clubs}
     rows = [
         row async for row in ClubOwnership.objects.filter(player=player).values_list("club_id", "shiny_count")
     ]
     owned_ids = {club_id for club_id, _ in rows}
     shiny_ids = {club_id for club_id, shiny in rows if shiny > 0}
+    shiny_total = sum(shiny for club_id, shiny in rows if club_id in club_ids)
 
     grouped: dict[int | None, list[Club]] = {}
     families = {}
@@ -561,7 +606,7 @@ async def load_groups(player: Player):
         groups.append((title, members, owned, len(members)))
 
     numbers = {club.id: index + 1 for index, club in enumerate(clubs)}
-    return clubs, owned_ids, shiny_ids, groups, numbers
+    return clubs, owned_ids, shiny_ids, groups, numbers, shiny_total
 
 
 def paginate(groups):
@@ -615,9 +660,11 @@ def build_gallery_pages(groups, owned_ids, shiny_ids, numbers):
     return pages, family_pages
 
 
-def progress_text(owned: int, total: int, legacy_owned: int, legacy_total: int) -> str:
+def progress_text(owned: int, total: int, legacy_owned: int, legacy_total: int, shiny_total: int | None = None) -> str:
     percent = round(owned / total * 100, 1) if total else 0
     text = f"**{owned}/{total}** clubs found ({percent}%)"
+    if shiny_total is not None:
+        text += f" · 💎={shiny_total}"
     if legacy_total:
         legacy_percent = round(legacy_owned / legacy_total * 100, 1)
         text += f"\nLegacy completion: {legacy_percent}%"
@@ -1045,6 +1092,7 @@ class PagedView(discord.ui.View):
         self.update_buttons()
 
     def update_buttons(self):
+        self.first_button.disabled = self.page <= 0
         self.prev_button.disabled = self.page <= 0
         self.next_button.disabled = self.page >= self.pages - 1
         self.goto_button.disabled = self.pages <= 1
@@ -1067,6 +1115,11 @@ class PagedView(discord.ui.View):
                 await self.message.edit(view=self)
             except discord.HTTPException:
                 pass
+
+    @discord.ui.button(label="«", style=discord.ButtonStyle.secondary)
+    async def first_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.page = 0
+        await self.show(interaction)
 
     @discord.ui.button(label="Previous", style=discord.ButtonStyle.secondary)
     async def prev_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1106,11 +1159,13 @@ class CollectionView(PagedView):
 
 
 class GalleryView(PagedView):
-    def __init__(self, user_id, pages_data, family_pages, theme, owned, total, legacy_owned, legacy_total):
+    def __init__(
+        self, user_id, pages_data, family_pages, theme, owned, total, legacy_owned, legacy_total, shiny_total
+    ):
         super().__init__(user_id, len(pages_data), family_pages)
         self.pages_data = pages_data
         self.theme = theme
-        self.progress = progress_text(owned, total, legacy_owned, legacy_total)
+        self.progress = progress_text(owned, total, legacy_owned, legacy_total, shiny_total)
 
     async def render(self):
         page = self.pages_data[self.page]
@@ -1132,6 +1187,70 @@ class GalleryView(PagedView):
         await interaction.response.defer()
         embed, file = await self.render()
         await interaction.edit_original_response(embed=embed, attachments=[file], view=self)
+
+
+class RankupView(discord.ui.View):
+    def __init__(self, user_id: int, club_id: int):
+        super().__init__(timeout=45)
+        self.user_id = user_id
+        self.club_id = club_id
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your rank up.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Rank up", style=discord.ButtonStyle.success)
+    async def confirm_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        await interaction.response.defer()
+        async with user_lock(self.user_id):
+            player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            changed = await ClubOwnership.objects.filter(
+                player=player,
+                club_id=self.club_id,
+                club__enabled=True,
+                count__gte=F("shiny_count") + RANKUP_COST,
+            ).aupdate(count=F("count") - (RANKUP_COST - 1), shiny_count=F("shiny_count") + 1)
+
+        if not changed:
+            await interaction.edit_original_response(
+                content="You no longer have enough copies of that club.", view=None
+            )
+            return
+
+        row = await ClubOwnership.objects.filter(player=player, club_id=self.club_id).select_related("club").afirst()
+        club = row.club
+        await interaction.edit_original_response(content="Ranked up! 💎", view=None)
+
+        marks = f"{LEGACY_MARK} " if club.is_legacy else ""
+        embed = discord.Embed(
+            title="Rank up!",
+            description=(
+                f"{marks}**{club.name}** is now shiny! (Shiny💎)\n"
+                f"Used {RANKUP_COST} copies. You now have x{row.count} in total, including x{row.shiny_count} 💎."
+            ),
+            color=GOLD,
+        )
+        file = None
+        try:
+            data = await asyncio.to_thread(read_image, club)
+            image = await asyncio.to_thread(build_spawn_image, data, "shiny", True)
+            embed.set_image(url="attachment://rankup.png")
+            file = discord.File(io.BytesIO(image), filename="rankup.png")
+        except Exception:
+            log.exception("Could not draw the rank up image")
+
+        if file is not None:
+            await interaction.followup.send(embed=embed, file=file)
+        else:
+            await interaction.followup.send(embed=embed)
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        await interaction.response.edit_message(content="Cancelled.", view=None)
 
 
 class Scudettini(commands.GroupCog, name="earn-coins"):
@@ -1201,7 +1320,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         """See which clubs you've found."""
         await interaction.response.defer()
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-        clubs, owned_ids, shiny_ids, groups, _ = await load_groups(player)
+        clubs, owned_ids, shiny_ids, groups, _, _ = await load_groups(player)
         if not clubs:
             await interaction.followup.send("There are no clubs yet.")
             return
@@ -1243,7 +1362,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         """See your clubs as a sticker album."""
         await interaction.response.defer()
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-        clubs, owned_ids, shiny_ids, groups, numbers = await load_groups(player)
+        clubs, owned_ids, shiny_ids, groups, numbers, shiny_total = await load_groups(player)
         if not clubs:
             await interaction.followup.send("There are no clubs yet.")
             return
@@ -1260,6 +1379,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             len(clubs),
             len(owned_ids & legacy_ids),
             len(legacy_ids),
+            shiny_total,
         )
         embed, file = await view.render()
         view.message = await interaction.followup.send(embed=embed, file=file, view=view, wait=True)
@@ -1278,6 +1398,64 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         await interaction.response.send_message(
             f"Theme set to **{style.name}**. Try /{CLUB_GROUP} gallery or /{CLUB_GROUP} showcase!", ephemeral=True
         )
+
+    @app_commands.command(name="rankup")
+    @app_commands.describe(club=f"A club you have {RANKUP_COST} or more normal copies of")
+    async def rankup(self, interaction: discord.Interaction, club: str):
+        """Turn copies of a club into a shiny version."""
+        try:
+            club_id = int(club)
+        except ValueError:
+            await interaction.response.send_message(
+                "Please pick a club from the list that appears as you type.", ephemeral=True
+            )
+            return
+
+        player = await Player.objects.filter(discord_id=interaction.user.id).afirst()
+        owned = None
+        if player is not None:
+            owned = (
+                await ClubOwnership.objects.filter(
+                    player=player,
+                    club_id=club_id,
+                    club__enabled=True,
+                    count__gte=F("shiny_count") + RANKUP_COST,
+                )
+                .select_related("club")
+                .afirst()
+            )
+        if owned is None:
+            await interaction.response.send_message(
+                f"You need at least {RANKUP_COST} normal copies of a club to rank it up.", ephemeral=True
+            )
+            return
+
+        copies = owned.count - owned.shiny_count
+        view = RankupView(interaction.user.id, club_id)
+        await interaction.response.send_message(
+            f"Rank up **{owned.club.name}**? This uses {RANKUP_COST} of your {copies} normal copies "
+            "and gives you a shiny 💎 version.",
+            view=view,
+            ephemeral=True,
+        )
+
+    @rankup.autocomplete("club")
+    async def rankup_autocomplete(self, interaction: discord.Interaction, current: str):
+        player = await Player.objects.filter(discord_id=interaction.user.id).afirst()
+        if player is None:
+            return []
+        owned = ClubOwnership.objects.filter(
+            player=player, club__enabled=True, count__gte=F("shiny_count") + RANKUP_COST
+        )
+        if current:
+            owned = owned.filter(club__name__icontains=current)
+        rows = [row async for row in owned.select_related("club").order_by("club__name")[:25]]
+        return [
+            app_commands.Choice(
+                name=f"{row.club.name} ({row.count - row.shiny_count} copies)"[:100], value=str(row.club_id)
+            )
+            for row in rows
+        ]
 
     @app_commands.command(name="pack")
     async def pack(self, interaction: discord.Interaction):
@@ -1413,7 +1591,8 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         for index, row in enumerate(rows):
             marker = medals[index] if index < 3 else f"**{index + 1}.**"
             star = f"{LEGACY_MARK} " if row.club.is_legacy else ""
-            lines.append(f"{marker} {star}{row.club.name} - x{row.count}")
+            shiny = f" (x{row.shiny_count} 💎)" if row.shiny_count else ""
+            lines.append(f"{marker} {star}{row.club.name} - x{row.count}{shiny}")
 
         embed = discord.Embed(title="Your top 10 most caught clubs", description="\n".join(lines))
         embed.set_footer(text=f"{await owned.acount()} different clubs found")
