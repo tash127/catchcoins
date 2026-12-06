@@ -59,6 +59,9 @@ class ClubOwnership(models.Model):
     club = models.ForeignKey(Club, on_delete=models.CASCADE, related_name="ownerships")
     obtained_at = models.DateTimeField(auto_now_add=True)
     count = models.PositiveIntegerField(default=1, help_text="How many times this player has caught this club.")
+    shiny_count = models.PositiveIntegerField(
+        default=0, help_text="How many of this club's catches were the shiny variant."
+    )
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["player", "club"], name="catchcoins_unique_player_club")]
