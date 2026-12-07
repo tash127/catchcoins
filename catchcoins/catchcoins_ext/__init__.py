@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import io
 import logging
 import math
@@ -7,12 +8,14 @@ import random
 import re
 import time
 import unicodedata
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Optional
 
 import discord
 from discord import app_commands
 from discord.ext import commands
-from django.db.models import F
+from django.db.models import F, Q
 from django.db.models.signals import post_save
 from django.utils import timezone
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
@@ -34,16 +37,26 @@ STREAK_KEY = "catchcoins_daily_streak"
 GUESS_REWARD = 3  # a normal club
 LEGACY_REWARD = 25  # added when the club is legacy
 FEATURED_REWARD = 100  # added when the club is featured
-SHINY_REWARD = 15  # added when the club is shiny
+SHINY_REWARD = 15  # added when the club is shiny 💎
+PRISMATIC_REWARD = 125  # added when the club is prismatic 🌈
+COSMIC_REWARD = 250  # added when the club is cosmic 🌌
 GUESS_TIME = 60  # seconds a single round stays open
 TWIN_TIME = 90  # seconds a twin round stays open
 TWIN_CHANCE = 0.10  # chance that /guesstheclub shows two clubs (0.10 = 10%)
 GUESS_COOLDOWN = 10  # seconds before the same person can start another round
 LEGACY_WEIGHT = 0.3  # legacy clubs come up this many times as often in /guesstheclub (1.0 = same)
 FEATURED_WEIGHT = 3.0  # featured clubs come up this many times as often in /guesstheclub
-SHINY_CHANCE = 1 / 20  # chance that a spawned club is shiny (about 1 in 20)
-SHINY_STRENGTH = 0.22  # how strong the rainbow tint on shiny logos is (0 = none, 1 = full)
+
+# Chances that a spawned club is special. They are separate slices of one roll, so they never overlap.
+SHINY_CHANCE = 1 / 30  # shiny 💎, about 1 in 30
+PRISMATIC_CHANCE = 1 / 100  # prismatic 🌈, about 1 in 100
+COSMIC_CHANCE = 1 / 150  # cosmic 🌌, about 1 in 150 (can't be crafted, only caught)
+SHINY_STRENGTH = 0.24  # how strongly shiny logos are tinted icy blue (0 = none, 1 = full)
+SHINY_RAINBOW = 0.08  # the small rainbow hint left on shiny logos (0 = none)
+PRISMATIC_STRENGTH = 0.28  # rainbow tint on prismatic logos
+COSMIC_STRENGTH = 0.14  # violet/cyan tint on cosmic logos
 RANKUP_COST = 5  # normal copies of a club needed to rank it up into a shiny
+PRISMATIC_COST = 5  # shiny copies of a club needed to rank it up into a prismatic
 
 PACK_PRICE = 100
 PACK_SIZE = 5
@@ -53,10 +66,10 @@ DUPLICATE_REFUND = 0  # coins given back for each club in a pack that you alread
 LEGACY_PACK_PRICE = 200  # price of /club legacypack (always gives one legacy club)
 
 COLLECTION_PER_PAGE = 15  # clubs shown per page in /club collection (family headers don't count)
-SHOW_MISSING_NAMES = False  # True = show the names of clubs you haven't found (spoils the quiz!)
+OWNED_MARK = "✅"  # shown in front of clubs you have found in /club collection
+MISSING_MARK = "⬜"  # shown in front of clubs you haven't found (their names are shown)
 LEGACY_MARK = "(⭐)"  # shown in front of legacy clubs
 FEATURED_MARK = "(🔥)"  # shown in front of featured clubs in /club collection
-SHINY_MARK = "(💎)"  # shown in front of clubs you own a shiny of
 NO_FAMILY_TITLE = "Other clubs"  # heading for clubs without a family
 
 GALLERY_COLS = 5
@@ -65,12 +78,14 @@ GALLERY_PER_PAGE = GALLERY_COLS * GALLERY_ROWS
 GALLERY_SLOT_W = 230
 GALLERY_SLOT_H = 250
 GALLERY_PAD = 24
-GALLERY_HEADER = 110
+GALLERY_HEADER = 140
 
 FAVOURITES_KEY = "catchcoins_favourites"
 FAVOURITE_SLOTS = 3
 THEME_KEY = "catchcoins_theme"
 DEFAULT_THEME = "dark"
+FRAME_KEY = "catchcoins_frame"
+TITLE_KEY = "catchcoins_album_title"
 SHOWCASE_TILE = 420  # size of each club picture in /club showcase
 SHOWCASE_PAD = 30
 SHOWCASE_TEXT = 70
@@ -90,33 +105,12 @@ THEMES = {
         "text": (70, 50, 28),
         "accent": (140, 70, 40),
     },
-    "sand": {
-        "bg": (236, 224, 204),
-        "slot": (248, 240, 226),
-        "line": (196, 176, 140),
-        "text": (66, 56, 40),
-        "accent": (176, 110, 60),
-    },
-    "mint": {
-        "bg": (222, 240, 230),
-        "slot": (240, 251, 245),
-        "line": (150, 200, 175),
-        "text": (30, 60, 48),
-        "accent": (30, 130, 90),
-    },
     "sky": {
         "bg": (218, 234, 248),
         "slot": (238, 246, 253),
         "line": (140, 180, 215),
         "text": (28, 50, 80),
         "accent": (40, 110, 190),
-    },
-    "blush": {
-        "bg": (248, 226, 226),
-        "slot": (253, 242, 242),
-        "line": (214, 160, 160),
-        "text": (80, 40, 44),
-        "accent": (190, 60, 80),
     },
     "lavender": {
         "bg": (232, 226, 246),
@@ -153,6 +147,62 @@ THEMES = {
         "text": (225, 232, 255),
         "accent": (140, 190, 255),
     },
+    "volcano": {
+        "bg": (26, 13, 9),
+        "slot": (52, 25, 16),
+        "line": (150, 62, 26),
+        "text": (255, 228, 202),
+        "accent": (255, 112, 28),
+    },
+    "cyber": {
+        "bg": (8, 7, 18),
+        "slot": (20, 17, 40),
+        "line": (150, 48, 170),
+        "text": (226, 250, 255),
+        "accent": (0, 228, 255),
+    },
+    "ink": {
+        "bg": (10, 10, 10),
+        "slot": (26, 26, 26),
+        "line": (84, 84, 84),
+        "text": (246, 246, 246),
+        "accent": (190, 190, 190),
+    },
+    "rossoneri": {
+        "bg": (18, 9, 10),
+        "slot": (42, 14, 17),
+        "line": (128, 30, 36),
+        "text": (246, 238, 238),
+        "accent": (228, 42, 48),
+    },
+    "amethyst": {
+        "bg": (28, 16, 48),
+        "slot": (48, 29, 80),
+        "line": (116, 84, 176),
+        "text": (242, 232, 255),
+        "accent": (236, 196, 92),
+    },
+}
+
+# Showcase frames: name shown in /club frame. The last two are unlocked by owning a club of that tier.
+FRAMES = {
+    "none": "No frame",
+    "gold": "Gold",
+    "silver": "Silver",
+    "wood": "Wood",
+    "ruby": "Ruby",
+    "emerald": "Emerald",
+    "neon": "Neon",
+    "prismatic": "Prismatic (own a 🌈 club)",
+    "cosmic": "Cosmic (own a 🌌 club)",
+}
+FRAME_UNLOCKS = {"prismatic": "prismatic_count", "cosmic": "cosmic_count"}
+FRAME_COLORS = {  # body, highlight, shadow
+    "gold": ((196, 150, 40), (255, 230, 150), (120, 84, 16)),
+    "silver": ((150, 158, 172), (238, 242, 250), (84, 90, 104)),
+    "wood": ((112, 72, 36), (170, 120, 66), (56, 34, 16)),
+    "ruby": ((176, 24, 58), (255, 128, 152), (96, 8, 28)),
+    "emerald": ((16, 128, 80), (128, 232, 176), (6, 70, 42)),
 }
 
 KIND_COLORS = {
@@ -169,6 +219,26 @@ GREEN = discord.Color.green()
 RED = discord.Color.red()
 ORANGE = discord.Color.orange()
 GOLD = discord.Color.gold()
+
+# The special versions of a club, from most common to rarest. "normal" is a plain club.
+TIER_NAME = {"shiny": "Shiny", "prismatic": "Prismatic", "cosmic": "Cosmic"}
+TIER_EMOJI = {"shiny": "💎", "prismatic": "🌈", "cosmic": "🌌"}
+TIER_REWARD = {"shiny": SHINY_REWARD, "prismatic": PRISMATIC_REWARD, "cosmic": COSMIC_REWARD}
+TIER_COLOR = {
+    "shiny": discord.Color.from_rgb(125, 214, 245),
+    "prismatic": discord.Color.from_rgb(236, 100, 220),
+    "cosmic": discord.Color.from_rgb(130, 90, 255),
+}
+TIER_OUTLINE = {"shiny": (130, 225, 255), "prismatic": (255, 110, 225), "cosmic": (150, 110, 255)}
+TIER_GLOW = {"shiny": (140, 225, 255), "prismatic": (255, 255, 255), "cosmic": (120, 210, 255)}
+TIER_GLOW_STRENGTH = {"shiny": 0.55, "prismatic": 0.8, "cosmic": 1.2}
+TIER_SPARKS = {
+    "shiny": [(255, 255, 255, 225), (190, 235, 255, 215), (150, 210, 255, 210)],
+    "prismatic": [(255, 255, 255, 230), (255, 240, 170, 215), (255, 190, 240, 215)],
+    "cosmic": [(255, 255, 255, 230), (200, 230, 255, 220), (220, 190, 255, 215)],
+}
+ART_TIERS = ("prismatic", "cosmic")  # tiers that get their own background in the gallery and showcase
+TIER_FIELD = {"shiny": "shiny_count", "prismatic": "prismatic_count", "cosmic": "cosmic_count"}  # database columns
 
 UID = "catchcoins_give_coin"
 
@@ -206,25 +276,69 @@ def accepted_answers(club: Club) -> set[str]:
     return answers
 
 
-def club_reward(club: Club, shiny: bool = False) -> int:
+def roll_tier() -> str:
+    """One roll decides whether a spawned club is normal, shiny, prismatic or cosmic."""
+    roll = random.random()
+    if roll < COSMIC_CHANCE:
+        return "cosmic"
+    roll -= COSMIC_CHANCE
+    if roll < PRISMATIC_CHANCE:
+        return "prismatic"
+    roll -= PRISMATIC_CHANCE
+    if roll < SHINY_CHANCE:
+        return "shiny"
+    return "normal"
+
+
+def best_tier(shiny: int, prismatic: int, cosmic: int) -> str:
+    if cosmic > 0:
+        return "cosmic"
+    if prismatic > 0:
+        return "prismatic"
+    if shiny > 0:
+        return "shiny"
+    return "normal"
+
+
+def tier_marks(shiny: int, prismatic: int, cosmic: int) -> str:
+    emojis = "".join(
+        TIER_EMOJI[tier] for tier, amount in (("shiny", shiny), ("prismatic", prismatic), ("cosmic", cosmic)) if amount
+    )
+    return f"({emojis}) " if emojis else ""
+
+
+def tier_counts_text(shiny: int, prismatic: int, cosmic: int) -> str:
+    parts = [
+        f"x{amount} {TIER_EMOJI[tier]}"
+        for tier, amount in (("shiny", shiny), ("prismatic", prismatic), ("cosmic", cosmic))
+        if amount
+    ]
+    return ", ".join(parts)
+
+
+def club_reward(club: Club, tier: str = "normal") -> int:
     total = 0
     if club.is_legacy:
         total += LEGACY_REWARD
     if club.featured:
         total += FEATURED_REWARD
-    if shiny:
-        total += SHINY_REWARD
+    total += TIER_REWARD.get(tier, 0)
     return total or GUESS_REWARD
 
 
-def club_kind(club: Club, shiny: bool) -> str:
-    if shiny:
-        return "shiny"
+def club_kind(club: Club, tier: str) -> str:
+    if tier != "normal":
+        return tier
     if club.featured:
         return "featured"
     if club.is_legacy:
         return "legacy"
     return "normal"
+
+
+def clean_title(text: str, limit: int = 24) -> str:
+    text = "".join(ch for ch in str(text) if ch.isprintable() and ord(ch) < 0x250)
+    return " ".join(text.split())[:limit].strip()
 
 
 def make_hint(name: str) -> str:
@@ -256,13 +370,13 @@ def get_theme(extra_data) -> dict:
     return THEMES.get(name, THEMES[DEFAULT_THEME])
 
 
-async def record_find(player: Player, club: Club, shiny: bool = False) -> bool:
+async def record_find(player: Player, club: Club, tier: str = "normal") -> bool:
     ownership, is_new = await ClubOwnership.objects.aget_or_create(player=player, club=club)
     updates = {}
     if not is_new:
         updates["count"] = F("count") + 1
-    if shiny:
-        updates["shiny_count"] = F("shiny_count") + 1
+    if tier in TIER_FIELD:
+        updates[TIER_FIELD[tier]] = F(TIER_FIELD[tier]) + 1
     if updates:
         await ClubOwnership.objects.filter(pk=ownership.pk).aupdate(**updates)
     return is_new
@@ -283,29 +397,107 @@ def fit_text(draw, text: str, font, max_width: int) -> str:
     return text + "..."
 
 
-def rainbow(size, saturation: int = 110, value: int = 255, span: int = 200) -> Image.Image:
+def diagonal(size) -> Image.Image:
+    """A grey gradient running from the top left corner (0) to the bottom right (255)."""
     w, h = size
-    base = Image.linear_gradient("L")
-    diagonal = base.transform(
+    return Image.linear_gradient("L").transform(
         (w, h),
         Image.Transform.AFFINE,
         (0, 0, 0, 255 / (2 * w), 255 / (2 * h), 0),
         resample=Image.Resampling.BILINEAR,
     )
-    hue = diagonal.point(lambda v: v * span // 255)
+
+
+def rainbow(size, saturation: int = 110, value: int = 255, span: int = 200) -> Image.Image:
+    w, h = size
+    hue = diagonal(size).point(lambda v: v * span // 255)
     return Image.merge(
         "HSV", (hue, Image.new("L", (w, h), saturation), Image.new("L", (w, h), value))
     ).convert("RGB")
 
 
-def apply_shiny(logo: Image.Image) -> Image.Image:
+def noise_field(size, octaves: int = 4) -> Image.Image:
+    """Soft cloudy noise (grey image) used for the cosmic nebula and the prismatic wobble."""
+    w, h = size
+    result = None
+    for octave in range(octaves):
+        cells = 2 ** (octave + 2)
+        layer = Image.effect_noise((cells, cells), 70).resize((w, h), Image.Resampling.BICUBIC)
+        result = layer if result is None else Image.blend(result, layer, 0.4 * 0.5 ** (octave - 1))
+    return ImageOps.autocontrast(result, cutoff=1)
+
+
+def prism_stripes(size, cycles: float = 2.2, saturation: int = 205, value: int = 240) -> Image.Image:
+    """Diagonal rainbow bands with a slight wobble."""
+    w, h = size
+    hue = diagonal(size).point(lambda v: int(v * cycles) % 256)
+    wobble = noise_field(size, 3).point(lambda v: v // 10)
+    hue = ImageChops.add(hue, wobble, 1.0, -12)
+    return Image.merge(
+        "HSV", (hue, Image.new("L", (w, h), saturation), Image.new("L", (w, h), value))
+    ).convert("RGB")
+
+
+def cosmic_background(size) -> Image.Image:
+    w, h = size
+    base = ImageOps.colorize(
+        Image.linear_gradient("L").resize((w, h)), black=(8, 6, 28), white=(30, 12, 62)
+    ).convert("RGB")
+
+    def cloud(power: float, colour, gain: float = 1.0):
+        field = noise_field(size, 5).point(lambda v: int(255 * ((v / 255) ** power) * gain))
+        return ImageOps.colorize(field, black=(0, 0, 0), white=colour)
+
+    out = ImageChops.screen(base, cloud(2.2, (150, 60, 220)))
+    out = ImageChops.screen(out, cloud(2.6, (40, 170, 235), 0.8))
+    pink = noise_field(size, 4).point(lambda v: min(255, max(0, v - 150) * 3))
+    out = ImageChops.screen(out, ImageOps.colorize(pink, black=(0, 0, 0), white=(160, 50, 120)))
+
+    stars = Image.new("RGBA", size, (0, 0, 0, 0))
+    star_draw = ImageDraw.Draw(stars)
+    for _ in range(max(30, w * h // 1800)):
+        x, y = random.randint(0, w - 1), random.randint(0, h - 1)
+        r = random.choice((0, 0, 0, 1))
+        star_draw.ellipse([x - r, y - r, x + r, y + r], fill=(255, 255, 255, random.randint(110, 255)))
+    result = out.convert("RGBA")
+    result.alpha_composite(stars.filter(ImageFilter.GaussianBlur(1.6)))
+    result.alpha_composite(stars)
+    big = ImageDraw.Draw(result, "RGBA")
+    for _ in range(max(2, w * h // 60000)):
+        draw_sparkle(
+            big,
+            random.randint(10, max(11, w - 10)),
+            random.randint(10, max(11, h - 10)),
+            random.randint(5, max(6, min(w, h) // 40)),
+            (220, 235, 255, 230),
+        )
+    return result
+
+
+def apply_tier(logo: Image.Image, tier: str) -> Image.Image:
+    """Give a club logo the look of its tier (tint and glare). Normal logos come back unchanged."""
+    if tier == "normal":
+        return logo
     logo = logo.convert("RGBA")
     w, h = logo.size
     alpha = logo.getchannel("A")
-    tinted = Image.blend(logo.convert("RGB"), rainbow((w, h)), SHINY_STRENGTH)
+    rgb = logo.convert("RGB")
+    if tier == "shiny":
+        ice = ImageOps.colorize(diagonal((w, h)), black=(95, 175, 255), white=(200, 248, 255))
+        tinted = Image.blend(rgb, ice, SHINY_STRENGTH)
+        tinted = Image.blend(tinted, rainbow((w, h)), SHINY_RAINBOW)
+        glare_level = 130
+    elif tier == "prismatic":
+        tinted = Image.blend(rgb, prism_stripes((w, h), 1.6, 215, 255), PRISMATIC_STRENGTH)
+        glare_level = 170
+    else:
+        cosmic = ImageOps.colorize(diagonal((w, h)), black=(150, 90, 255), white=(70, 215, 255))
+        tinted = Image.blend(rgb, cosmic, COSMIC_STRENGTH)
+        glare_level = 110
+
     glare = Image.new("L", (w, h), 0)
     ImageDraw.Draw(glare).polygon(
-        [(int(w * 0.15), h), (int(w * 0.40), h), (int(w * 0.85), 0), (int(w * 0.60), 0)], fill=120
+        [(int(w * 0.15), h), (int(w * 0.40), h), (int(w * 0.85), 0), (int(w * 0.60), 0)], fill=glare_level
     )
     glare = glare.filter(ImageFilter.GaussianBlur(max(2, w // 18)))
     glare = ImageChops.multiply(glare, alpha)
@@ -313,6 +505,15 @@ def apply_shiny(logo: Image.Image) -> Image.Image:
     result.paste(Image.new("RGBA", (w, h), (255, 255, 255, 255)), (0, 0), glare)
     result.putalpha(alpha)
     return result
+
+
+def add_glow(tile: Image.Image, logo: Image.Image, pos, colour, radius: float, strength: float = 1.0):
+    mask = Image.new("L", tile.size, 0)
+    mask.paste(logo.getchannel("A"), pos)
+    mask = mask.filter(ImageFilter.GaussianBlur(radius))
+    if strength != 1.0:
+        mask = mask.point(lambda v: min(255, int(v * strength)))
+    tile.paste(Image.new("RGBA", tile.size, tuple(colour) + (255,)), (0, 0), mask)
 
 
 def draw_sparkle(draw, cx, cy, r, fill):
@@ -332,14 +533,14 @@ def draw_sparkle(draw, cx, cy, r, fill):
     )
 
 
-def add_sparkles(draw, box, count: int, small: int, large: int):
+def add_sparkles(draw, box, count: int, small: int, large: int, palette=None):
     x0, y0, x1, y1 = box
+    palette = palette or TIER_SPARKS["shiny"]
     for _ in range(count):
         cx = random.randint(int(x0), int(x1))
         cy = random.randint(int(y0), int(y1))
         r = random.randint(small, large)
-        colour = random.choice([(255, 255, 255, 220), (255, 240, 170, 210), (190, 235, 255, 210)])
-        draw_sparkle(draw, cx, cy, r, colour)
+        draw_sparkle(draw, cx, cy, r, random.choice(palette))
 
 
 def draw_star(draw, cx, cy, r, fill):
@@ -363,31 +564,50 @@ def draw_flame(draw, cx, cy, r, fill):
 def make_background(size, kind: str) -> Image.Image:
     w, h = size
     if kind == "shiny":
-        dark = Image.new("RGB", size, (22, 24, 40))
-        return Image.blend(dark, rainbow(size, saturation=140, value=235, span=215), 0.42).convert("RGBA")
+        dark = Image.new("RGB", size, (16, 24, 52))
+        ice = ImageOps.colorize(diagonal(size), black=(22, 70, 140), white=(150, 228, 255))
+        background = Image.blend(dark, ice, 0.55)
+        return Image.blend(background, rainbow(size, saturation=130, value=235, span=215), 0.14).convert("RGBA")
+    if kind == "prismatic":
+        return Image.blend(Image.new("RGB", size, (26, 26, 40)), prism_stripes(size), 0.9).convert("RGBA")
+    if kind == "cosmic":
+        return cosmic_background(size)
     top, bottom = KIND_COLORS.get(kind, KIND_COLORS["normal"])
     gradient = Image.linear_gradient("L").resize((w, h))
     return ImageOps.colorize(gradient, black=top, white=bottom).convert("RGBA")
 
 
-def make_tile(data: bytes, size, kind: str, shiny: bool, radius: int = 28) -> Image.Image:
+@functools.lru_cache(maxsize=16)
+def slot_art(tier: str, w: int, h: int, radius: int) -> Image.Image:
+    """A rounded tier background for gallery slots and showcase slots (cached, never change it)."""
+    art = make_background((w, h), tier)
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
+    art.putalpha(mask)
+    return art
+
+
+def make_tile(data: bytes, size, kind: str, tier: str, radius: int = 28) -> Image.Image:
     w, h = size
     tile = make_background(size, kind)
     try:
         with Image.open(io.BytesIO(data)) as source:
             logo = ImageOps.contain(source.convert("RGBA"), (int(w * 0.84), int(h * 0.84)))
-        if shiny:
-            logo = apply_shiny(logo)
-        tile.paste(logo, ((w - logo.width) // 2, (h - logo.height) // 2), logo)
+        pos = ((w - logo.width) // 2, (h - logo.height) // 2)
+        if tier != "normal":
+            logo = apply_tier(logo, tier)
+            add_glow(tile, logo, pos, TIER_GLOW[tier], max(6, w // 45), TIER_GLOW_STRENGTH[tier])
+        tile.paste(logo, pos, logo)
     except Exception:
         log.exception("Could not draw a club image")
-    if shiny:
+    if tier != "normal":
         add_sparkles(
             ImageDraw.Draw(tile, "RGBA"),
             (w * 0.05, h * 0.05, w * 0.95, h * 0.95),
             8,
             max(6, w // 70),
             max(12, w // 24),
+            TIER_SPARKS[tier],
         )
     mask = Image.new("L", size, 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
@@ -395,8 +615,8 @@ def make_tile(data: bytes, size, kind: str, shiny: bool, radius: int = 28) -> Im
     return tile
 
 
-def build_spawn_image(data: bytes, kind: str, shiny: bool) -> bytes:
-    tile = make_tile(data, (900, 600), kind, shiny, radius=36)
+def build_spawn_image(data: bytes, kind: str, tier: str) -> bytes:
+    tile = make_tile(data, (900, 600), kind, tier, radius=36)
     out = io.BytesIO()
     tile.save(out, format="PNG")
     return out.getvalue()
@@ -410,10 +630,10 @@ def build_twin_image(items) -> bytes:
     draw = ImageDraw.Draw(canvas, "RGBA")
     font = get_font(44)
 
-    for index, (data, kind, shiny) in enumerate(items):
+    for index, (data, kind, tier) in enumerate(items):
         x = pad + index * (tile_size + pad)
         y = pad
-        tile = make_tile(data, (tile_size, tile_size), kind, shiny)
+        tile = make_tile(data, (tile_size, tile_size), kind, tier)
         canvas.paste(tile, (x, y), tile)
 
         label = f"{index + 1} - {SIDES[index]}"
@@ -425,7 +645,41 @@ def build_twin_image(items) -> bytes:
     return out.getvalue()
 
 
-def build_showcase(slots, theme) -> bytes:
+def frame_ring(canvas, box, grow: int, width: int, fill, radius: int, blur: float = 0):
+    x0, y0, x1, y1 = box
+    mask = Image.new("L", canvas.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [x0 - grow, y0 - grow, x1 + grow, y1 + grow], radius=radius + grow, outline=255, width=width
+    )
+    if blur:
+        mask = mask.filter(ImageFilter.GaussianBlur(blur))
+    source = Image.new("RGB", canvas.size, fill) if isinstance(fill, tuple) else fill
+    canvas.paste(source, (0, 0), mask)
+
+
+def draw_frame(canvas, box, style: str, radius: int = 28):
+    """Draw a decorative frame around one showcase slot."""
+    if style in FRAME_COLORS:
+        body, light, dark = FRAME_COLORS[style]
+        width = 16 if style == "wood" else 12
+        frame_ring(canvas, box, width, width, body, radius)
+        frame_ring(canvas, box, width - 3, 3, light, radius)
+        frame_ring(canvas, box, 1, 2, dark, radius)
+    elif style == "neon":
+        frame_ring(canvas, box, 5, 8, (0, 230, 255), radius, blur=9)
+        frame_ring(canvas, box, 5, 8, (0, 230, 255), radius, blur=9)
+        frame_ring(canvas, box, 4, 3, (225, 255, 255), radius)
+    elif style == "prismatic":
+        frame_ring(canvas, box, 12, 12, rainbow(canvas.size, 170, 255, 255), radius)
+        frame_ring(canvas, box, 1, 2, (255, 255, 255), radius)
+    elif style == "cosmic":
+        gradient = ImageOps.colorize(diagonal(canvas.size), black=(130, 80, 255), white=(60, 220, 255))
+        frame_ring(canvas, box, 12, 18, (150, 120, 255), radius, blur=8)
+        frame_ring(canvas, box, 12, 12, gradient, radius)
+        frame_ring(canvas, box, 1, 2, (235, 245, 255), radius)
+
+
+def build_showcase(slots, theme, frame: str = "none") -> bytes:
     tile, pad, text_height = SHOWCASE_TILE, SHOWCASE_PAD, SHOWCASE_TEXT
     width = FAVOURITE_SLOTS * tile + (FAVOURITE_SLOTS + 1) * pad
     height = tile + text_height + 2 * pad
@@ -440,21 +694,27 @@ def build_showcase(slots, theme) -> bytes:
 
         slot = slots[index] if index < len(slots) else None
         if slot is None:
-            label, data, shiny = "Empty slot", None, False
+            label, data, tier = "Empty slot", None, "normal"
         else:
-            label, data, shiny = slot
+            label, data, tier = slot
+
+        if tier in ART_TIERS:
+            art = slot_art(tier, tile + 1, tile + 1, 28)
+            canvas.paste(art, (x, y), art)
 
         if data:
             try:
                 with Image.open(io.BytesIO(data)) as source:
                     logo = ImageOps.contain(source.convert("RGBA"), (tile - 40, tile - 40))
-                if shiny:
-                    logo = apply_shiny(logo)
+                logo = apply_tier(logo, tier)
                 canvas.paste(logo, (x + (tile - logo.width) // 2, y + (tile - logo.height) // 2), logo)
-                if shiny:
-                    add_sparkles(draw, (x + 20, y + 20, x + tile - 20, y + tile - 20), 6, 7, 16)
+                if tier != "normal":
+                    add_sparkles(draw, (x + 20, y + 20, x + tile - 20, y + tile - 20), 6, 7, 16, TIER_SPARKS[tier])
             except Exception:
                 log.exception("Could not draw a showcase image")
+
+        if frame != "none":
+            draw_frame(canvas, (x, y, x + tile, y + tile), frame, 28)
 
         text = fit_text(draw, label, font, tile)
         text_width = draw.textlength(text, font=font)
@@ -465,42 +725,51 @@ def build_showcase(slots, theme) -> bytes:
     return out.getvalue()
 
 
-def build_gallery_page(page, images, theme) -> bytes:
+def build_gallery_page(page, images, theme, album_title: str) -> bytes:
     cols, rows = GALLERY_COLS, GALLERY_ROWS
     sw, sh, pad, header = GALLERY_SLOT_W, GALLERY_SLOT_H, GALLERY_PAD, GALLERY_HEADER
     width = cols * sw + (cols + 1) * pad
     height = header + rows * sh + (rows + 1) * pad
     canvas = Image.new("RGB", (width, height), theme["bg"])
     draw = ImageDraw.Draw(canvas, "RGBA")
+    album_font = get_font(30)
     title_font = get_font(58)
     count_font = get_font(44)
     name_font = get_font(25)
     number_font = get_font(26)
+    badge_font = get_font(20)
     mark_font = get_font(84)
 
     count_text = f"{page['owned']}/{page['total']}"
     count_width = draw.textlength(count_text, font=count_font)
+    draw.text((pad, 14), fit_text(draw, album_title, album_font, width - 2 * pad), font=album_font, fill=theme["accent"])
     title = fit_text(draw, page["title"].upper(), title_font, int(width - count_width - 3 * pad))
-    draw.text((pad, 26), title, font=title_font, fill=theme["text"])
-    draw.text((width - pad - count_width, 36), count_text, font=count_font, fill=theme["accent"])
+    draw.text((pad, 52), title, font=title_font, fill=theme["text"])
+    draw.text((width - pad - count_width, 62), count_text, font=count_font, fill=theme["accent"])
     draw.line([(pad, header - 8), (width - pad, header - 8)], fill=theme["line"], width=4)
 
-    for position, (club, owned, shiny, number) in enumerate(page["entries"]):
+    for position, (club, owned, tier, number, count) in enumerate(page["entries"]):
         col = position % cols
         row = position // cols
         x = pad + col * (sw + pad)
         y = header + pad + row * (sh + pad)
 
+        special = owned and tier != "normal"
         outline, line_width = theme["line"], 2
-        if owned and shiny:
-            outline, line_width = (130, 225, 255), 6
+        if special:
+            outline, line_width = TIER_OUTLINE[tier], 6
         elif club.featured:
             outline, line_width = (255, 120, 40), 6
         elif club.is_legacy:
             outline, line_width = (255, 200, 60), 6
-        draw.rounded_rectangle(
-            [x, y, x + sw, y + sh], radius=22, fill=theme["slot"], outline=outline, width=line_width
-        )
+        box = [x, y, x + sw, y + sh]
+        draw.rounded_rectangle(box, radius=22, fill=theme["slot"], outline=outline, width=line_width)
+
+        on_art = owned and tier in ART_TIERS
+        if on_art:
+            art = slot_art(tier, sw + 1, sh + 1, 22)
+            canvas.paste(art, (x, y), art)
+            draw.rounded_rectangle(box, radius=22, outline=outline, width=line_width)
 
         if owned:
             data = images.get(club.id)
@@ -508,16 +777,32 @@ def build_gallery_page(page, images, theme) -> bytes:
                 try:
                     with Image.open(io.BytesIO(data)) as source:
                         logo = ImageOps.contain(source.convert("RGBA"), (sw - 40, sh - 100))
-                    if shiny:
-                        logo = apply_shiny(logo)
+                    logo = apply_tier(logo, tier)
                     canvas.paste(logo, (x + (sw - logo.width) // 2, y + 36 + (sh - 100 - logo.height) // 2), logo)
                 except Exception:
                     log.exception("Could not draw a gallery image")
             name = fit_text(draw, club.name, name_font, sw - 24)
             name_width = draw.textlength(name, font=name_font)
-            draw.text((x + (sw - name_width) / 2, y + sh - 44), name, font=name_font, fill=theme["text"])
-            if shiny:
-                add_sparkles(draw, (x + 14, y + 40, x + sw - 14, y + sh - 60), 4, 6, 12)
+            if on_art:
+                draw.text(
+                    (x + (sw - name_width) / 2, y + sh - 44),
+                    name,
+                    font=name_font,
+                    fill=(250, 250, 255, 255),
+                    stroke_width=2,
+                    stroke_fill=(0, 0, 0, 210),
+                )
+            else:
+                draw.text((x + (sw - name_width) / 2, y + sh - 44), name, font=name_font, fill=theme["text"])
+            if special:
+                add_sparkles(draw, (x + 14, y + 40, x + sw - 14, y + sh - 60), 4, 6, 12, TIER_SPARKS[tier])
+            if count >= 2:
+                badge = f"x{count}"
+                badge_width = draw.textlength(badge, font=badge_font)
+                draw.rounded_rectangle(
+                    [x + 10, y + 10, x + 10 + badge_width + 16, y + 36], radius=10, fill=(0, 0, 0, 150)
+                )
+                draw.text((x + 18, y + 12), badge, font=badge_font, fill=(255, 255, 255, 255))
         else:
             mark_width = draw.textlength("?", font=mark_font)
             draw.text((x + (sw - mark_width) / 2, y + 62), "?", font=mark_font, fill=theme["line"])
@@ -533,8 +818,8 @@ def build_gallery_page(page, images, theme) -> bytes:
         if club.featured:
             draw_flame(draw, mark_x, mark_y, 13, (255, 120, 40, 255))
             mark_x -= 32
-        if owned and shiny:
-            draw_diamond(draw, mark_x, mark_y, 13, (130, 225, 255, 255))
+        if special:
+            draw_diamond(draw, mark_x, mark_y, 13, TIER_OUTLINE[tier] + (255,))
 
     out = io.BytesIO()
     canvas.save(out, format="PNG")
@@ -566,18 +851,41 @@ async def pick_clubs(count: int):
     weights = [spawn_weight(row[1], row[2]) for row in rows]
     chosen_ids = weighted_sample(ids, weights, count)
     found = {club.id: club async for club in Club.objects.filter(id__in=chosen_ids)}
-    return [(found[club_id], random.random() < SHINY_CHANCE) for club_id in chosen_ids]
+    return [(found[club_id], roll_tier()) for club_id in chosen_ids]
 
 
-async def load_groups(player: Player):
+@dataclass
+class Album:
+    clubs: list
+    owned_ids: set
+    counts: dict  # club id -> total copies
+    tiers: dict  # club id -> (shiny, prismatic, cosmic) copies
+    groups: list
+    numbers: dict
+    totals: dict  # tier -> copies across all clubs
+
+    def tier_of(self, club_id: int) -> str:
+        return best_tier(*self.tiers.get(club_id, (0, 0, 0)))
+
+
+async def load_groups(player: Player) -> Album:
     clubs = [club async for club in Club.objects.filter(enabled=True).select_related("family").order_by("id")]
     club_ids = {club.id for club in clubs}
     rows = [
-        row async for row in ClubOwnership.objects.filter(player=player).values_list("club_id", "shiny_count")
+        row
+        async for row in ClubOwnership.objects.filter(player=player).values_list(
+            "club_id", "count", "shiny_count", "prismatic_count", "cosmic_count"
+        )
     ]
-    owned_ids = {club_id for club_id, _ in rows}
-    shiny_ids = {club_id for club_id, shiny in rows if shiny > 0}
-    shiny_total = sum(shiny for club_id, shiny in rows if club_id in club_ids)
+    counts = {row[0]: row[1] for row in rows}
+    tiers = {row[0]: (row[2], row[3], row[4]) for row in rows}
+    totals = {"shiny": 0, "prismatic": 0, "cosmic": 0}
+    for club_id, (shiny, prismatic, cosmic) in tiers.items():
+        if club_id in club_ids:
+            totals["shiny"] += shiny
+            totals["prismatic"] += prismatic
+            totals["cosmic"] += cosmic
+    owned_ids = set(counts)
 
     grouped: dict[int | None, list[Club]] = {}
     families = {}
@@ -606,7 +914,7 @@ async def load_groups(player: Player):
         groups.append((title, members, owned, len(members)))
 
     numbers = {club.id: index + 1 for index, club in enumerate(clubs)}
-    return clubs, owned_ids, shiny_ids, groups, numbers, shiny_total
+    return Album(clubs, owned_ids, counts, tiers, groups, numbers, totals)
 
 
 def paginate(groups):
@@ -641,11 +949,14 @@ def paginate(groups):
     return pages, family_pages
 
 
-def build_gallery_pages(groups, owned_ids, shiny_ids, numbers):
+def build_gallery_pages(album: Album):
     pages = []
     family_pages: dict[str, int] = {}
-    for title, members, owned, total in groups:
-        entries = [(club, club.id in owned_ids, club.id in shiny_ids, numbers[club.id]) for club in members]
+    for title, members, owned, total in album.groups:
+        entries = [
+            (club, club.id in album.owned_ids, album.tier_of(club.id), album.numbers[club.id], album.counts.get(club.id, 0))
+            for club in members
+        ]
         if title is not None:
             family_pages[title] = len(pages)
         for start in range(0, len(entries), GALLERY_PER_PAGE):
@@ -660,18 +971,22 @@ def build_gallery_pages(groups, owned_ids, shiny_ids, numbers):
     return pages, family_pages
 
 
-def progress_text(owned: int, total: int, legacy_owned: int, legacy_total: int, shiny_total: int | None = None) -> str:
+def progress_text(owned: int, total: int, legacy_owned: int, legacy_total: int, totals: dict | None = None) -> str:
     percent = round(owned / total * 100, 1) if total else 0
     text = f"**{owned}/{total}** clubs found ({percent}%)"
-    if shiny_total is not None:
-        text += f" · 💎={shiny_total}"
+    if totals is not None:
+        text += f" · 💎={totals['shiny']}"
+        if totals["prismatic"]:
+            text += f" · 🌈={totals['prismatic']}"
+        if totals["cosmic"]:
+            text += f" · 🌌={totals['cosmic']}"
     if legacy_total:
         legacy_percent = round(legacy_owned / legacy_total * 100, 1)
         text += f"\nLegacy completion: {legacy_percent}%"
     return text
 
 
-def win_text(user, club: Club, shiny: bool, is_new: bool, label: str = "") -> str:
+def win_text(user, club: Club, tier: str, is_new: bool, label: str = "") -> str:
     if label:
         text = f"🎉 {user.mention} got {label}! It was **{club.name}**."
     else:
@@ -680,8 +995,8 @@ def win_text(user, club: Club, shiny: bool, is_new: bool, label: str = "") -> st
         text += " (New)"
     if club.featured:
         text += " (You caught today's featured club)"
-    if shiny:
-        text += " (Shiny💎)"
+    if tier != "normal":
+        text += f" ({TIER_NAME[tier]}{TIER_EMOJI[tier]})"
     return text
 
 
@@ -712,10 +1027,10 @@ class AnswerModal(discord.ui.Modal, title="Which club is this?"):
             player, _ = await Player.objects.aget_or_create(discord_id=user.id)
             is_new = False
             try:
-                is_new = await record_find(player, quiz.club, quiz.shiny)
+                is_new = await record_find(player, quiz.club, quiz.tier)
             except Exception:
                 log.exception("Could not save club ownership")
-            text = win_text(user, quiz.club, quiz.shiny, is_new)
+            text = win_text(user, quiz.club, quiz.tier, is_new)
             if settings.currency_name:
                 await player.add_money(quiz.reward)
                 text += f" +{quiz.reward} {settings.currency_name}."
@@ -737,11 +1052,11 @@ class AnswerModal(discord.ui.Modal, title="Which club is this?"):
 
 class QuizView(discord.ui.View):
     def __init__(
-        self, club: Club, shiny: bool, answers: set[str], embed: discord.Embed, starter_id: int, reward: int
+        self, club: Club, tier: str, answers: set[str], embed: discord.Embed, starter_id: int, reward: int
     ):
         super().__init__(timeout=GUESS_TIME)
         self.club = club
-        self.shiny = shiny
+        self.tier = tier
         self.answers = answers
         self.embed = embed
         self.starter_id = starter_id
@@ -836,7 +1151,7 @@ class TwinAnswerModal(discord.ui.Modal):
         index = self.index
         user = interaction.user
         club = quiz.clubs[index]
-        shiny = quiz.shinies[index]
+        tier = quiz.tiers[index]
         side = SIDES[index].lower()
 
         if quiz.finished or quiz.solved[index] is not None:
@@ -853,12 +1168,12 @@ class TwinAnswerModal(discord.ui.Modal):
             player, _ = await Player.objects.aget_or_create(discord_id=user.id)
             is_new = False
             try:
-                is_new = await record_find(player, club, shiny)
+                is_new = await record_find(player, club, tier)
             except Exception:
                 log.exception("Could not save club ownership")
-            text = win_text(user, club, shiny, is_new, label=f"the {side} club ({index + 1})")
+            text = win_text(user, club, tier, is_new, label=f"the {side} club ({index + 1})")
             if settings.currency_name:
-                reward = club_reward(club, shiny)
+                reward = club_reward(club, tier)
                 await player.add_money(reward)
                 text += f" +{reward} {settings.currency_name}."
             await interaction.followup.send(text)
@@ -881,10 +1196,10 @@ class TwinAnswerModal(discord.ui.Modal):
 
 
 class TwinQuizView(discord.ui.View):
-    def __init__(self, clubs, shinies, answers, embed: discord.Embed, starter_id: int, intro: str):
+    def __init__(self, clubs, tiers, answers, embed: discord.Embed, starter_id: int, intro: str):
         super().__init__(timeout=TWIN_TIME)
         self.clubs = clubs
-        self.shinies = shinies
+        self.tiers = tiers
         self.answers = answers
         self.embed = embed
         self.starter_id = starter_id
@@ -904,8 +1219,8 @@ class TwinQuizView(discord.ui.View):
             extra = ""
             if club.featured:
                 extra += " 🔥 Featured"
-            if self.shinies[index]:
-                extra += " 💎 Shiny"
+            if self.tiers[index] != "normal":
+                extra += f" {TIER_EMOJI[self.tiers[index]]} {TIER_NAME[self.tiers[index]]}"
             if self.solved[index]:
                 lines.append(f"✅ {label}: **{club.name}** - {self.solved[index]}{extra}")
             elif reveal:
@@ -1142,14 +1457,15 @@ class PagedView(discord.ui.View):
 
 
 class CollectionView(PagedView):
-    def __init__(self, user_id, page_lines, family_pages, owned, total, legacy_owned, legacy_total):
+    def __init__(self, user_id, page_lines, family_pages, owned, total, legacy_owned, legacy_total, title="Club collection"):
         super().__init__(user_id, len(page_lines), family_pages)
         self.page_lines = page_lines
         self.progress = progress_text(owned, total, legacy_owned, legacy_total)
+        self.title = title
 
     def make_embed(self) -> discord.Embed:
         chunk = self.page_lines[self.page] if self.page_lines else []
-        embed = discord.Embed(title="Club collection", description=self.progress + "\n\n" + "\n".join(chunk))
+        embed = discord.Embed(title=self.title, description=self.progress + "\n\n" + "\n".join(chunk))
         embed.set_footer(text=f"Page {self.page + 1}/{self.pages}")
         return embed
 
@@ -1160,23 +1476,24 @@ class CollectionView(PagedView):
 
 class GalleryView(PagedView):
     def __init__(
-        self, user_id, pages_data, family_pages, theme, owned, total, legacy_owned, legacy_total, shiny_total
+        self, user_id, pages_data, family_pages, theme, owned, total, legacy_owned, legacy_total, totals, album_title
     ):
         super().__init__(user_id, len(pages_data), family_pages)
         self.pages_data = pages_data
         self.theme = theme
-        self.progress = progress_text(owned, total, legacy_owned, legacy_total, shiny_total)
+        self.album_title = album_title
+        self.progress = progress_text(owned, total, legacy_owned, legacy_total, totals)
 
     async def render(self):
         page = self.pages_data[self.page]
         images = {}
-        for club, owned, _, _ in page["entries"]:
+        for club, owned, *_ in page["entries"]:
             if owned:
                 try:
                     images[club.id] = await asyncio.to_thread(read_image, club)
                 except Exception:
                     log.exception("Could not load the image for club %s", club.name)
-        png = await asyncio.to_thread(build_gallery_page, page, images, self.theme)
+        png = await asyncio.to_thread(build_gallery_page, page, images, self.theme, self.album_title)
         embed = discord.Embed(title="Club gallery", description=self.progress)
         embed.set_image(url="attachment://gallery.png")
         embed.set_footer(text=f"Page {self.page + 1}/{self.pages}")
@@ -1190,10 +1507,11 @@ class GalleryView(PagedView):
 
 
 class RankupView(discord.ui.View):
-    def __init__(self, user_id: int, club_id: int):
+    def __init__(self, user_id: int, club_id: int, target: str):
         super().__init__(timeout=45)
         self.user_id = user_id
         self.club_id = club_id
+        self.target = target  # "shiny" (from normal copies) or "prismatic" (from shiny copies)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
@@ -1205,14 +1523,20 @@ class RankupView(discord.ui.View):
     async def confirm_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.stop()
         await interaction.response.defer()
+        tier = self.target
         async with user_lock(self.user_id):
             player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
-            changed = await ClubOwnership.objects.filter(
-                player=player,
-                club_id=self.club_id,
-                club__enabled=True,
-                count__gte=F("shiny_count") + RANKUP_COST,
-            ).aupdate(count=F("count") - (RANKUP_COST - 1), shiny_count=F("shiny_count") + 1)
+            rows = ClubOwnership.objects.filter(player=player, club_id=self.club_id, club__enabled=True)
+            if tier == "prismatic":
+                changed = await rows.filter(shiny_count__gte=PRISMATIC_COST).aupdate(
+                    count=F("count") - (PRISMATIC_COST - 1),
+                    shiny_count=F("shiny_count") - PRISMATIC_COST,
+                    prismatic_count=F("prismatic_count") + 1,
+                )
+            else:
+                changed = await rows.filter(
+                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + RANKUP_COST
+                ).aupdate(count=F("count") - (RANKUP_COST - 1), shiny_count=F("shiny_count") + 1)
 
         if not changed:
             await interaction.edit_original_response(
@@ -1222,21 +1546,24 @@ class RankupView(discord.ui.View):
 
         row = await ClubOwnership.objects.filter(player=player, club_id=self.club_id).select_related("club").afirst()
         club = row.club
-        await interaction.edit_original_response(content="Ranked up! 💎", view=None)
+        emoji = TIER_EMOJI[tier]
+        await interaction.edit_original_response(content=f"Ranked up! {emoji}", view=None)
 
         marks = f"{LEGACY_MARK} " if club.is_legacy else ""
+        used = f"{PRISMATIC_COST} shiny copies" if tier == "prismatic" else f"{RANKUP_COST} normal copies"
+        extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count)
         embed = discord.Embed(
             title="Rank up!",
             description=(
-                f"{marks}**{club.name}** is now shiny! (Shiny💎)\n"
-                f"Used {RANKUP_COST} copies. You now have x{row.count} in total, including x{row.shiny_count} 💎."
+                f"{marks}**{club.name}** is now {TIER_NAME[tier].lower()}! ({TIER_NAME[tier]}{emoji})\n"
+                f"Used {used}. You now have x{row.count} in total, including {extras}."
             ),
-            color=GOLD,
+            color=TIER_COLOR[tier],
         )
         file = None
         try:
             data = await asyncio.to_thread(read_image, club)
-            image = await asyncio.to_thread(build_spawn_image, data, "shiny", True)
+            image = await asyncio.to_thread(build_spawn_image, data, tier, tier)
             embed.set_image(url="attachment://rankup.png")
             file = discord.File(io.BytesIO(image), filename="rankup.png")
         except Exception:
@@ -1316,11 +1643,23 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         self.bot = bot
 
     @app_commands.command(name="collection")
-    async def collection(self, interaction: discord.Interaction):
-        """See which clubs you've found."""
+    @app_commands.describe(show="Which clubs to list (default: all)")
+    @app_commands.choices(
+        show=[
+            app_commands.Choice(name="All clubs", value="all"),
+            app_commands.Choice(name="Missing clubs", value="missing"),
+            app_commands.Choice(name="Found clubs", value="owned"),
+            app_commands.Choice(name="Duplicates (2 or more copies)", value="duplicates"),
+            app_commands.Choice(name="Shiny, prismatic and cosmic", value="special"),
+        ]
+    )
+    async def collection(self, interaction: discord.Interaction, show: Optional[app_commands.Choice[str]] = None):
+        """See which clubs you've found and which are still missing."""
         await interaction.response.defer()
+        mode = show.value if show else "all"
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-        clubs, owned_ids, shiny_ids, groups, _, _ = await load_groups(player)
+        album = await load_groups(player)
+        clubs = album.clubs
         if not clubs:
             await interaction.followup.send("There are no clubs yet.")
             return
@@ -1334,26 +1673,44 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                 marks += f"{LEGACY_MARK} "
             if club.featured:
                 marks += f"{FEATURED_MARK} "
-            if club.id in shiny_ids:
-                marks += f"{SHINY_MARK} "
-            if club.id in owned_ids:
-                return f"{marks}✅ {club.name}"
-            if SHOW_MISSING_NAMES:
-                return f"{marks}❌ {club.name}"
-            return f"{marks}❓ ???"
+            if club.id not in album.owned_ids:
+                return f"{marks}{MISSING_MARK} {club.name}"
+            marks += tier_marks(*album.tiers.get(club.id, (0, 0, 0)))
+            copies = album.counts.get(club.id, 0)
+            suffix = f" x{copies}" if copies > 1 else ""
+            return f"{marks}{OWNED_MARK} {club.name}{suffix}"
 
-        text_groups = [
-            (title, [make_line(club) for club in members], owned, total) for title, members, owned, total in groups
-        ]
+        def keep(club: Club) -> bool:
+            owned = club.id in album.owned_ids
+            if mode == "missing":
+                return not owned
+            if mode == "owned":
+                return owned
+            if mode == "duplicates":
+                return album.counts.get(club.id, 0) >= 2
+            if mode == "special":
+                return sum(album.tiers.get(club.id, (0, 0, 0))) > 0
+            return True
+
+        text_groups = []
+        for title, members, owned, total in album.groups:
+            shown = [club for club in members if keep(club)]
+            if shown:
+                text_groups.append((title, [make_line(club) for club in shown], owned, total))
+        if not text_groups:
+            await interaction.followup.send("No clubs match that filter yet.")
+            return
+
         pages, family_pages = paginate(text_groups)
         view = CollectionView(
             interaction.user.id,
             pages,
             family_pages,
-            len(owned_ids & club_ids),
+            len(album.owned_ids & club_ids),
             len(clubs),
-            len(owned_ids & legacy_ids),
+            len(album.owned_ids & legacy_ids),
             len(legacy_ids),
+            "Club collection" if mode == "all" else f"Club collection - {show.name}",
         )
         view.message = await interaction.followup.send(embed=view.make_embed(), view=view, wait=True)
 
@@ -1362,24 +1719,31 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         """See your clubs as a sticker album."""
         await interaction.response.defer()
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-        clubs, owned_ids, shiny_ids, groups, numbers, shiny_total = await load_groups(player)
-        if not clubs:
+        album = await load_groups(player)
+        if not album.clubs:
             await interaction.followup.send("There are no clubs yet.")
             return
 
-        club_ids = {club.id for club in clubs}
-        legacy_ids = {club.id for club in clubs if club.is_legacy}
-        pages, family_pages = build_gallery_pages(groups, owned_ids, shiny_ids, numbers)
+        club_ids = {club.id for club in album.clubs}
+        legacy_ids = {club.id for club in album.clubs if club.is_legacy}
+        pages, family_pages = build_gallery_pages(album)
+
+        album_title = clean_title((player.extra_data or {}).get(TITLE_KEY, ""))
+        if not album_title:
+            name = clean_title(interaction.user.display_name, 18)
+            album_title = f"{name}'s album" if name else "My album"
+
         view = GalleryView(
             interaction.user.id,
             pages,
             family_pages,
             get_theme(player.extra_data),
-            len(owned_ids & club_ids),
-            len(clubs),
-            len(owned_ids & legacy_ids),
+            len(album.owned_ids & club_ids),
+            len(album.clubs),
+            len(album.owned_ids & legacy_ids),
             len(legacy_ids),
-            shiny_total,
+            album.totals,
+            album_title,
         )
         embed, file = await view.render()
         view.message = await interaction.followup.send(embed=embed, file=file, view=view, wait=True)
@@ -1399,13 +1763,64 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             f"Theme set to **{style.name}**. Try /{CLUB_GROUP} gallery or /{CLUB_GROUP} showcase!", ephemeral=True
         )
 
+    @app_commands.command(name="frame")
+    @app_commands.describe(style="The frame around your showcase pictures")
+    @app_commands.choices(style=[app_commands.Choice(name=label, value=key) for key, label in FRAMES.items()])
+    async def frame(self, interaction: discord.Interaction, style: app_commands.Choice[str]):
+        """Choose a frame for your showcase."""
+        async with user_lock(interaction.user.id):
+            player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+            field = FRAME_UNLOCKS.get(style.value)
+            if field is not None:
+                unlocked = await ClubOwnership.objects.filter(player=player, **{f"{field}__gt": 0}).aexists()
+                if not unlocked:
+                    tier = field.removesuffix("_count")
+                    await interaction.response.send_message(
+                        f"That frame unlocks when you own a {TIER_NAME[tier]} {TIER_EMOJI[tier]} club.",
+                        ephemeral=True,
+                    )
+                    return
+            data = dict(player.extra_data or {})
+            data[FRAME_KEY] = style.value
+            player.extra_data = data
+            await player.asave(update_fields=["extra_data"])
+        await interaction.response.send_message(
+            f"Frame set to **{FRAMES[style.value].split(' (')[0]}**. Try /{CLUB_GROUP} showcase!", ephemeral=True
+        )
+
+    @app_commands.command(name="title")
+    @app_commands.describe(text="Your album title (leave empty to go back to the default)")
+    async def title(self, interaction: discord.Interaction, text: app_commands.Range[str, 0, 24] = ""):
+        """Set the title shown at the top of your gallery."""
+        cleaned = clean_title(text)
+        async with user_lock(interaction.user.id):
+            player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+            data = dict(player.extra_data or {})
+            if cleaned:
+                data[TITLE_KEY] = cleaned
+            else:
+                data.pop(TITLE_KEY, None)
+            player.extra_data = data
+            await player.asave(update_fields=["extra_data"])
+        if cleaned:
+            message = f"Your album is now called **{cleaned}**. Open /{CLUB_GROUP} gallery to see it!"
+        else:
+            message = "Album title reset to the default."
+        await interaction.response.send_message(message, ephemeral=True)
+
     @app_commands.command(name="rankup")
-    @app_commands.describe(club=f"A club you have {RANKUP_COST} or more normal copies of")
+    @app_commands.describe(
+        club=f"{RANKUP_COST} normal copies make a 💎 shiny, {PRISMATIC_COST} shinies make a 🌈 prismatic"
+    )
     async def rankup(self, interaction: discord.Interaction, club: str):
-        """Turn copies of a club into a shiny version."""
+        """Turn copies of a club into a higher version."""
+        club_part, _, target = club.partition(":")
+        target = target or "shiny"
         try:
-            club_id = int(club)
+            club_id = int(club_part)
         except ValueError:
+            club_id = None
+        if club_id is None or target not in ("shiny", "prismatic"):
             await interaction.response.send_message(
                 "Please pick a club from the list that appears as you type.", ephemeral=True
             )
@@ -1414,48 +1829,66 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         player = await Player.objects.filter(discord_id=interaction.user.id).afirst()
         owned = None
         if player is not None:
-            owned = (
-                await ClubOwnership.objects.filter(
-                    player=player,
-                    club_id=club_id,
-                    club__enabled=True,
-                    count__gte=F("shiny_count") + RANKUP_COST,
+            rows = ClubOwnership.objects.filter(player=player, club_id=club_id, club__enabled=True)
+            if target == "prismatic":
+                rows = rows.filter(shiny_count__gte=PRISMATIC_COST)
+            else:
+                rows = rows.filter(
+                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + RANKUP_COST
                 )
-                .select_related("club")
-                .afirst()
-            )
+            owned = await rows.select_related("club").afirst()
         if owned is None:
-            await interaction.response.send_message(
-                f"You need at least {RANKUP_COST} normal copies of a club to rank it up.", ephemeral=True
-            )
+            if target == "prismatic":
+                text = f"You need at least {PRISMATIC_COST} shiny copies of a club to make it prismatic."
+            else:
+                text = f"You need at least {RANKUP_COST} normal copies of a club to rank it up."
+            await interaction.response.send_message(text, ephemeral=True)
             return
 
-        copies = owned.count - owned.shiny_count
-        view = RankupView(interaction.user.id, club_id)
-        await interaction.response.send_message(
-            f"Rank up **{owned.club.name}**? This uses {RANKUP_COST} of your {copies} normal copies "
-            "and gives you a shiny 💎 version.",
-            view=view,
-            ephemeral=True,
-        )
+        view = RankupView(interaction.user.id, club_id, target)
+        if target == "prismatic":
+            text = (
+                f"Rank up **{owned.club.name}**? This uses {PRISMATIC_COST} of your {owned.shiny_count} shiny 💎 "
+                "copies and gives you a prismatic 🌈 version."
+            )
+        else:
+            normal = owned.count - owned.shiny_count - owned.prismatic_count - owned.cosmic_count
+            text = (
+                f"Rank up **{owned.club.name}**? This uses {RANKUP_COST} of your {normal} normal copies "
+                "and gives you a shiny 💎 version."
+            )
+        await interaction.response.send_message(text, view=view, ephemeral=True)
 
     @rankup.autocomplete("club")
     async def rankup_autocomplete(self, interaction: discord.Interaction, current: str):
         player = await Player.objects.filter(discord_id=interaction.user.id).afirst()
         if player is None:
             return []
-        owned = ClubOwnership.objects.filter(
-            player=player, club__enabled=True, count__gte=F("shiny_count") + RANKUP_COST
+        owned = ClubOwnership.objects.filter(player=player, club__enabled=True).filter(
+            Q(count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + RANKUP_COST)
+            | Q(shiny_count__gte=PRISMATIC_COST)
         )
         if current:
             owned = owned.filter(club__name__icontains=current)
         rows = [row async for row in owned.select_related("club").order_by("club__name")[:25]]
-        return [
-            app_commands.Choice(
-                name=f"{row.club.name} ({row.count - row.shiny_count} copies)"[:100], value=str(row.club_id)
-            )
-            for row in rows
-        ]
+        choices = []
+        for row in rows:
+            normal = row.count - row.shiny_count - row.prismatic_count - row.cosmic_count
+            if normal >= RANKUP_COST:
+                choices.append(
+                    app_commands.Choice(
+                        name=f"{row.club.name} -> 💎 shiny ({normal} normal copies)"[:100],
+                        value=f"{row.club_id}:shiny",
+                    )
+                )
+            if row.shiny_count >= PRISMATIC_COST:
+                choices.append(
+                    app_commands.Choice(
+                        name=f"{row.club.name} -> 🌈 prismatic ({row.shiny_count} shinies)"[:100],
+                        value=f"{row.club_id}:prismatic",
+                    )
+                )
+        return choices[:25]
 
     @app_commands.command(name="pack")
     async def pack(self, interaction: discord.Interaction):
@@ -1591,8 +2024,9 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         for index, row in enumerate(rows):
             marker = medals[index] if index < 3 else f"**{index + 1}.**"
             star = f"{LEGACY_MARK} " if row.club.is_legacy else ""
-            shiny = f" (x{row.shiny_count} 💎)" if row.shiny_count else ""
-            lines.append(f"{marker} {star}{row.club.name} - x{row.count}{shiny}")
+            extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count)
+            extras = f" ({extras})" if extras else ""
+            lines.append(f"{marker} {star}{row.club.name} - x{row.count}{extras}")
 
         embed = discord.Embed(title="Your top 10 most caught clubs", description="\n".join(lines))
         embed.set_footer(text=f"{await owned.acount()} different clubs found")
@@ -1670,7 +2104,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             return
 
         found = {
-            row.club_id: (row.club, row.shiny_count > 0)
+            row.club_id: (row.club, best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count))
             async for row in ClubOwnership.objects.filter(
                 player=player, club_id__in=ids, club__enabled=True
             ).select_related("club")
@@ -1684,19 +2118,22 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                 slots.append(None)
                 lines.append(f"**{position + 1}.** Empty slot")
                 continue
-            club, shiny = entry
+            club, tier = entry
             try:
                 data = await asyncio.to_thread(read_image, club)
             except Exception:
                 log.exception("Could not load the image for club %s", club.name)
                 data = None
-            slots.append((club.name, data, shiny))
+            slots.append((club.name, data, tier))
             marks = f"{LEGACY_MARK} " if club.is_legacy else ""
-            if shiny:
-                marks += f"{SHINY_MARK} "
+            if tier != "normal":
+                marks += f"({TIER_EMOJI[tier]}) "
             lines.append(f"**{position + 1}.** {marks}{club.name}")
 
-        image = await asyncio.to_thread(build_showcase, slots, get_theme(player.extra_data))
+        frame = (player.extra_data or {}).get(FRAME_KEY, "none")
+        if frame not in FRAMES:
+            frame = "none"
+        image = await asyncio.to_thread(build_showcase, slots, get_theme(player.extra_data), frame)
         embed = discord.Embed(
             title=f"{interaction.user.display_name}'s favourite clubs",
             description="\n".join(lines),
@@ -1736,10 +2173,10 @@ class ClubGame(commands.Cog):
         else:
             await self.start_single(interaction, picks[0][0], picks[0][1], now)
 
-    async def start_single(self, interaction: discord.Interaction, club: Club, shiny: bool, now: float):
+    async def start_single(self, interaction: discord.Interaction, club: Club, tier: str, now: float):
         try:
             data = await asyncio.to_thread(read_image, club)
-            image = await asyncio.to_thread(build_spawn_image, data, club_kind(club, shiny), shiny)
+            image = await asyncio.to_thread(build_spawn_image, data, club_kind(club, tier), tier)
         except Exception:
             log.exception("Could not load the image for club %s", club.name)
             await interaction.followup.send("Couldn't load this club's image, try again.")
@@ -1747,15 +2184,15 @@ class ClubGame(commands.Cog):
 
         self.cooldowns[interaction.user.id] = now + GUESS_COOLDOWN
 
-        reward_amount = club_reward(club, shiny)
+        reward_amount = club_reward(club, tier)
         reward = (
             f" The first correct answer wins {reward_amount} {settings.currency_name}."
             if settings.currency_name
             else ""
         )
         lines = ""
-        if shiny:
-            lines += "💎 **Shiny club!**\n"
+        if tier != "normal":
+            lines += f"{TIER_EMOJI[tier]} **{TIER_NAME[tier]} club!**\n"
         if club.featured:
             lines += "🔥 **Featured club!**\n"
         embed = discord.Embed(
@@ -1765,11 +2202,11 @@ class ClubGame(commands.Cog):
                 "One wrong guess and you're out for this round."
             ),
         )
-        if shiny:
-            embed.color = GOLD
+        if tier != "normal":
+            embed.color = TIER_COLOR[tier]
         embed.set_image(url="attachment://club.png")
 
-        view = QuizView(club, shiny, accepted_answers(club), embed, interaction.user.id, reward_amount)
+        view = QuizView(club, tier, accepted_answers(club), embed, interaction.user.id, reward_amount)
         message = await interaction.followup.send(
             embed=embed,
             file=discord.File(io.BytesIO(image), filename="club.png"),
@@ -1781,10 +2218,10 @@ class ClubGame(commands.Cog):
 
     async def start_twin(self, interaction: discord.Interaction, picks, now: float):
         clubs = [club for club, _ in picks]
-        shinies = [shiny for _, shiny in picks]
+        tiers = [tier for _, tier in picks]
         try:
             datas = [await asyncio.to_thread(read_image, club) for club in clubs]
-            items = [(datas[i], club_kind(clubs[i], shinies[i]), shinies[i]) for i in range(2)]
+            items = [(datas[i], club_kind(clubs[i], tiers[i]), tiers[i]) for i in range(2)]
             image = await asyncio.to_thread(build_twin_image, items)
         except Exception:
             log.exception("Could not build the twin image")
@@ -1795,20 +2232,22 @@ class ClubGame(commands.Cog):
 
         reward_text = ""
         if settings.currency_name:
-            left = club_reward(clubs[0], shinies[0])
-            right = club_reward(clubs[1], shinies[1])
+            left = club_reward(clubs[0], tiers[0])
+            right = club_reward(clubs[1], tiers[1])
             reward_text = f" Left pays {left} and right pays {right} {settings.currency_name}."
         intro = (
             f"Two clubs appeared! You have {TWIN_TIME} seconds.{reward_text}\n"
             "Each club has its own buttons. A wrong guess only locks you out of that club."
         )
         embed = discord.Embed(title="Twin round! Guess the clubs")
-        if any(shinies):
-            embed.color = GOLD
+        order = ["normal", "shiny", "prismatic", "cosmic"]
+        top = max(tiers, key=order.index)
+        if top != "normal":
+            embed.color = TIER_COLOR[top]
         embed.set_image(url="attachment://twin.png")
 
         view = TwinQuizView(
-            clubs, shinies, [accepted_answers(club) for club in clubs], embed, interaction.user.id, intro
+            clubs, tiers, [accepted_answers(club) for club in clubs], embed, interaction.user.id, intro
         )
         embed.description = view.render()
         message = await interaction.followup.send(
