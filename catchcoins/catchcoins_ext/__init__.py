@@ -67,6 +67,30 @@ DUPLICATE_REFUND = 0  # coins given back for each club in a pack that you alread
 
 LEGACY_PACK_PRICE = 200  # price of /club legacypack (always gives one legacy club)
 
+# Hard mode (/guesstheclubhard): one slightly blurry club, exact official name only.
+HARD_COMMAND = "guesstheclubhard"
+HARD_TIME = 30  # seconds a hard round stays open
+HARD_COOLDOWN = 30  # seconds before the same person can start another hard round
+HARD_BASE_REWARD = 5  # a plain club pays this; legacy, featured and tier bonuses are added on top
+HARD_BLUR = 3  # how much the logo is blurred in hard mode (0 = not at all)
+
+# Penalty shootouts (/penalty bot, /penalty endless, /penalty friend)
+PENALTY_COOLDOWN = timedelta(minutes=30)  # shared by all three modes
+PENALTY_KEY = "catchcoins_penalty_ready"
+ENDLESS_BEST_KEY = "catchcoins_endless_best"
+PENALTY_KICKS = 5  # kicks each in /penalty bot and /penalty friend
+PENALTY_WIN_GOALS = 3  # goals needed to win /penalty bot
+PENALTY_BOT_COINS = 5  # coins per goal in /penalty bot (win or lose)
+PENALTY_BOT_PACK = 3  # clubs in the pack for winning /penalty bot
+PENALTY_ENDLESS_COINS = 10  # coins per goal in /penalty endless
+PENALTY_FRIEND_PACK = 5  # clubs in the pack for winning /penalty friend
+PENALTY_BET = 100  # coins each player puts in for a bet (the winner takes double)
+PENALTY_PICK_TIME = 20  # seconds each player has to pick a direction in /penalty friend
+PENALTY_IDLE_TIME = 60  # seconds before a solo shootout is abandoned
+PENALTY_REQUEST_TIME = 60  # seconds a friend challenge stays open
+DIRECTIONS = ("left", "middle", "right")
+DIRECTION_EMOJI = {"left": "⬅️", "middle": "⬆️", "right": "➡️"}
+
 RESET_COINS_PER_COPY = 1  # coins /club resetprogress gives back for every club copy that gets wiped
 ADMIN_USER_IDS: set[int] = set()  # extra Discord user ids allowed to use /club resetprogress (the bot owner always can)
 
@@ -356,6 +380,74 @@ def club_kind(club: Club, tier: str) -> str:
     return "normal"
 
 
+def hard_reward(club: Club, tier: str = "normal") -> int:
+    total = HARD_BASE_REWARD
+    if club.is_legacy:
+        total += LEGACY_REWARD
+    if club.featured:
+        total += FEATURED_REWARD
+    return total + TIER_REWARD.get(tier, 0)
+
+
+def penalty_wait(extra_data):
+    """When the penalty cooldown ends, or None if the player may take penalties now."""
+    raw = (extra_data or {}).get(PENALTY_KEY)
+    if not raw:
+        return None
+    try:
+        ready = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return ready if ready > timezone.now() else None
+
+
+def with_penalty_cooldown(extra_data) -> dict:
+    data = dict(extra_data or {})
+    data[PENALTY_KEY] = (timezone.now() + PENALTY_COOLDOWN).isoformat()
+    return data
+
+
+def cooldown_text(ready) -> str:
+    return f"You can take penalties again <t:{int(ready.timestamp())}:R>."
+
+
+def shot_row(results, total: int = PENALTY_KICKS) -> str:
+    return "".join("⚽" if goal else "🧤" for goal in results) + "⬜" * max(0, total - len(results))
+
+
+def coins_text(amount: int) -> str:
+    return f"{amount} {settings.currency_name}" if settings.currency_name else ""
+
+
+async def grant_pack(player: Player, size: int):
+    """Give a player a pack of random clubs (like /club pack, but free). Returns (lines, featured, image bytes)."""
+    rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
+    if not rows:
+        return [], None, None
+    ids = [row[0] for row in rows]
+    weights = [PACK_LEGACY_WEIGHT if row[1] else 1.0 for row in rows]
+    chosen_ids = weighted_sample(ids, weights, size)
+    found = {club.id: club async for club in Club.objects.filter(id__in=chosen_ids)}
+    clubs = [found[club_id] for club_id in chosen_ids]
+    featured = next((club for club in clubs if club.is_legacy), clubs[0])
+    data = await asyncio.to_thread(read_image, featured)
+    lines = []
+    for club in clubs:
+        star = f"{LEGACY_MARK} " if club.is_legacy else ""
+        status = "(New)" if await record_find(player, club) else "(Duplicate)"
+        lines.append(f"{star}**{club.name}** {status}")
+    return lines, featured, data
+
+
+def pack_embed(title: str, lines, featured: Club, data: bytes, footer: str):
+    ext = os.path.splitext(featured.image.name)[1] or ".png"
+    filename = f"club{ext}"
+    embed = discord.Embed(title=title, description="\n".join(lines))
+    embed.set_image(url=f"attachment://{filename}")
+    embed.set_footer(text=f"Pictured: {featured.name} • {footer}")
+    return embed, discord.File(io.BytesIO(data), filename=filename)
+
+
 def clean_title(text: str, limit: int = 24) -> str:
     text = "".join(ch for ch in str(text) if ch.isprintable() and ord(ch) < 0x250)
     return " ".join(text.split())[:limit].strip()
@@ -607,7 +699,7 @@ def slot_art(tier: str, w: int, h: int, radius: int) -> Image.Image:
     return art
 
 
-def make_tile(data: bytes, size, kind: str, tier: str, radius: int = 28) -> Image.Image:
+def make_tile(data: bytes, size, kind: str, tier: str, radius: int = 28, blur: float = 0) -> Image.Image:
     w, h = size
     tile = make_background(size, kind)
     try:
@@ -629,14 +721,16 @@ def make_tile(data: bytes, size, kind: str, tier: str, radius: int = 28) -> Imag
             max(12, w // 24),
             TIER_SPARKS[tier],
         )
+    if blur:
+        tile = tile.filter(ImageFilter.GaussianBlur(blur))
     mask = Image.new("L", size, 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
     tile.putalpha(mask)
     return tile
 
 
-def build_spawn_image(data: bytes, kind: str, tier: str) -> bytes:
-    tile = make_tile(data, (900, 600), kind, tier, radius=36)
+def build_spawn_image(data: bytes, kind: str, tier: str, blur: float = 0) -> bytes:
+    tile = make_tile(data, (900, 600), kind, tier, radius=36, blur=blur)
     out = io.BytesIO()
     tile.save(out, format="PNG")
     return out.getvalue()
@@ -1075,9 +1169,17 @@ class AnswerModal(discord.ui.Modal, title="Which club is this?"):
 
 class QuizView(discord.ui.View):
     def __init__(
-        self, club: Club, tier: str, answers: set[str], embed: discord.Embed, starter_id: int, reward: int
+        self,
+        club: Club,
+        tier: str,
+        answers: set[str],
+        embed: discord.Embed,
+        starter_id: int,
+        reward: int,
+        timeout: float = GUESS_TIME,
+        hard: bool = False,
     ):
-        super().__init__(timeout=GUESS_TIME)
+        super().__init__(timeout=timeout)
         self.club = club
         self.tier = tier
         self.answers = answers
@@ -1089,6 +1191,9 @@ class QuizView(discord.ui.View):
         self.winner: str | None = None
         self.wrong_users: set[int] = set()
         self.message = None
+        self.hard = hard
+        if hard:
+            self.remove_item(self.hint_button)  # no hints in hard mode
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await interaction.client.blacklist_check(interaction)
@@ -1620,6 +1725,498 @@ class RankupView(discord.ui.View):
         await interaction.response.edit_message(content="Cancelled.", view=None)
 
 
+class ShootView(discord.ui.View):
+    """Base for the solo penalty modes: the player picks left, middle or right and the keeper dives at random."""
+
+    def __init__(self, user):
+        super().__init__(timeout=PENALTY_IDLE_TIME)
+        self.user = user
+        self.finished = False
+        self.message = None
+        self.last = ""
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user.id:
+            await interaction.response.send_message("This isn't your penalty. Run the command yourself!", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Left", emoji="⬅️", style=discord.ButtonStyle.primary)
+    async def left_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.shoot(interaction, "left")
+
+    @discord.ui.button(label="Middle", emoji="⬆️", style=discord.ButtonStyle.primary)
+    async def middle_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.shoot(interaction, "middle")
+
+    @discord.ui.button(label="Right", emoji="➡️", style=discord.ButtonStyle.primary)
+    async def right_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.shoot(interaction, "right")
+
+    async def shoot(self, interaction: discord.Interaction, direction: str):
+        if self.finished:
+            await interaction.response.send_message("This shootout is already over.", ephemeral=True)
+            return
+        keeper = random.choice(DIRECTIONS)
+        goal = keeper != direction
+        self.last = f"You shot **{direction}** and the keeper dived **{keeper}**. " + (
+            "⚽ **GOAL!**" if goal else "🧤 **Saved!**"
+        )
+        await self.after_kick(interaction, goal)
+
+    async def after_kick(self, interaction: discord.Interaction, goal: bool):
+        raise NotImplementedError
+
+    async def finish(self, interaction: discord.Interaction | None = None, timed_out: bool = False):
+        raise NotImplementedError
+
+    async def on_timeout(self):
+        if not self.finished:
+            await self.finish(None, timed_out=True)
+
+    async def show_final(self, interaction: discord.Interaction | None, embed: discord.Embed):
+        if interaction is not None:
+            await interaction.response.edit_message(embed=embed, view=None)
+        elif self.message is not None:
+            try:
+                await self.message.edit(embed=embed, view=None)
+            except discord.HTTPException:
+                pass
+
+
+class BotPenaltyView(ShootView):
+    def __init__(self, user):
+        super().__init__(user)
+        self.results: list[bool] = []
+
+    def make_embed(self) -> discord.Embed:
+        goals = sum(self.results)
+        text = f"{shot_row(self.results)}\nScore: **{goals}/{PENALTY_KICKS}**\n"
+        if self.last:
+            text += f"\n{self.last}\n"
+        text += f"\nKick {len(self.results) + 1}/{PENALTY_KICKS}: pick where to shoot!"
+        embed = discord.Embed(title="Penalty shootout vs the bot", description=text)
+        embed.set_footer(text=f"{PENALTY_WIN_GOALS} or more goals wins a club pack • {PENALTY_BOT_COINS} coins per goal")
+        return embed
+
+    async def after_kick(self, interaction: discord.Interaction, goal: bool):
+        self.results.append(goal)
+        if len(self.results) >= PENALTY_KICKS:
+            await self.finish(interaction)
+        else:
+            await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+    async def finish(self, interaction: discord.Interaction | None = None, timed_out: bool = False):
+        self.finished = True
+        self.stop()
+        goals = sum(self.results)
+        coins = goals * PENALTY_BOT_COINS
+        async with user_lock(self.user.id):
+            player, _ = await Player.objects.aget_or_create(discord_id=self.user.id)
+            if settings.currency_name and coins:
+                await player.add_money(coins)
+
+        win = goals >= PENALTY_WIN_GOALS and not timed_out
+        text = f"{shot_row(self.results)}\nFinal score: **{goals}/{PENALTY_KICKS}**\n"
+        if self.last:
+            text += f"\n{self.last}\n"
+        if timed_out:
+            text += "\n⏱️ You took too long, so the shootout was called off."
+        elif win:
+            text += f"\n🏆 **You win!** {PENALTY_WIN_GOALS} or more goals earns a club pack."
+        else:
+            text += f"\nNot enough goals this time. You need {PENALTY_WIN_GOALS} to win."
+        if settings.currency_name and coins:
+            text += f"\n+{coins_text(coins)} for your goals."
+        embed = discord.Embed(
+            title="Penalty shootout over", description=text, color=GREEN if win else RED
+        )
+        await self.show_final(interaction, embed)
+
+        if win and interaction is not None:
+            try:
+                lines, featured, data = await grant_pack(player, PENALTY_BOT_PACK)
+                if lines:
+                    pack, file = pack_embed("Penalty prize pack opened!", lines, featured, data, "Free for winning")
+                    await interaction.followup.send(content=self.user.mention, embed=pack, file=file)
+            except Exception:
+                log.exception("Could not open the penalty prize pack")
+                await interaction.followup.send("Something went wrong opening your prize pack.")
+
+
+class EndlessView(ShootView):
+    def __init__(self, user):
+        super().__init__(user)
+        self.streak = 0
+
+    def make_embed(self) -> discord.Embed:
+        text = f"Streak: **{self.streak}** {'⚽' * min(self.streak, 30)}\n"
+        if self.last:
+            text += f"\n{self.last}\n"
+        text += "\nPick where to shoot. One miss and it's over!"
+        embed = discord.Embed(title="Endless penalties", description=text)
+        embed.set_footer(text=f"{PENALTY_ENDLESS_COINS} coins for every goal")
+        return embed
+
+    async def after_kick(self, interaction: discord.Interaction, goal: bool):
+        if goal:
+            self.streak += 1
+            await interaction.response.edit_message(embed=self.make_embed(), view=self)
+        else:
+            await self.finish(interaction)
+
+    async def finish(self, interaction: discord.Interaction | None = None, timed_out: bool = False):
+        self.finished = True
+        self.stop()
+        coins = self.streak * PENALTY_ENDLESS_COINS
+        new_record = False
+        best = 0
+        async with user_lock(self.user.id):
+            player, _ = await Player.objects.aget_or_create(discord_id=self.user.id)
+            data = dict(player.extra_data or {})
+            best = data.get(ENDLESS_BEST_KEY, 0)
+            best = best if isinstance(best, int) else 0
+            if self.streak > best:
+                new_record = True
+                best = self.streak
+                data[ENDLESS_BEST_KEY] = best
+                player.extra_data = data
+                await player.asave(update_fields=["extra_data"])
+            if settings.currency_name and coins:
+                await player.add_money(coins)
+
+        text = f"Final streak: **{self.streak}** {'⚽' * min(self.streak, 30)}\n"
+        if self.last:
+            text += f"\n{self.last}\n"
+        if timed_out:
+            text += "\n⏱️ You took too long, so the run ended."
+        if settings.currency_name and coins:
+            text += f"\n+{coins_text(coins)}."
+        if new_record and self.streak:
+            text += "\n🏅 **New personal best!**"
+        else:
+            text += f"\nYour best: **{best}**"
+        embed = discord.Embed(title="Endless penalties over", description=text, color=GOLD)
+        await self.show_final(interaction, embed)
+
+
+class PickView(discord.ui.View):
+    """The private buttons a player uses to pick a direction in /penalty friend."""
+
+    def __init__(self, match: "FriendMatch", user_id: int, kick_id: int):
+        super().__init__(timeout=PENALTY_PICK_TIME + 5)
+        self.match = match
+        self.user_id = user_id
+        self.kick_id = kick_id
+
+    @discord.ui.button(label="Left", emoji="⬅️", style=discord.ButtonStyle.primary)
+    async def left_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.match.submit(interaction, self.user_id, "left", self.kick_id)
+
+    @discord.ui.button(label="Middle", emoji="⬆️", style=discord.ButtonStyle.primary)
+    async def middle_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.match.submit(interaction, self.user_id, "middle", self.kick_id)
+
+    @discord.ui.button(label="Right", emoji="➡️", style=discord.ButtonStyle.primary)
+    async def right_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.match.submit(interaction, self.user_id, "right", self.kick_id)
+
+
+class FriendMatch(discord.ui.View):
+    """A penalty shootout between two players. Each kick, both pick a direction in secret."""
+
+    def __init__(self, challenger, opponent, bet: bool):
+        super().__init__(timeout=None)
+        self.players = [challenger, opponent]
+        self.ids = [challenger.id, opponent.id]
+        self.bet = bet
+        self.scores = [0, 0]
+        self.history: list[list[bool]] = [[], []]
+        self.kick = 0  # kicks taken so far (even numbers: the challenger shoots)
+        self.kick_id = 0
+        self.picks: dict[int, str] = {}
+        self.auto: set[int] = set()
+        self.timeouts = {challenger.id: 0, opponent.id: 0}
+        self.resolving = False
+        self.finished = False
+        self.last = ""
+        self.message = None
+        self.timer = None
+
+    @property
+    def shooter_index(self) -> int:
+        return self.kick % 2
+
+    @property
+    def shooter(self):
+        return self.players[self.shooter_index]
+
+    @property
+    def keeper(self):
+        return self.players[1 - self.shooter_index]
+
+    def rows(self) -> str:
+        lines = []
+        for index, player in enumerate(self.players):
+            lines.append(f"**{player.display_name}**: {shot_row(self.history[index])} - {self.scores[index]}")
+        return "\n".join(lines)
+
+    def make_embed(self) -> discord.Embed:
+        a, b = self.players
+        text = self.rows() + "\n"
+        if self.last:
+            text += f"\n{self.last}\n"
+        each = self.kick // 2 + 1
+        sudden = " (sudden death!)" if self.kick >= 2 * PENALTY_KICKS else ""
+        text += (
+            f"\n**Kick {each}{sudden}:** {self.shooter.mention} shoots, {self.keeper.mention} keeps.\n"
+            f"Both of you press **Pick your move**. You have {PENALTY_PICK_TIME} seconds."
+        )
+        embed = discord.Embed(title=f"Penalty shootout: {a.display_name} vs {b.display_name}", description=text)
+        if self.bet:
+            embed.set_footer(text=f"Bet: {PENALTY_BET} {settings.currency_name} each, winner takes {2 * PENALTY_BET}")
+        return embed
+
+    def start_timer(self):
+        self.timer = asyncio.create_task(self.kick_timer(self.kick_id))
+
+    async def refresh(self):
+        if self.message is None:
+            return
+        try:
+            await self.message.edit(embed=self.make_embed(), view=self)
+        except discord.HTTPException:
+            pass
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id not in self.ids:
+            await interaction.response.send_message("You're not in this match.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Pick your move", emoji="🎯", style=discord.ButtonStyle.primary)
+    async def pick_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        user = interaction.user
+        if self.finished or self.resolving:
+            await interaction.response.send_message("Hold on, the kick is being settled.", ephemeral=True)
+            return
+        if user.id in self.picks:
+            await interaction.response.send_message("You're already locked in for this kick.", ephemeral=True)
+            return
+        if user.id == self.shooter.id:
+            text = "⚽ Where do you want to **shoot**?"
+        else:
+            text = "🧤 Where do you want to **dive**?"
+        await interaction.response.send_message(text, view=PickView(self, user.id, self.kick_id), ephemeral=True)
+
+    async def submit(self, interaction: discord.Interaction, user_id: int, direction: str, kick_id: int):
+        if self.finished or kick_id != self.kick_id or self.resolving:
+            await interaction.response.edit_message(content="That kick is already over.", view=None)
+            return
+        if user_id in self.picks:
+            await interaction.response.edit_message(content="You're already locked in.", view=None)
+            return
+        self.picks[user_id] = direction
+        await interaction.response.edit_message(content=f"Locked in: **{direction}** {DIRECTION_EMOJI[direction]}", view=None)
+        if len(self.picks) == 2 and not self.resolving:
+            self.resolving = True
+            await self.resolve()
+
+    async def kick_timer(self, kick_id: int):
+        await asyncio.sleep(PENALTY_PICK_TIME)
+        if self.finished or kick_id != self.kick_id or self.resolving:
+            return
+        self.resolving = True
+        for player in self.players:
+            if player.id not in self.picks:
+                self.picks[player.id] = random.choice(DIRECTIONS)
+                self.auto.add(player.id)
+                self.timeouts[player.id] += 1
+        gone = [player for player in self.players if self.timeouts[player.id] >= 2]
+        if len(gone) == 2:
+            await self.cancel()
+        elif len(gone) == 1:
+            winner = 1 - self.players.index(gone[0])
+            await self.finish(winner, forfeit=gone[0])
+        else:
+            await self.resolve()
+
+    async def resolve(self):
+        if self.timer is not None and self.timer is not asyncio.current_task():
+            self.timer.cancel()
+        index = self.shooter_index
+        shooter, keeper = self.shooter, self.keeper
+        shot = self.picks[shooter.id]
+        dive = self.picks[keeper.id]
+        goal = shot != dive
+        self.history[index].append(goal)
+        if goal:
+            self.scores[index] += 1
+        self.last = (
+            f"{shooter.display_name} shot **{shot}** and {keeper.display_name} dived **{dive}**. "
+            + ("⚽ **GOAL!**" if goal else "🧤 **Saved!**")
+        )
+        for player in self.players:
+            if player.id not in self.auto:
+                self.timeouts[player.id] = 0
+        self.kick += 1
+        self.kick_id += 1
+        self.picks = {}
+        self.auto = set()
+        self.resolving = False
+
+        if self.kick % 2 == 0 and self.kick >= 2 * PENALTY_KICKS and self.scores[0] != self.scores[1]:
+            await self.finish(0 if self.scores[0] > self.scores[1] else 1)
+            return
+        await self.refresh()
+        self.start_timer()
+
+    async def refund(self):
+        if not (self.bet and settings.currency_name):
+            return
+        for player in self.players:
+            async with user_lock(player.id):
+                row, _ = await Player.objects.aget_or_create(discord_id=player.id)
+                await row.add_money(PENALTY_BET)
+
+    async def cancel(self):
+        self.finished = True
+        self.stop()
+        try:
+            await self.refund()
+        except Exception:
+            log.exception("Could not refund the penalty bet")
+        embed = discord.Embed(
+            title="Penalty shootout cancelled",
+            description="Nobody picked for two kicks in a row." + (" The bets were refunded." if self.bet else ""),
+            color=RED,
+        )
+        if self.message is not None:
+            try:
+                await self.message.edit(embed=embed, view=None)
+            except discord.HTTPException:
+                pass
+
+    async def finish(self, winner_index: int, forfeit=None):
+        self.finished = True
+        self.stop()
+        if self.timer is not None and self.timer is not asyncio.current_task():
+            self.timer.cancel()
+        winner = self.players[winner_index]
+        loser = self.players[1 - winner_index]
+
+        text = self.rows() + "\n"
+        if self.last:
+            text += f"\n{self.last}\n"
+        if forfeit is not None:
+            text += f"\n⏱️ {forfeit.display_name} stopped picking and forfeits the match."
+        text += f"\n🏆 **{winner.display_name} wins!**"
+        pack = None
+        async with user_lock(winner.id):
+            player, _ = await Player.objects.aget_or_create(discord_id=winner.id)
+            if self.bet and settings.currency_name:
+                await player.add_money(2 * PENALTY_BET)
+                text += f"\n+{2 * PENALTY_BET} {settings.currency_name} from the bet. {loser.display_name} loses their {PENALTY_BET}."
+        try:
+            lines, featured, data = await grant_pack(player, PENALTY_FRIEND_PACK)
+            if lines:
+                pack = pack_embed("Winner's club pack opened!", lines, featured, data, "Free for winning")
+        except Exception:
+            log.exception("Could not open the penalty prize pack")
+
+        embed = discord.Embed(title="Penalty shootout over", description=text, color=GREEN)
+        if self.message is not None:
+            try:
+                await self.message.edit(embed=embed, view=None)
+            except discord.HTTPException:
+                pass
+            if pack is not None:
+                await self.message.channel.send(content=winner.mention, embed=pack[0], file=pack[1])
+
+
+class ChallengeView(discord.ui.View):
+    def __init__(self, challenger, opponent, bet: bool):
+        super().__init__(timeout=PENALTY_REQUEST_TIME)
+        self.challenger = challenger
+        self.opponent = opponent
+        self.bet = bet
+        self.message = None
+        self.done = False
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id not in (self.challenger.id, self.opponent.id):
+            await interaction.response.send_message("This challenge isn't for you.", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        if self.done or self.message is None:
+            return
+        try:
+            await self.message.edit(content=f"{self.opponent.mention} didn't answer in time, so the challenge expired.", view=None)
+        except discord.HTTPException:
+            pass
+
+    @discord.ui.button(label="Accept", style=discord.ButtonStyle.success)
+    async def accept_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.opponent.id:
+            await interaction.response.send_message(f"Only {self.opponent.display_name} can accept.", ephemeral=True)
+            return
+        self.done = True
+        self.stop()
+        await interaction.response.defer()
+
+        error = None
+        first, second = sorted((self.challenger.id, self.opponent.id))
+        async with user_lock(first):
+            async with user_lock(second):
+                rows = {}
+                for user in (self.challenger, self.opponent):
+                    rows[user.id], _ = await Player.objects.aget_or_create(discord_id=user.id)
+                for user in (self.challenger, self.opponent):
+                    ready = penalty_wait(rows[user.id].extra_data)
+                    if ready and error is None:
+                        error = f"{user.mention}: {cooldown_text(ready)}"
+                charged = []
+                if error is None and self.bet:
+                    for user in (self.challenger, self.opponent):
+                        try:
+                            if not settings.currency_name:
+                                raise ValueError
+                            await rows[user.id].remove_money(PENALTY_BET)
+                            charged.append(user.id)
+                        except ValueError:
+                            error = f"{user.mention} doesn't have {PENALTY_BET} coins for the bet any more."
+                            break
+                    if error is not None:
+                        for user_id in charged:
+                            await rows[user_id].add_money(PENALTY_BET)
+                if error is None:
+                    for user in (self.challenger, self.opponent):
+                        row = rows[user.id]
+                        row.extra_data = with_penalty_cooldown(row.extra_data)
+                        await row.asave(update_fields=["extra_data"])
+
+        if error is not None:
+            await interaction.edit_original_response(content=error, embed=None, view=None)
+            return
+
+        match = FriendMatch(self.challenger, self.opponent, self.bet)
+        await interaction.edit_original_response(content=None, embed=match.make_embed(), view=match)
+        match.message = interaction.message
+        match.start_timer()
+
+    @discord.ui.button(label="Decline", style=discord.ButtonStyle.danger)
+    async def decline_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.done = True
+        self.stop()
+        if interaction.user.id == self.opponent.id:
+            text = f"{self.opponent.display_name} declined the challenge."
+        else:
+            text = f"{self.challenger.display_name} cancelled the challenge."
+        await interaction.response.edit_message(content=text, embed=None, view=None)
+
+
 class ResetView(discord.ui.View):
     def __init__(self, admin_id: int, target: discord.abc.User):
         super().__init__(timeout=45)
@@ -2013,6 +2610,90 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             ephemeral=True,
         )
 
+    @app_commands.command(name="info")
+    @app_commands.describe(club="The club you want to look at")
+    async def info(self, interaction: discord.Interaction, club: str):
+        """See a club's picture, which versions you have, and how many players found it."""
+        try:
+            club_id = int(club)
+        except ValueError:
+            await interaction.response.send_message(
+                "Please pick a club from the list that appears as you type.", ephemeral=True
+            )
+            return
+
+        await interaction.response.defer()
+        target = await Club.objects.filter(id=club_id, enabled=True).select_related("family").afirst()
+        if target is None:
+            await interaction.followup.send("I couldn't find that club.")
+            return
+
+        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        row = await ClubOwnership.objects.filter(player=player, club=target).afirst()
+        count = row.count if row else 0
+        shiny = row.shiny_count if row else 0
+        prismatic = row.prismatic_count if row else 0
+        cosmic = row.cosmic_count if row else 0
+        normal = max(0, count - shiny - prismatic - cosmic)
+
+        # A tier counts as ticked if you hold it now, or if you must have had it to get a higher one.
+        have = {
+            "normal": normal > 0 or shiny > 0 or prismatic > 0,
+            "shiny": shiny > 0 or prismatic > 0,
+            "prismatic": prismatic > 0,
+            "cosmic": cosmic > 0,
+        }
+        copies = {"normal": normal, "shiny": shiny, "prismatic": prismatic, "cosmic": cosmic}
+        labels = {"normal": "⚪ Normal", "shiny": "💎 Shiny", "prismatic": "🌈 Prismatic", "cosmic": "🌌 Cosmic"}
+        checklist = []
+        for tier in ("normal", "shiny", "prismatic", "cosmic"):
+            line = f"{'✅' if have[tier] else '❌'} {labels[tier]}"
+            if copies[tier]:
+                line += f" x{copies[tier]}"
+            checklist.append(line)
+
+        top = best_tier(shiny, prismatic, cosmic)
+        found = await ClubOwnership.objects.filter(club=target).acount()
+        collectors = await ClubOwnership.objects.values("player_id").distinct().acount()
+        percent = round(found / collectors * 100, 1) if collectors else 0
+
+        marks = ""
+        if target.is_legacy:
+            marks += f"{LEGACY_MARK} "
+        if target.featured:
+            marks += f"{FEATURED_MARK} "
+        details = [f"Family: **{target.family.name}**" if target.family else "Family: none"]
+        if row:
+            details.append(f"Your copies: **x{count}**")
+        else:
+            details.append("You haven't found this club yet.")
+        embed = discord.Embed(
+            title=f"{marks}{target.name}",
+            description="\n".join(details) + "\n\n" + "\n".join(checklist),
+        )
+        embed.set_footer(text=f"Found by {found} of {collectors} collectors ({percent}%)")
+
+        file = None
+        try:
+            data = await asyncio.to_thread(read_image, target)
+            image = await asyncio.to_thread(build_spawn_image, data, club_kind(target, top), top)
+            embed.set_image(url="attachment://info.png")
+            file = discord.File(io.BytesIO(image), filename="info.png")
+        except Exception:
+            log.exception("Could not draw the club info image")
+        if file is not None:
+            await interaction.followup.send(embed=embed, file=file)
+        else:
+            await interaction.followup.send(embed=embed)
+
+    @info.autocomplete("club")
+    async def info_autocomplete(self, interaction: discord.Interaction, current: str):
+        clubs = Club.objects.filter(enabled=True)
+        if current:
+            clubs = clubs.filter(name__icontains=current)
+        rows = [club async for club in clubs.order_by("name")[:25]]
+        return [app_commands.Choice(name=club.name[:100], value=str(club.id)) for club in rows]
+
     @app_commands.command(name="pack")
     async def pack(self, interaction: discord.Interaction):
         """Buy a club pack with random clubs."""
@@ -2265,10 +2946,120 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(image), filename="showcase.png"))
 
 
+class PenaltyGroup(commands.GroupCog, name="penalty"):
+    """Penalty shootouts."""
+
+    def __init__(self, bot):
+        self.bot = bot
+
+    async def start_cooldown(self, interaction: discord.Interaction) -> bool:
+        """Check and start the shared penalty cooldown. Sends the 'wait' message and returns False if not ready."""
+        async with user_lock(interaction.user.id):
+            player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+            ready = penalty_wait(player.extra_data)
+            if ready:
+                await interaction.response.send_message(cooldown_text(ready), ephemeral=True)
+                return False
+            player.extra_data = with_penalty_cooldown(player.extra_data)
+            await player.asave(update_fields=["extra_data"])
+        return True
+
+    @app_commands.command(name="bot")
+    async def vs_bot(self, interaction: discord.Interaction):
+        """Take 5 penalties against the bot's keeper. 3 goals wins a club pack."""
+        if not await self.start_cooldown(interaction):
+            return
+        view = BotPenaltyView(interaction.user)
+        await interaction.response.send_message(embed=view.make_embed(), view=view)
+        view.message = await interaction.original_response()
+
+    @app_commands.command(name="endless")
+    async def endless(self, interaction: discord.Interaction):
+        """Keep scoring penalties until you miss. Every goal pays coins."""
+        if not await self.start_cooldown(interaction):
+            return
+        view = EndlessView(interaction.user)
+        await interaction.response.send_message(embed=view.make_embed(), view=view)
+        view.message = await interaction.original_response()
+
+    @app_commands.command(name="friend")
+    @app_commands.describe(
+        opponent="Who you want to play",
+        bet=f"Both of you put in {PENALTY_BET} coins and the winner takes {2 * PENALTY_BET}",
+    )
+    async def friend(self, interaction: discord.Interaction, opponent: discord.User, bet: bool = False):
+        """Challenge a friend to a penalty shootout. The winner gets a club pack."""
+        user = interaction.user
+        if opponent.id == user.id:
+            await interaction.response.send_message("You can't challenge yourself!", ephemeral=True)
+            return
+        if opponent.bot:
+            await interaction.response.send_message("Bots can't take penalties. Try /penalty bot!", ephemeral=True)
+            return
+
+        me, _ = await Player.objects.aget_or_create(discord_id=user.id)
+        them, _ = await Player.objects.aget_or_create(discord_id=opponent.id)
+        for person, row in ((user, me), (opponent, them)):
+            ready = penalty_wait(row.extra_data)
+            if ready:
+                await interaction.response.send_message(f"{person.display_name}: {cooldown_text(ready)}", ephemeral=True)
+                return
+        if bet:
+            if not settings.currency_name:
+                await interaction.response.send_message("Currency is not enabled, so there's no betting.", ephemeral=True)
+                return
+            for person, row in ((user, me), (opponent, them)):
+                if row.money < PENALTY_BET:
+                    await interaction.response.send_message(
+                        f"{person.display_name} doesn't have {PENALTY_BET} {settings.currency_name}, "
+                        "so you can only play without a bet.",
+                        ephemeral=True,
+                    )
+                    return
+
+        text = f"{opponent.mention}, {user.mention} challenges you to a penalty shootout!"
+        if bet:
+            text += f"\n💰 Bet: **{PENALTY_BET} {settings.currency_name}** each. The winner takes {2 * PENALTY_BET}."
+        text += f"\nThe winner also gets a free pack of {PENALTY_FRIEND_PACK} clubs."
+        view = ChallengeView(user, opponent, bet)
+        await interaction.response.send_message(
+            text, view=view, allowed_mentions=discord.AllowedMentions(users=[opponent])
+        )
+        view.message = await interaction.original_response()
+
+    @app_commands.command(name="top")
+    async def top(self, interaction: discord.Interaction):
+        """See the longest endless penalty streaks."""
+        await interaction.response.defer()
+        rows = [
+            row
+            async for row in Player.objects.filter(extra_data__has_key=ENDLESS_BEST_KEY).values_list(
+                "discord_id", "extra_data"
+            )
+        ]
+        scores = []
+        for discord_id, data in rows:
+            value = (data or {}).get(ENDLESS_BEST_KEY, 0)
+            if isinstance(value, int) and value > 0:
+                scores.append((value, discord_id))
+        scores.sort(reverse=True)
+        if not scores:
+            await interaction.followup.send("Nobody has a streak yet. Try /penalty endless!")
+            return
+        medals = ["🥇", "🥈", "🥉"]
+        lines = []
+        for index, (value, discord_id) in enumerate(scores[:10]):
+            marker = medals[index] if index < 3 else f"**{index + 1}.**"
+            lines.append(f"{marker} <@{discord_id}> - {value}")
+        embed = discord.Embed(title="Longest endless penalty streaks", description="\n".join(lines))
+        await interaction.followup.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
 class ClubGame(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.cooldowns: dict[int, float] = {}
+        self.hard_cooldowns: dict[int, float] = {}
         self.rounds: dict = {}
 
     @app_commands.command(name=GUESS_COMMAND)
@@ -2297,18 +3088,50 @@ class ClubGame(commands.Cog):
         else:
             await self.start_single(interaction, picks[0][0], picks[0][1], now)
 
-    async def start_single(self, interaction: discord.Interaction, club: Club, tier: str, now: float):
+    @app_commands.command(name=HARD_COMMAND)
+    async def guess_the_club_hard(self, interaction: discord.Interaction):
+        """Hard mode: one blurry club, and only the exact official name counts."""
+        current = self.rounds.get(interaction.channel_id)
+        if current is not None and not current.finished:
+            await interaction.response.send_message("There's already a round running in this channel!", ephemeral=True)
+            return
+
+        now = time.monotonic()
+        wait = self.hard_cooldowns.get(interaction.user.id, 0) - now
+        if wait > 0:
+            await interaction.response.send_message(f"Slow down! Try again in {int(wait) + 1} seconds.", ephemeral=True)
+            return
+
+        picks = await pick_clubs(1)
+        if not picks:
+            await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
+            return
+
+        await interaction.response.defer()
+        await self.start_single(interaction, picks[0][0], picks[0][1], now, hard=True)
+
+    async def start_single(self, interaction: discord.Interaction, club: Club, tier: str, now: float, hard: bool = False):
         try:
             data = await asyncio.to_thread(read_image, club)
-            image = await asyncio.to_thread(build_spawn_image, data, club_kind(club, tier), tier)
+            image = await asyncio.to_thread(
+                build_spawn_image, data, club_kind(club, tier), tier, HARD_BLUR if hard else 0
+            )
         except Exception:
             log.exception("Could not load the image for club %s", club.name)
             await interaction.followup.send("Couldn't load this club's image, try again.")
             return
 
-        self.cooldowns[interaction.user.id] = now + GUESS_COOLDOWN
+        if hard:
+            self.hard_cooldowns[interaction.user.id] = now + HARD_COOLDOWN
+            reward_amount = hard_reward(club, tier)
+            seconds = HARD_TIME
+            answers = {normalise(club.name)}  # exact official name only, no alternative names
+        else:
+            self.cooldowns[interaction.user.id] = now + GUESS_COOLDOWN
+            reward_amount = club_reward(club, tier)
+            seconds = GUESS_TIME
+            answers = accepted_answers(club)
 
-        reward_amount = club_reward(club, tier)
         reward = (
             f" The first correct answer wins {reward_amount} {settings.currency_name}."
             if settings.currency_name
@@ -2319,18 +3142,20 @@ class ClubGame(commands.Cog):
             lines += f"{TIER_EMOJI[tier]} **{TIER_NAME[tier]} club!**\n"
         if club.featured:
             lines += "🔥 **Featured club!**\n"
+        rule = (
+            "Hard mode: type the exact official club name. No hints, no nicknames!"
+            if hard
+            else "One wrong guess and you're out for this round."
+        )
         embed = discord.Embed(
-            title="Guess the club!",
-            description=(
-                f"{lines}Which club is this? You have {GUESS_TIME} seconds.{reward}\n"
-                "One wrong guess and you're out for this round."
-            ),
+            title="Guess the club! (HARD)" if hard else "Guess the club!",
+            description=f"{lines}Which club is this? You have {seconds} seconds.{reward}\n{rule}",
         )
         if tier != "normal":
             embed.color = TIER_COLOR[tier]
         embed.set_image(url="attachment://club.png")
 
-        view = QuizView(club, tier, accepted_answers(club), embed, interaction.user.id, reward_amount)
+        view = QuizView(club, tier, answers, embed, interaction.user.id, reward_amount, timeout=seconds, hard=hard)
         message = await interaction.followup.send(
             embed=embed,
             file=discord.File(io.BytesIO(image), filename="club.png"),
@@ -2391,6 +3216,7 @@ async def setup(bot):
     await bot.add_cog(Scudettini(bot))
     await bot.add_cog(ClubGroup(bot))
     await bot.add_cog(ClubGame(bot))
+    await bot.add_cog(PenaltyGroup(bot))
 
 
 async def teardown(bot):
