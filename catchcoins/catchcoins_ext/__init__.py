@@ -41,20 +41,22 @@ SHINY_REWARD = 15  # added when the club is shiny 💎
 PRISMATIC_REWARD = 40  # added when the club is prismatic 🌈
 COSMIC_REWARD = 75  # added when the club is cosmic 🌌
 GUESS_TIME = 60  # seconds a single round stays open
-TWIN_TIME = 90  # seconds a twin round stays open
+TWIN_TIME = 90  # seconds a twin round (2 clubs) stays open
 TWIN_CHANCE = 0.10  # chance that /guesstheclub shows two clubs (0.10 = 10%)
+TRIPLE_TIME = 120  # seconds a triple round (3 clubs) stays open
+TRIPLE_CHANCE = 0.03  # chance that /guesstheclub shows three clubs (0.03 = 3%)
 GUESS_COOLDOWN = 10  # seconds before the same person can start another round
 LEGACY_WEIGHT = 0.3  # legacy clubs come up this many times as often in /guesstheclub (1.0 = same)
 FEATURED_WEIGHT = 3.0  # featured clubs come up this many times as often in /guesstheclub
 
 # Chances that a spawned club is special. They are separate slices of one roll, so they never overlap.
-SHINY_CHANCE = 1 / 30  # shiny 💎, about 1 in 30
+SHINY_CHANCE = 1 / 20  # shiny 💎, about 1 in 20
 PRISMATIC_CHANCE = 1 / 100  # prismatic 🌈, about 1 in 100
 COSMIC_CHANCE = 1 / 150  # cosmic 🌌, about 1 in 150 (can't be crafted, only caught)
-SHINY_STRENGTH = 0.24  # how strongly shiny logos are tinted icy blue (0 = none, 1 = full)
-SHINY_RAINBOW = 0.08  # the small rainbow hint left on shiny logos (0 = none)
-PRISMATIC_STRENGTH = 0.28  # rainbow tint on prismatic logos
-COSMIC_STRENGTH = 0.14  # violet/cyan tint on cosmic logos
+SHINY_STRENGTH = 0.25  # how strongly shiny logos are tinted icy blue (0 = none, 1 = full)
+SHINY_RAINBOW = 0.10  # the small rainbow hint left on shiny logos (0 = none)
+PRISMATIC_STRENGTH = 0.30  # rainbow tint on prismatic logos
+COSMIC_STRENGTH = 0.15  # violet/cyan tint on cosmic logos
 RANKUP_COST = 5  # normal copies of a club needed to rank it up into a shiny
 PRISMATIC_COST = 5  # shiny copies of a club needed to rank it up into a prismatic
 
@@ -216,7 +218,11 @@ KIND_COLORS = {
 
 CLUB_GROUP = "club"  # the /club command group
 GUESS_COMMAND = "guesstheclub"
-SIDES = ("Left", "Right")
+
+
+def side_names(count: int):
+    return ("Left", "Right") if count <= 2 else ("Left", "Middle", "Right")
+
 
 GREEN = discord.Color.green()
 RED = discord.Color.red()
@@ -637,9 +643,12 @@ def build_spawn_image(data: bytes, kind: str, tier: str) -> bytes:
 
 
 def build_twin_image(items) -> bytes:
-    tile_size, pad, text_height = 460, 30, 80
-    width = 2 * tile_size + 3 * pad
+    count = len(items)
+    tile_size = 460 if count <= 2 else 400
+    pad, text_height = 30, 80
+    width = count * tile_size + (count + 1) * pad
     height = tile_size + text_height + 2 * pad
+    sides = side_names(count)
     canvas = Image.new("RGB", (width, height), THEMES["dark"]["bg"])
     draw = ImageDraw.Draw(canvas, "RGBA")
     font = get_font(44)
@@ -650,7 +659,7 @@ def build_twin_image(items) -> bytes:
         tile = make_tile(data, (tile_size, tile_size), kind, tier)
         canvas.paste(tile, (x, y), tile)
 
-        label = f"{index + 1} - {SIDES[index]}"
+        label = f"{index + 1} - {sides[index]}"
         text_width = draw.textlength(label, font=font)
         draw.text((x + (tile_size - text_width) / 2, y + tile_size + 14), label, font=font, fill=(235, 235, 240))
 
@@ -1156,7 +1165,7 @@ class TwinAnswerModal(discord.ui.Modal):
     answer = discord.ui.TextInput(label="Club name", placeholder="Type your answer", max_length=100)
 
     def __init__(self, quiz: "TwinQuizView", index: int):
-        super().__init__(title=f"Which club is {index + 1} ({SIDES[index]})?")
+        super().__init__(title=f"Which club is {index + 1} ({quiz.sides[index]})?")
         self.quiz = quiz
         self.index = index
 
@@ -1166,7 +1175,7 @@ class TwinAnswerModal(discord.ui.Modal):
         user = interaction.user
         club = quiz.clubs[index]
         tier = quiz.tiers[index]
-        side = SIDES[index].lower()
+        side = quiz.sides[index].lower()
 
         if quiz.finished or quiz.solved[index] is not None:
             await quiz.too_late(interaction, index)
@@ -1194,10 +1203,14 @@ class TwinAnswerModal(discord.ui.Modal):
             await quiz.after_solve(index)
         else:
             quiz.wrong_users[index].add(user.id)
-            other = 1 - index
+            others = [
+                other
+                for other in range(len(quiz.clubs))
+                if other != index and quiz.solved[other] is None and user.id not in quiz.wrong_users[other]
+            ]
             tail = ""
-            if not quiz.finished and quiz.solved[other] is None and user.id not in quiz.wrong_users[other]:
-                tail = " They can still try the other club."
+            if not quiz.finished and others:
+                tail = " They can still try the other club." if len(others) == 1 else " They can still try the other clubs."
             await interaction.response.send_message(
                 f"❌ {user.mention} guessed wrong on the {side} club ({index + 1}) and is out for that one.{tail}",
                 allowed_mentions=discord.AllowedMentions.none(),
@@ -1210,26 +1223,56 @@ class TwinAnswerModal(discord.ui.Modal):
 
 
 class TwinQuizView(discord.ui.View):
-    def __init__(self, clubs, tiers, answers, embed: discord.Embed, starter_id: int, intro: str):
-        super().__init__(timeout=TWIN_TIME)
+    """A round with 2 or 3 clubs at once. Each club has its own Answer and Hint buttons."""
+
+    def __init__(self, clubs, tiers, answers, embed: discord.Embed, starter_id: int, intro: str, timeout: float):
+        super().__init__(timeout=timeout)
+        count = len(clubs)
         self.clubs = clubs
         self.tiers = tiers
         self.answers = answers
         self.embed = embed
         self.starter_id = starter_id
         self.intro = intro
+        self.sides = side_names(count)
         self.finished = False
-        self.solved: list[str | None] = [None, None]
-        self.hints: list[str | None] = [None, None]
-        self.wrong_users: list[set[int]] = [set(), set()]
+        self.solved: list[str | None] = [None] * count
+        self.hints: list[str | None] = [None] * count
+        self.wrong_users: list[set[int]] = [set() for _ in range(count)]
         self.message = None
-        self.answer_items = [self.answer_one, self.answer_two]
-        self.hint_items = [self.hint_one, self.hint_two]
+        self.answer_items = []
+        self.hint_items = []
+
+        def answer_callback(index):
+            async def callback(interaction: discord.Interaction):
+                await self.answer_pressed(interaction, index)
+
+            return callback
+
+        def hint_callback(index):
+            async def callback(interaction: discord.Interaction):
+                await self.hint_pressed(interaction, index)
+
+            return callback
+
+        for index in range(count):
+            button = discord.ui.Button(label=f"Answer {index + 1}", style=discord.ButtonStyle.primary, row=0)
+            button.callback = answer_callback(index)
+            self.answer_items.append(button)
+            self.add_item(button)
+        for index in range(count):
+            button = discord.ui.Button(label=f"Hint {index + 1}", style=discord.ButtonStyle.secondary, row=1)
+            button.callback = hint_callback(index)
+            self.hint_items.append(button)
+            self.add_item(button)
+        skip = discord.ui.Button(label="Skip", style=discord.ButtonStyle.danger, row=1)
+        skip.callback = self.skip_pressed
+        self.add_item(skip)
 
     def render(self, with_intro: bool = True, reveal: bool = False) -> str:
         lines = [self.intro, ""] if with_intro else []
         for index, club in enumerate(self.clubs):
-            label = f"**{index + 1} ({SIDES[index]})**"
+            label = f"**{index + 1} ({self.sides[index]})**"
             extra = ""
             if club.featured:
                 extra += " 🔥 Featured"
@@ -1252,7 +1295,7 @@ class TwinQuizView(discord.ui.View):
         if index is not None and self.solved[index]:
             text = (
                 f"⏱️ {interaction.user.mention}, too late! "
-                f"{self.solved[index]} already got the {SIDES[index].lower()} club."
+                f"{self.solved[index]} already got the {self.sides[index].lower()} club."
             )
         else:
             text = f"⏱️ {interaction.user.mention}, this round is already over."
@@ -1277,7 +1320,7 @@ class TwinQuizView(discord.ui.View):
         if all(self.solved):
             self.finished = True
             self.stop()
-            self.embed.title = "Both clubs found!"
+            self.embed.title = "All clubs found!"
             self.embed.color = GREEN
             self.embed.description = self.render(with_intro=False)
             await self.close(self.embed)
@@ -1323,24 +1366,7 @@ class TwinQuizView(discord.ui.View):
         self.embed.description = self.render()
         await interaction.response.edit_message(embed=self.embed, view=self)
 
-    @discord.ui.button(label="Answer 1", style=discord.ButtonStyle.primary, row=0)
-    async def answer_one(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.answer_pressed(interaction, 0)
-
-    @discord.ui.button(label="Answer 2", style=discord.ButtonStyle.primary, row=0)
-    async def answer_two(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.answer_pressed(interaction, 1)
-
-    @discord.ui.button(label="Hint 1", style=discord.ButtonStyle.secondary, row=1)
-    async def hint_one(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.hint_pressed(interaction, 0)
-
-    @discord.ui.button(label="Hint 2", style=discord.ButtonStyle.secondary, row=1)
-    async def hint_two(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.hint_pressed(interaction, 1)
-
-    @discord.ui.button(label="Skip", style=discord.ButtonStyle.danger, row=1)
-    async def skip_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+    async def skip_pressed(self, interaction: discord.Interaction):
         if self.finished:
             await self.too_late(interaction)
             return
@@ -2259,13 +2285,14 @@ class ClubGame(commands.Cog):
             await interaction.response.send_message(f"Slow down! Try again in {int(wait) + 1} seconds.", ephemeral=True)
             return
 
-        picks = await pick_clubs(2 if random.random() < TWIN_CHANCE else 1)
+        roll = random.random()
+        picks = await pick_clubs(3 if roll < TRIPLE_CHANCE else 2 if roll < TRIPLE_CHANCE + TWIN_CHANCE else 1)
         if not picks:
             await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
             return
 
         await interaction.response.defer()
-        if len(picks) == 2:
+        if len(picks) >= 2:
             await self.start_twin(interaction, picks, now)
         else:
             await self.start_single(interaction, picks[0][0], picks[0][1], now)
@@ -2316,9 +2343,11 @@ class ClubGame(commands.Cog):
     async def start_twin(self, interaction: discord.Interaction, picks, now: float):
         clubs = [club for club, _ in picks]
         tiers = [tier for _, tier in picks]
+        count = len(clubs)
+        sides = side_names(count)
         try:
             datas = [await asyncio.to_thread(read_image, club) for club in clubs]
-            items = [(datas[i], club_kind(clubs[i], tiers[i]), tiers[i]) for i in range(2)]
+            items = [(datas[i], club_kind(clubs[i], tiers[i]), tiers[i]) for i in range(count)]
             image = await asyncio.to_thread(build_twin_image, items)
         except Exception:
             log.exception("Could not build the twin image")
@@ -2329,14 +2358,14 @@ class ClubGame(commands.Cog):
 
         reward_text = ""
         if settings.currency_name:
-            left = club_reward(clubs[0], tiers[0])
-            right = club_reward(clubs[1], tiers[1])
-            reward_text = f" Left pays {left} and right pays {right} {settings.currency_name}."
+            parts = [f"{sides[i]} pays {club_reward(clubs[i], tiers[i])}" for i in range(count)]
+            reward_text = f" {', '.join(parts[:-1])} and {parts[-1]} {settings.currency_name}."
+        seconds = TWIN_TIME if count == 2 else TRIPLE_TIME
         intro = (
-            f"Two clubs appeared! You have {TWIN_TIME} seconds.{reward_text}\n"
+            f"{'Two' if count == 2 else 'Three'} clubs appeared! You have {seconds} seconds.{reward_text}\n"
             "Each club has its own buttons. A wrong guess only locks you out of that club."
         )
-        embed = discord.Embed(title="Twin round! Guess the clubs")
+        embed = discord.Embed(title="Twin round! Guess the clubs" if count == 2 else "Triple round! Guess the clubs")
         order = ["normal", "shiny", "prismatic", "cosmic"]
         top = max(tiers, key=order.index)
         if top != "normal":
@@ -2344,7 +2373,7 @@ class ClubGame(commands.Cog):
         embed.set_image(url="attachment://twin.png")
 
         view = TwinQuizView(
-            clubs, tiers, [accepted_answers(club) for club in clubs], embed, interaction.user.id, intro
+            clubs, tiers, [accepted_answers(club) for club in clubs], embed, interaction.user.id, intro, seconds
         )
         embed.description = view.render()
         message = await interaction.followup.send(
