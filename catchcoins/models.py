@@ -62,6 +62,12 @@ class ClubOwnership(models.Model):
     shiny_count = models.PositiveIntegerField(
         default=0, help_text="How many of this club's catches were the shiny variant."
     )
+    prismatic_count = models.PositiveIntegerField(
+        default=0, help_text="How many of this club's copies are the prismatic variant."
+    )
+    cosmic_count = models.PositiveIntegerField(
+        default=0, help_text="How many of this club's copies are the cosmic variant."
+    )
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["player", "club"], name="catchcoins_unique_player_club")]
