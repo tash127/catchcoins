@@ -15,7 +15,7 @@ from typing import Optional
 import discord
 from discord import app_commands
 from discord.ext import commands
-from django.db.models import F, Q
+from django.db.models import Count, F, Q, Sum
 from django.db.models.signals import post_save
 from django.utils import timezone
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
@@ -38,8 +38,8 @@ GUESS_REWARD = 3  # a normal club
 LEGACY_REWARD = 25  # added when the club is legacy
 FEATURED_REWARD = 100  # added when the club is featured
 SHINY_REWARD = 15  # added when the club is shiny 💎
-PRISMATIC_REWARD = 125  # added when the club is prismatic 🌈
-COSMIC_REWARD = 250  # added when the club is cosmic 🌌
+PRISMATIC_REWARD = 40  # added when the club is prismatic 🌈
+COSMIC_REWARD = 75  # added when the club is cosmic 🌌
 GUESS_TIME = 60  # seconds a single round stays open
 TWIN_TIME = 90  # seconds a twin round stays open
 TWIN_CHANCE = 0.10  # chance that /guesstheclub shows two clubs (0.10 = 10%)
@@ -48,11 +48,11 @@ LEGACY_WEIGHT = 0.3  # legacy clubs come up this many times as often in /guessth
 FEATURED_WEIGHT = 3.0  # featured clubs come up this many times as often in /guesstheclub
 
 # Chances that a spawned club is special. They are separate slices of one roll, so they never overlap.
-SHINY_CHANCE = 1 / 20  # shiny 💎, about 1 in 20
+SHINY_CHANCE = 1 / 30  # shiny 💎, about 1 in 30
 PRISMATIC_CHANCE = 1 / 100  # prismatic 🌈, about 1 in 100
 COSMIC_CHANCE = 1 / 150  # cosmic 🌌, about 1 in 150 (can't be crafted, only caught)
 SHINY_STRENGTH = 0.24  # how strongly shiny logos are tinted icy blue (0 = none, 1 = full)
-SHINY_RAINBOW = 0.10  # the small rainbow hint left on shiny logos (0 = none)
+SHINY_RAINBOW = 0.08  # the small rainbow hint left on shiny logos (0 = none)
 PRISMATIC_STRENGTH = 0.28  # rainbow tint on prismatic logos
 COSMIC_STRENGTH = 0.14  # violet/cyan tint on cosmic logos
 RANKUP_COST = 5  # normal copies of a club needed to rank it up into a shiny
@@ -64,6 +64,9 @@ PACK_LEGACY_WEIGHT = 0.2  # legacy clubs come up this many times as often in pac
 DUPLICATE_REFUND = 0  # coins given back for each club in a pack that you already own
 
 LEGACY_PACK_PRICE = 200  # price of /club legacypack (always gives one legacy club)
+
+RESET_COINS_PER_COPY = 1  # coins /club resetprogress gives back for every club copy that gets wiped
+ADMIN_USER_IDS: set[int] = set()  # extra Discord user ids allowed to use /club resetprogress (the bot owner always can)
 
 COLLECTION_PER_PAGE = 15  # clubs shown per page in /club collection (family headers don't count)
 OWNED_MARK = "✅"  # shown in front of clubs you have found in /club collection
@@ -260,6 +263,17 @@ def give_coin(sender, instance, created, **kwargs):
         Player.objects.filter(pk=instance.player_id).update(money=F("money") + CATCH_REWARD)
     except Exception:
         log.exception("Could not give catch reward")
+
+
+async def is_admin(interaction: discord.Interaction) -> bool:
+    """The bot owner (or anyone listed in ADMIN_USER_IDS) counts as an admin."""
+    if interaction.user.id in ADMIN_USER_IDS:
+        return True
+    try:
+        return await interaction.client.is_owner(interaction.user)
+    except Exception:
+        log.exception("Could not check the bot owner")
+        return False
 
 
 def normalise(text: str) -> str:
@@ -1580,6 +1594,61 @@ class RankupView(discord.ui.View):
         await interaction.response.edit_message(content="Cancelled.", view=None)
 
 
+class ResetView(discord.ui.View):
+    def __init__(self, admin_id: int, target: discord.abc.User):
+        super().__init__(timeout=45)
+        self.admin_id = admin_id
+        self.target = target
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.admin_id:
+            await interaction.response.send_message("This isn't your command.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Wipe progress", style=discord.ButtonStyle.danger)
+    async def confirm_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        if not await is_admin(interaction):
+            await interaction.response.edit_message(content="Only admins can do this.", view=None)
+            return
+        await interaction.response.defer()
+        target = self.target
+        async with user_lock(target.id):
+            player, _ = await Player.objects.aget_or_create(discord_id=target.id)
+            rows = ClubOwnership.objects.filter(player=player)
+            totals = await rows.aaggregate(clubs=Count("id"), copies=Sum("count"))
+            clubs = totals["clubs"] or 0
+            copies = totals["copies"] or 0
+            if not clubs:
+                await interaction.edit_original_response(content="That player has no clubs to wipe.", view=None)
+                return
+            await rows.adelete()
+
+            data = dict(player.extra_data or {})
+            data.pop(FAVOURITES_KEY, None)
+            if data.get(FRAME_KEY) in FRAME_UNLOCKS:
+                data.pop(FRAME_KEY, None)
+            player.extra_data = data
+            await player.asave(update_fields=["extra_data"])
+
+            coins = copies * RESET_COINS_PER_COPY
+            if settings.currency_name and coins:
+                await player.add_money(coins)
+
+        await interaction.edit_original_response(content="Done.", view=None)
+        text = f"🧹 {target.mention}'s club progress was reset by {interaction.user.mention}.\n"
+        text += f"Wiped **{clubs}** clubs ({copies} copies)."
+        if settings.currency_name and coins:
+            text += f" They got **{coins}** {settings.currency_name} back."
+        await interaction.followup.send(text)
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        await interaction.response.edit_message(content="Cancelled.", view=None)
+
+
 class Scudettini(commands.GroupCog, name="earn-coins"):
     """Currency commands."""
 
@@ -1889,6 +1958,34 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                     )
                 )
         return choices[:25]
+
+    @app_commands.command(name="resetprogress")
+    @app_commands.describe(user="Whose club progress to wipe")
+    async def resetprogress(self, interaction: discord.Interaction, user: discord.User):
+        """Admins only: wipe a player's clubs and give coins back for every copy."""
+        if not await is_admin(interaction):
+            await interaction.response.send_message("Only admins can use this command.", ephemeral=True)
+            return
+
+        player = await Player.objects.filter(discord_id=user.id).afirst()
+        totals = None
+        if player is not None:
+            totals = await ClubOwnership.objects.filter(player=player).aaggregate(
+                clubs=Count("id"), copies=Sum("count")
+            )
+        if not totals or not totals["clubs"]:
+            await interaction.response.send_message(f"{user.display_name} has no clubs to wipe.", ephemeral=True)
+            return
+
+        coins = (totals["copies"] or 0) * RESET_COINS_PER_COPY
+        refund = f" They will get {coins} {settings.currency_name} back." if settings.currency_name else ""
+        await interaction.response.send_message(
+            f"Wipe **{user.display_name}**'s club progress? That removes {totals['clubs']} clubs "
+            f"({totals['copies'] or 0} copies), their favourites and their unlocked frames.{refund}\n"
+            "This can't be undone.",
+            view=ResetView(interaction.user.id, user),
+            ephemeral=True,
+        )
 
     @app_commands.command(name="pack")
     async def pack(self, interaction: discord.Interaction):
