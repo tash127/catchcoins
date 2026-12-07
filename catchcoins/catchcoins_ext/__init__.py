@@ -75,8 +75,8 @@ HARD_BASE_REWARD = 5  # a plain club pays this; legacy, featured and tier bonuse
 HARD_BLUR = 3  # how much the logo is blurred in hard mode (0 = not at all)
 
 # Penalty shootouts (/penalty bot, /penalty endless, /penalty friend)
-PENALTY_COOLDOWN = timedelta(minutes=30)  # shared by all three modes
-PENALTY_KEY = "catchcoins_penalty_ready"
+PENALTY_COOLDOWN = timedelta(minutes=30)  # each mode (bot, endless, friend) has its own timer
+PENALTY_KEY = "catchcoins_penalty_ready"  # saved per mode, e.g. catchcoins_penalty_ready_bot
 ENDLESS_BEST_KEY = "catchcoins_endless_best"
 PENALTY_KICKS = 5  # kicks each in /penalty bot and /penalty friend
 PENALTY_WIN_GOALS = 3  # goals needed to win /penalty bot
@@ -213,7 +213,7 @@ THEMES = {
     },
 }
 
-# Showcase frames: name shown in /club frame. The last two are unlocked by owning a club of that tier.
+# Showcase frames: name shown in /club frame. The last four are unlocked by owning a club of that kind.
 FRAMES = {
     "none": "No frame",
     "gold": "Gold",
@@ -222,10 +222,18 @@ FRAMES = {
     "ruby": "Ruby",
     "emerald": "Emerald",
     "neon": "Neon",
+    "shiny": "Shiny (own a 💎 club)",
+    "legacy": "Legacy (own a ⭐ club)",
     "prismatic": "Prismatic (own a 🌈 club)",
     "cosmic": "Cosmic (own a 🌌 club)",
 }
-FRAME_UNLOCKS = {"prismatic": "prismatic_count", "cosmic": "cosmic_count"}
+# frame -> what you must own. A tier frame needs a copy of that tier; "legacy" needs any legacy club.
+FRAME_UNLOCKS = {
+    "shiny": "shiny_count",
+    "legacy": "legacy",
+    "prismatic": "prismatic_count",
+    "cosmic": "cosmic_count",
+}
 FRAME_COLORS = {  # body, highlight, shadow
     "gold": ((196, 150, 40), (255, 230, 150), (120, 84, 16)),
     "silver": ((150, 158, 172), (238, 242, 250), (84, 90, 104)),
@@ -389,9 +397,9 @@ def hard_reward(club: Club, tier: str = "normal") -> int:
     return total + TIER_REWARD.get(tier, 0)
 
 
-def penalty_wait(extra_data):
-    """When the penalty cooldown ends, or None if the player may take penalties now."""
-    raw = (extra_data or {}).get(PENALTY_KEY)
+def penalty_wait(extra_data, mode: str):
+    """When the cooldown of a penalty mode ends, or None if the player may play it now."""
+    raw = (extra_data or {}).get(f"{PENALTY_KEY}_{mode}")
     if not raw:
         return None
     try:
@@ -401,14 +409,14 @@ def penalty_wait(extra_data):
     return ready if ready > timezone.now() else None
 
 
-def with_penalty_cooldown(extra_data) -> dict:
+def with_penalty_cooldown(extra_data, mode: str) -> dict:
     data = dict(extra_data or {})
-    data[PENALTY_KEY] = (timezone.now() + PENALTY_COOLDOWN).isoformat()
+    data[f"{PENALTY_KEY}_{mode}"] = (timezone.now() + PENALTY_COOLDOWN).isoformat()
     return data
 
 
-def cooldown_text(ready) -> str:
-    return f"You can take penalties again <t:{int(ready.timestamp())}:R>."
+def cooldown_text(ready, mode: str) -> str:
+    return f"You can play /penalty {mode} again <t:{int(ready.timestamp())}:R>."
 
 
 def shot_row(results, total: int = PENALTY_KICKS) -> str:
@@ -786,6 +794,22 @@ def draw_frame(canvas, box, style: str, radius: int = 28):
         frame_ring(canvas, box, 5, 8, (0, 230, 255), radius, blur=9)
         frame_ring(canvas, box, 5, 8, (0, 230, 255), radius, blur=9)
         frame_ring(canvas, box, 4, 3, (225, 255, 255), radius)
+    elif style == "shiny":
+        ice = ImageOps.colorize(diagonal(canvas.size), black=(95, 175, 255), white=(215, 250, 255))
+        ice = Image.blend(ice.convert("RGB"), rainbow(canvas.size, 110, 255, 200), 0.18)
+        frame_ring(canvas, box, 12, 16, (120, 200, 255), radius, blur=7)
+        frame_ring(canvas, box, 12, 12, ice, radius)
+        frame_ring(canvas, box, 1, 2, (255, 255, 255), radius)
+    elif style == "legacy":
+        gold = ImageOps.colorize(diagonal(canvas.size), black=(150, 100, 14), white=(255, 232, 140))
+        frame_ring(canvas, box, 12, 16, (255, 200, 60), radius, blur=7)
+        frame_ring(canvas, box, 12, 12, gold, radius)
+        frame_ring(canvas, box, 1, 2, (96, 66, 8), radius)
+        x0, y0, x1, y1 = box
+        stars = ImageDraw.Draw(canvas)
+        for cx, cy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
+            draw_star(stars, cx, cy, 17, (96, 66, 8))
+            draw_star(stars, cx, cy, 13, (255, 215, 80))
     elif style == "prismatic":
         frame_ring(canvas, box, 12, 12, rainbow(canvas.size, 170, 255, 255), radius)
         frame_ring(canvas, box, 1, 2, (255, 255, 255), radius)
@@ -2174,9 +2198,9 @@ class ChallengeView(discord.ui.View):
                 for user in (self.challenger, self.opponent):
                     rows[user.id], _ = await Player.objects.aget_or_create(discord_id=user.id)
                 for user in (self.challenger, self.opponent):
-                    ready = penalty_wait(rows[user.id].extra_data)
+                    ready = penalty_wait(rows[user.id].extra_data, "friend")
                     if ready and error is None:
-                        error = f"{user.mention}: {cooldown_text(ready)}"
+                        error = f"{user.mention}: {cooldown_text(ready, 'friend')}"
                 charged = []
                 if error is None and self.bet:
                     for user in (self.challenger, self.opponent):
@@ -2194,7 +2218,7 @@ class ChallengeView(discord.ui.View):
                 if error is None:
                     for user in (self.challenger, self.opponent):
                         row = rows[user.id]
-                        row.extra_data = with_penalty_cooldown(row.extra_data)
+                        row.extra_data = with_penalty_cooldown(row.extra_data, "friend")
                         await row.asave(update_fields=["extra_data"])
 
         if error is not None:
@@ -2464,12 +2488,16 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
             field = FRAME_UNLOCKS.get(style.value)
             if field is not None:
-                unlocked = await ClubOwnership.objects.filter(player=player, **{f"{field}__gt": 0}).aexists()
-                if not unlocked:
+                if field == "legacy":
+                    unlocked = await ClubOwnership.objects.filter(player=player, club__is_legacy=True).aexists()
+                    need = f"a legacy {LEGACY_MARK} club"
+                else:
+                    unlocked = await ClubOwnership.objects.filter(player=player, **{f"{field}__gt": 0}).aexists()
                     tier = field.removesuffix("_count")
+                    need = f"a {TIER_NAME[tier]} {TIER_EMOJI[tier]} club"
+                if not unlocked:
                     await interaction.response.send_message(
-                        f"That frame unlocks when you own a {TIER_NAME[tier]} {TIER_EMOJI[tier]} club.",
-                        ephemeral=True,
+                        f"That frame unlocks when you own {need}.", ephemeral=True
                     )
                     return
             data = dict(player.extra_data or {})
@@ -2952,22 +2980,22 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
     def __init__(self, bot):
         self.bot = bot
 
-    async def start_cooldown(self, interaction: discord.Interaction) -> bool:
-        """Check and start the shared penalty cooldown. Sends the 'wait' message and returns False if not ready."""
+    async def start_cooldown(self, interaction: discord.Interaction, mode: str) -> bool:
+        """Check and start the cooldown of one penalty mode. Sends the 'wait' message and returns False if not ready."""
         async with user_lock(interaction.user.id):
             player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-            ready = penalty_wait(player.extra_data)
+            ready = penalty_wait(player.extra_data, mode)
             if ready:
-                await interaction.response.send_message(cooldown_text(ready), ephemeral=True)
+                await interaction.response.send_message(cooldown_text(ready, mode), ephemeral=True)
                 return False
-            player.extra_data = with_penalty_cooldown(player.extra_data)
+            player.extra_data = with_penalty_cooldown(player.extra_data, mode)
             await player.asave(update_fields=["extra_data"])
         return True
 
     @app_commands.command(name="bot")
     async def vs_bot(self, interaction: discord.Interaction):
         """Take 5 penalties against the bot's keeper. 3 goals wins a club pack."""
-        if not await self.start_cooldown(interaction):
+        if not await self.start_cooldown(interaction, "bot"):
             return
         view = BotPenaltyView(interaction.user)
         await interaction.response.send_message(embed=view.make_embed(), view=view)
@@ -2976,7 +3004,7 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
     @app_commands.command(name="endless")
     async def endless(self, interaction: discord.Interaction):
         """Keep scoring penalties until you miss. Every goal pays coins."""
-        if not await self.start_cooldown(interaction):
+        if not await self.start_cooldown(interaction, "endless"):
             return
         view = EndlessView(interaction.user)
         await interaction.response.send_message(embed=view.make_embed(), view=view)
@@ -3000,9 +3028,9 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
         me, _ = await Player.objects.aget_or_create(discord_id=user.id)
         them, _ = await Player.objects.aget_or_create(discord_id=opponent.id)
         for person, row in ((user, me), (opponent, them)):
-            ready = penalty_wait(row.extra_data)
+            ready = penalty_wait(row.extra_data, "friend")
             if ready:
-                await interaction.response.send_message(f"{person.display_name}: {cooldown_text(ready)}", ephemeral=True)
+                await interaction.response.send_message(f"{person.display_name}: {cooldown_text(ready, 'friend')}", ephemeral=True)
                 return
         if bet:
             if not settings.currency_name:
