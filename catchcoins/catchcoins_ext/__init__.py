@@ -52,7 +52,7 @@ SHINY_CHANCE = 1 / 20  # shiny 💎, about 1 in 20
 PRISMATIC_CHANCE = 1 / 100  # prismatic 🌈, about 1 in 100
 COSMIC_CHANCE = 1 / 150  # cosmic 🌌, about 1 in 150 (can't be crafted, only caught)
 SHINY_STRENGTH = 0.24  # how strongly shiny logos are tinted icy blue (0 = none, 1 = full)
-SHINY_RAINBOW = 0.08  # the small rainbow hint left on shiny logos (0 = none)
+SHINY_RAINBOW = 0.10  # the small rainbow hint left on shiny logos (0 = none)
 PRISMATIC_STRENGTH = 0.28  # rainbow tint on prismatic logos
 COSMIC_STRENGTH = 0.14  # violet/cyan tint on cosmic logos
 RANKUP_COST = 5  # normal copies of a club needed to rank it up into a shiny
