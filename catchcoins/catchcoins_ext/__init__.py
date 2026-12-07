@@ -38,8 +38,8 @@ GUESS_REWARD = 3  # a normal club
 LEGACY_REWARD = 25  # added when the club is legacy
 FEATURED_REWARD = 100  # added when the club is featured
 SHINY_REWARD = 15  # added when the club is shiny 💎
-PRISMATIC_REWARD = 40  # added when the club is prismatic 🌈
-COSMIC_REWARD = 75  # added when the club is cosmic 🌌
+PRISMATIC_REWARD = 75  # added when the club is prismatic 🌈
+COSMIC_REWARD = 150  # added when the club is cosmic 🌌
 GUESS_TIME = 60  # seconds a single round stays open
 TWIN_TIME = 90  # seconds a twin round (2 clubs) stays open
 TWIN_CHANCE = 0.10  # chance that /guesstheclub shows two clubs (0.10 = 10%)
