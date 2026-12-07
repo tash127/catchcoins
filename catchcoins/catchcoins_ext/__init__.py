@@ -48,7 +48,7 @@ LEGACY_WEIGHT = 0.3  # legacy clubs come up this many times as often in /guessth
 FEATURED_WEIGHT = 3.0  # featured clubs come up this many times as often in /guesstheclub
 
 # Chances that a spawned club is special. They are separate slices of one roll, so they never overlap.
-SHINY_CHANCE = 1 / 30  # shiny 💎, about 1 in 30
+SHINY_CHANCE = 1 / 20  # shiny 💎, about 1 in 20
 PRISMATIC_CHANCE = 1 / 100  # prismatic 🌈, about 1 in 100
 COSMIC_CHANCE = 1 / 150  # cosmic 🌌, about 1 in 150 (can't be crafted, only caught)
 SHINY_STRENGTH = 0.24  # how strongly shiny logos are tinted icy blue (0 = none, 1 = full)
