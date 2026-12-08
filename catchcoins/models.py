@@ -20,6 +20,25 @@ class ClubFamily(models.Model):
         return self.name
 
 
+class ClubCountry(models.Model):
+    name = models.CharField(
+        max_length=100,
+        unique=True,
+        help_text="Name of the country, e.g. Portugal. Players never see this.",
+    )
+    position = models.PositiveIntegerField(
+        default=0,
+        help_text="Countries with lower numbers come first inside the Other clubs group.",
+    )
+
+    class Meta:
+        ordering = ["position", "name"]
+        verbose_name_plural = "club countries"
+
+    def __str__(self):
+        return self.name
+
+
 class Club(models.Model):
     name = models.CharField(max_length=100, help_text="The correct club name.")
     image = models.ImageField(
@@ -40,6 +59,14 @@ class Club(models.Model):
         on_delete=models.SET_NULL,
         related_name="clubs",
         help_text="Optional group this club belongs to. Only changes how it is shown in the collection.",
+    )
+    country = models.ForeignKey(
+        ClubCountry,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="clubs",
+        help_text="Only used to keep clubs from the same country together in the Other clubs group. Players never see it.",
     )
     enabled = models.BooleanField(
         default=True,
