@@ -60,12 +60,12 @@ COSMIC_STRENGTH = 0.15  # violet/cyan tint on cosmic logos
 RANKUP_COST = 5  # normal copies of a club needed to rank it up into a shiny
 PRISMATIC_COST = 5  # shiny copies of a club needed to rank it up into a prismatic
 
-PACK_PRICE = 100
+PACK_PRICE = 150
 PACK_SIZE = 5
 PACK_LEGACY_WEIGHT = 0.2  # legacy clubs come up this many times as often in packs
 DUPLICATE_REFUND = 0  # coins given back for each club in a pack that you already own
 
-LEGACY_PACK_PRICE = 250  # price of /club legacypack (always gives one legacy club)
+LEGACY_PACK_PRICE = 250  # price of /club pack-legacy (always gives one legacy club)
 
 # Hard mode (/guesstheclubhard): one slightly blurry club, exact official name only.
 HARD_COMMAND = "guesstheclubhard"
@@ -2815,14 +2815,9 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         cosmic = row.cosmic_count if row else 0
         normal = max(0, count - shiny - prismatic - cosmic)
 
-        # A tier counts as ticked if you hold it now, or if you must have had it to get a higher one.
-        have = {
-            "normal": normal > 0 or shiny > 0 or prismatic > 0,
-            "shiny": shiny > 0 or prismatic > 0,
-            "prismatic": prismatic > 0,
-            "cosmic": cosmic > 0,
-        }
+        # A tier is only ticked if you hold a copy of that exact tier right now.
         copies = {"normal": normal, "shiny": shiny, "prismatic": prismatic, "cosmic": cosmic}
+        have = {tier: amount > 0 for tier, amount in copies.items()}
         labels = {"normal": "⚪ Normal", "shiny": "💎 Shiny", "prismatic": "🌈 Prismatic", "cosmic": "🌌 Cosmic"}
         checklist = []
         for tier in ("normal", "shiny", "prismatic", "cosmic"):
@@ -2940,7 +2935,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         embed.set_footer(text=footer)
         await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename=filename))
 
-    @app_commands.command(name="legacypack")
+    @app_commands.command(name="pack-legacy")
     async def legacypack(self, interaction: discord.Interaction):
         """Buy a legacy pack with one random legacy club."""
         if not settings.currency_name:
@@ -3171,7 +3166,10 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
     @app_commands.command(name="friend")
     @app_commands.describe(
         opponent="Who you want to play",
-        bet=f"Coins each of you put in (at least {PENALTY_MIN_BET}). The winner takes both. Leave empty to play for fun",
+        bet=(
+            f"Coins each of you put in (at least {PENALTY_MIN_BET}). The winner takes both. "
+            "Bet more than you have and your whole balance goes in. Leave empty to play for fun"
+        ),
     )
     async def friend(
         self,
@@ -3195,22 +3193,34 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
             if ready:
                 await interaction.response.send_message(f"{person.display_name}: {cooldown_text(ready, 'friend')}", ephemeral=True)
                 return
+        all_in = False
         if bet:
             if not settings.currency_name:
                 await interaction.response.send_message("Currency is not enabled, so there's no betting.", ephemeral=True)
                 return
-            for person, row in ((user, me), (opponent, them)):
-                if row.money < bet:
-                    await interaction.response.send_message(
-                        f"{person.display_name} doesn't have {bet} {settings.currency_name}, "
-                        "so try a smaller bet or play without one.",
-                        ephemeral=True,
-                    )
-                    return
+            if me.money < PENALTY_MIN_BET:
+                await interaction.response.send_message(
+                    f"You need at least {PENALTY_MIN_BET} {settings.currency_name} to bet. "
+                    "You can still play without a bet.",
+                    ephemeral=True,
+                )
+                return
+            all_in = bet > me.money
+            if all_in:
+                bet = me.money  # bet more than you have and your whole balance goes in
+            if them.money < bet:
+                await interaction.response.send_message(
+                    f"{opponent.display_name} only has {them.money} {settings.currency_name}, "
+                    f"so they can't match a {bet} bet. Try a smaller bet (at least {PENALTY_MIN_BET}) or play without one.",
+                    ephemeral=True,
+                )
+                return
 
         text = f"{opponent.mention}, {user.mention} challenges you to a penalty shootout!"
         if bet:
             text += f"\n💰 Bet: **{bet} {settings.currency_name}** each. The winner takes **{2 * bet}**."
+            if all_in:
+                text += f"\n{user.display_name} went all in with their whole balance."
         text += f"\nThe winner also gets a free pack of {PENALTY_FRIEND_PACK} clubs."
         view = ChallengeView(user, opponent, bet or 0)
         await interaction.response.send_message(
