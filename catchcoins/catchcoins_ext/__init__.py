@@ -71,7 +71,7 @@ LEGACY_PACK_PRICE = 200  # price of /club legacypack (always gives one legacy cl
 HARD_COMMAND = "guesstheclubhard"
 HARD_TIME = 30  # seconds a hard round stays open
 HARD_COOLDOWN = 30  # seconds before the same person can start another hard round
-HARD_BASE_REWARD = 5  # a plain club pays this; legacy, featured and tier bonuses are added on top
+HARD_BASE_REWARD = 10  # a plain club pays this; legacy, featured and tier bonuses are added on top
 HARD_BLUR = 3  # how much the logo is blurred in hard mode (0 = not at all)
 
 # Penalty shootouts (/penalty bot, /penalty endless, /penalty friend)
@@ -83,8 +83,11 @@ PENALTY_WIN_GOALS = 3  # goals needed to win /penalty bot
 PENALTY_BOT_COINS = 5  # coins per goal in /penalty bot (win or lose)
 PENALTY_BOT_PACK = 3  # clubs in the pack for winning /penalty bot
 PENALTY_ENDLESS_COINS = 10  # coins per goal in /penalty endless
-PENALTY_FRIEND_PACK = 5  # clubs in the pack for winning /penalty friend
-PENALTY_BET = 100  # coins each player puts in for a bet (the winner takes double)
+PENALTY_ENDLESS_PACK = 3  # clubs in the pack for a long enough /penalty endless run
+PENALTY_ENDLESS_PACK_STREAK = 10  # goals in a row needed for that pack
+PENALTY_FRIEND_PACK = 3  # clubs in the pack for winning /penalty friend
+PENALTY_BET = 100  # coins each player puts in for a bet
+PENALTY_BET_PAYOUT = 250  # what the winner of a bet gets back (both players still pay PENALTY_BET)
 PENALTY_PICK_TIME = 20  # seconds each player has to pick a direction in /penalty friend
 PENALTY_IDLE_TIME = 60  # seconds before a solo shootout is abandoned
 PENALTY_REQUEST_TIME = 60  # seconds a friend challenge stays open
@@ -1879,7 +1882,9 @@ class EndlessView(ShootView):
             text += f"\n{self.last}\n"
         text += "\nPick where to shoot. One miss and it's over!"
         embed = discord.Embed(title="Endless penalties", description=text)
-        embed.set_footer(text=f"{PENALTY_ENDLESS_COINS} coins for every goal")
+        embed.set_footer(
+            text=f"{PENALTY_ENDLESS_COINS} coins for every goal • {PENALTY_ENDLESS_PACK_STREAK} in a row wins a club pack"
+        )
         return embed
 
     async def after_kick(self, interaction: discord.Interaction, goal: bool):
@@ -1920,8 +1925,23 @@ class EndlessView(ShootView):
             text += "\n🏅 **New personal best!**"
         else:
             text += f"\nYour best: **{best}**"
+        earned_pack = self.streak >= PENALTY_ENDLESS_PACK_STREAK
+        if earned_pack:
+            text += f"\n🎁 {PENALTY_ENDLESS_PACK_STREAK} in a row! You earned a club pack."
         embed = discord.Embed(title="Endless penalties over", description=text, color=GOLD)
         await self.show_final(interaction, embed)
+
+        if earned_pack:
+            try:
+                lines, featured, data = await grant_pack(player, PENALTY_ENDLESS_PACK)
+                if lines:
+                    pack, file = pack_embed("Endless prize pack opened!", lines, featured, data, "Free for your streak")
+                    if interaction is not None:
+                        await interaction.followup.send(content=self.user.mention, embed=pack, file=file)
+                    elif self.message is not None:
+                        await self.message.channel.send(content=self.user.mention, embed=pack, file=file)
+            except Exception:
+                log.exception("Could not open the endless prize pack")
 
 
 class PickView(discord.ui.View):
@@ -1998,7 +2018,7 @@ class FriendMatch(discord.ui.View):
         )
         embed = discord.Embed(title=f"Penalty shootout: {a.display_name} vs {b.display_name}", description=text)
         if self.bet:
-            embed.set_footer(text=f"Bet: {PENALTY_BET} {settings.currency_name} each, winner takes {2 * PENALTY_BET}")
+            embed.set_footer(text=f"Bet: {PENALTY_BET} {settings.currency_name} each, winner gets {PENALTY_BET_PAYOUT}")
         return embed
 
     def start_timer(self):
@@ -2139,8 +2159,8 @@ class FriendMatch(discord.ui.View):
         async with user_lock(winner.id):
             player, _ = await Player.objects.aget_or_create(discord_id=winner.id)
             if self.bet and settings.currency_name:
-                await player.add_money(2 * PENALTY_BET)
-                text += f"\n+{2 * PENALTY_BET} {settings.currency_name} from the bet. {loser.display_name} loses their {PENALTY_BET}."
+                await player.add_money(PENALTY_BET_PAYOUT)
+                text += f"\n+{PENALTY_BET_PAYOUT} {settings.currency_name} from the bet. {loser.display_name} loses their {PENALTY_BET}."
         try:
             lines, featured, data = await grant_pack(player, PENALTY_FRIEND_PACK)
             if lines:
@@ -3003,7 +3023,7 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
 
     @app_commands.command(name="endless")
     async def endless(self, interaction: discord.Interaction):
-        """Keep scoring penalties until you miss. Every goal pays coins."""
+        """Score penalties until you miss. Every goal pays coins, 10 in a row wins a pack."""
         if not await self.start_cooldown(interaction, "endless"):
             return
         view = EndlessView(interaction.user)
@@ -3013,7 +3033,7 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
     @app_commands.command(name="friend")
     @app_commands.describe(
         opponent="Who you want to play",
-        bet=f"Both of you put in {PENALTY_BET} coins and the winner takes {2 * PENALTY_BET}",
+        bet=f"Both of you put in {PENALTY_BET} coins and the winner gets {PENALTY_BET_PAYOUT}",
     )
     async def friend(self, interaction: discord.Interaction, opponent: discord.User, bet: bool = False):
         """Challenge a friend to a penalty shootout. The winner gets a club pack."""
@@ -3047,7 +3067,7 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
 
         text = f"{opponent.mention}, {user.mention} challenges you to a penalty shootout!"
         if bet:
-            text += f"\n💰 Bet: **{PENALTY_BET} {settings.currency_name}** each. The winner takes {2 * PENALTY_BET}."
+            text += f"\n💰 Bet: **{PENALTY_BET} {settings.currency_name}** each. The winner gets {PENALTY_BET_PAYOUT}."
         text += f"\nThe winner also gets a free pack of {PENALTY_FRIEND_PACK} clubs."
         view = ChallengeView(user, opponent, bet)
         await interaction.response.send_message(
