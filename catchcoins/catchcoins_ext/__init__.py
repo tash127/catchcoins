@@ -269,7 +269,7 @@ QUEST_BONUS = 1000  # extra coins for finishing all of a week's quests
 QUEST_COUNTS = (("easy", 2), ("medium", 2), ("hard", 1))  # quests each player gets every week
 QUEST_REROLL_PRICE = 250  # price of a reroll token in /club shop
 QUEST_REROLL_LIMIT = 2  # rerolls a player can use per week
-QUEST_SPEED = {"easy": 5, "medium": 4, "hard": 3}  # seconds for the "catch a club fast" quests
+QUEST_SPEED = {"easy": 10, "medium": 7, "hard": 5}  # seconds for the "catch a club fast" quests (the quest ids speed5/4/3 are old names, kept so saved quests still work)
 FAMILY_QUEST_GROUPS = ["Italy", "England", "Spain", "Germany", "France", "National", "Other"]  # "Other" = no family
 
 SHOP_ITEMS = {
@@ -3096,10 +3096,17 @@ class FriendMatch(discord.ui.View):
         if goal:
             self.scores[index] += 1
         if shot == "panenka":
-            self.last = (
-                f"✨ {shooter.display_name} chipped a **Panenka** down the middle "
-                f"and {keeper.display_name} dived **{dive}**. ⚽ **GOAL!**"
-            )
+            if dive == "middle":
+                # The keeper stayed in the middle, so he crouched and the chip sailed over him.
+                self.last = (
+                    f"✨ {shooter.display_name} chipped a **Panenka** down the middle. "
+                    f"{keeper.display_name} crouched and was too low to reach it! ⚽ **GOAL!**"
+                )
+            else:
+                self.last = (
+                    f"✨ {shooter.display_name} chipped a **Panenka** down the middle "
+                    f"and {keeper.display_name} dived **{dive}**. ⚽ **GOAL!**"
+                )
         else:
             self.last = (
                 f"{shooter.display_name} shot **{shot}** and {keeper.display_name} dived **{dive}**. "
