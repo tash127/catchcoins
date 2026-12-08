@@ -80,6 +80,8 @@ PENALTY_KEY = "catchcoins_penalty_ready"  # saved per mode, e.g. catchcoins_pena
 ENDLESS_BEST_KEY = "catchcoins_endless_best"
 PENALTY_KICKS = 5  # kicks each in /penalty bot and /penalty friend
 PENALTY_WIN_GOALS = 3  # goals needed to win /penalty bot
+FREEPLAY_PACK_CHANCE = 1 / 50  # /penalty freeplay: chance per goal of a lucky one-club pack
+FREEPLAY_PACK_SIZE = 1  # clubs in that lucky pack
 PENALTY_BOT_COINS = 5  # coins per goal in /penalty bot (win or lose)
 PENALTY_BOT_PACK = 3  # clubs in the pack for winning /penalty bot
 PENALTY_ENDLESS_COINS = 10  # coins per goal in /penalty endless
@@ -1917,6 +1919,61 @@ class BotPenaltyView(ShootView):
                 await interaction.followup.send("Something went wrong opening your prize pack.")
 
 
+class FreeplayView(BotPenaltyView):
+    """/penalty freeplay: like the bot shootout but no coins, no win rate and no cooldown. Goals can get lucky."""
+
+    def __init__(self, user):
+        super().__init__(user)
+        self.lucky = 0
+
+    def make_embed(self) -> discord.Embed:
+        embed = super().make_embed()
+        embed.title = "Free play penalties"
+        embed.set_footer(text="Just for fun: no coins and no cooldown • every goal has a small chance of a lucky club")
+        return embed
+
+    async def after_kick(self, interaction: discord.Interaction, goal: bool):
+        if goal and random.random() < FREEPLAY_PACK_CHANCE:
+            self.lucky += 1
+        await super().after_kick(interaction, goal)
+
+    async def finish(self, interaction: discord.Interaction | None = None, timed_out: bool = False):
+        self.finished = True
+        self.stop()
+        goals = sum(self.results)
+        win = goals >= PENALTY_WIN_GOALS and not timed_out
+        text = f"{shot_row(self.results)}\nFinal score: **{goals}/{PENALTY_KICKS}**\n"
+        if self.last:
+            text += f"\n{self.last}\n"
+        if timed_out:
+            text += "\n⏱️ You took too long, so the shootout was called off."
+        elif win:
+            text += "\n🏆 **You win!** Nice shooting."
+        else:
+            text += "\nNot enough goals this time. Run it back, it's free!"
+        if self.lucky:
+            text += "\n🍀 **Lucky!** One of your goals found you a free club." if self.lucky == 1 else (
+                f"\n🍀 **Lucky!** {self.lucky} of your goals found you a free club."
+            )
+        embed = discord.Embed(title="Free play over", description=text, color=GREEN if win else RED)
+        await self.show_final(interaction, embed)
+
+        for _ in range(self.lucky):
+            try:
+                async with user_lock(self.user.id):
+                    player, _created = await Player.objects.aget_or_create(discord_id=self.user.id)
+                    lines, featured, data = await grant_pack(player, FREEPLAY_PACK_SIZE)
+                if not lines:
+                    continue
+                pack, file = pack_embed("Lucky club!", lines, featured, data, "A lucky bonus from free play")
+                if interaction is not None:
+                    await interaction.followup.send(content=self.user.mention, embed=pack, file=file)
+                elif self.message is not None:
+                    await self.message.channel.send(content=self.user.mention, embed=pack, file=file)
+            except Exception:
+                log.exception("Could not open the lucky free play club")
+
+
 class EndlessView(ShootView):
     def __init__(self, user):
         super().__init__(user)
@@ -3092,6 +3149,13 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
         if not await self.start_cooldown(interaction, "bot"):
             return
         view = BotPenaltyView(interaction.user)
+        await interaction.response.send_message(embed=view.make_embed(), view=view)
+        view.message = await interaction.original_response()
+
+    @app_commands.command(name="freeplay")
+    async def freeplay(self, interaction: discord.Interaction):
+        """Practise penalties against the bot for fun. No cooldown, no coins, just a lucky chance at a club."""
+        view = FreeplayView(interaction.user)
         await interaction.response.send_message(embed=view.make_embed(), view=view)
         view.message = await interaction.original_response()
 
