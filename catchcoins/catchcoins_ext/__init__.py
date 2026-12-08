@@ -91,6 +91,10 @@ PENALTY_ENDLESS_PACK_STREAK = 10  # goals in a row needed for that pack
 PENALTY_FRIEND_PACK = 3  # clubs in the pack for winning /penalty friend
 PENALTY_MIN_BET = 100  # the smallest bet in /penalty friend (each player puts in the same amount)
 PENALTY_BET_MAX = 1_000_000  # the biggest bet a player can type in. The winner takes both stakes.
+QSTATS_KEY = "catchcoins_progress"  # lifetime counters used to unlock frames (bot wins, best streak, ...)
+FRAME_HOT_STREAK = 20  # endless streak that unlocks the Hot streak frame
+FRAME_PITCH_WINS = 25  # /penalty bot wins that unlock the Pitch frame
+FRAME_MIDNIGHT_STREAK = 30  # daily streak that unlocks the Midnight frame
 STATS_KEY = "catchcoins_penalty_stats"  # wins and games for /penalty bot and /penalty friend
 PENALTY_PICK_TIME = 20  # seconds each player has to pick a direction in /penalty friend
 PENALTY_IDLE_TIME = 60  # seconds before a solo shootout is abandoned
@@ -123,9 +127,20 @@ THEME_KEY = "catchcoins_theme"
 DEFAULT_THEME = "dark"
 FRAME_KEY = "catchcoins_frame"
 TITLE_KEY = "catchcoins_album_title"
-SHOWCASE_TILE = 420  # size of each club picture in /club showcase
+SHOWCASE_TILE = 420  # size of the 1st place picture in /club showcase
+SHOWCASE_SIDE = 320  # size of the 2nd and 3rd place pictures
 SHOWCASE_PAD = 30
-SHOWCASE_TEXT = 70
+SHOWCASE_BELOW = 56  # space between a picture (and its frame) and its podium block
+SHOWCASE_GAP = 90  # space between pictures
+SHOWCASE_MARGIN = 60  # space at the left and right edges
+SHOWCASE_TOP = 120  # space above the 1st place picture (room for its star and a big frame)
+SHOWCASE_BOTTOM = 40
+# Podium order left to right: (favourite slot, picture size, block height, block colour, block edge)
+SHOWCASE_PODIUM = (
+    (1, SHOWCASE_SIDE, 110, (196, 202, 216), (120, 126, 142)),  # 2nd place
+    (0, SHOWCASE_TILE, 150, (255, 205, 60), (170, 120, 20)),  # 1st place
+    (2, SHOWCASE_SIDE, 80, (205, 127, 50), (130, 76, 20)),  # 3rd place
+)
 
 THEMES = {
     "cream": {
@@ -225,15 +240,20 @@ THEMES = {
 FRAMES = {
     "none": "No frame",
     "gold": "Gold",
-    "silver": "Silver",
-    "wood": "Wood",
     "ruby": "Ruby",
-    "emerald": "Emerald",
     "neon": "Neon",
     "shiny": "Shiny (own a 💎 club)",
     "legacy": "Legacy (own a ⭐ club)",
     "prismatic": "Prismatic (own a 🌈 club)",
     "cosmic": "Cosmic (own a 🌌 club)",
+    "questmaster": "Quest Master (finish all of a week's quests)",
+    "hotstreak": "Hot streak (score 20 in a row in /penalty endless)",
+    "pitch": "Pitch (win 25 games of /penalty bot)",
+    "midnight": "Midnight (reach a 30-day daily streak)",
+    "rosegold": "Rose gold (own every club in one family)",
+    "hattrick": "Hat-trick (catch all 3 clubs in a triple round)",
+    "collector_silver": "Collector silver (own half of all clubs)",
+    "collector_gold": "Collector gold (own every club)",
 }
 # frame -> what you must own. A tier frame needs a copy of that tier; "legacy" needs any legacy club.
 FRAME_UNLOCKS = {
@@ -242,12 +262,10 @@ FRAME_UNLOCKS = {
     "prismatic": "prismatic_count",
     "cosmic": "cosmic_count",
 }
+OWNERSHIP_FRAMES = set(FRAME_UNLOCKS) | {"rosegold", "collector_silver", "collector_gold"}  # lost if progress is reset
 FRAME_COLORS = {  # body, highlight, shadow
     "gold": ((196, 150, 40), (255, 230, 150), (120, 84, 16)),
-    "silver": ((150, 158, 172), (238, 242, 250), (84, 90, 104)),
-    "wood": ((112, 72, 36), (170, 120, 66), (56, 34, 16)),
     "ruby": ((176, 24, 58), (255, 128, 152), (96, 8, 28)),
-    "emerald": ((16, 128, 80), (128, 232, 176), (6, 70, 42)),
 }
 
 KIND_COLORS = {
@@ -266,7 +284,7 @@ SHOP_BULK = (1, 5, 10)  # the "Buy x1 / x5 / x10" buttons in /club shop
 QUESTS_KEY = "catchcoins_quests"
 QUEST_REWARDS = {"easy": 100, "medium": 250, "hard": 500}  # coins per finished quest
 QUEST_BONUS = 1000  # extra coins for finishing all of a week's quests
-QUEST_COUNTS = (("easy", 2), ("medium", 2), ("hard", 1))  # quests each player gets every week
+QUEST_COUNTS = (("easy", 3), ("medium", 2), ("hard", 1))  # quests each player gets every week
 QUEST_REROLL_PRICE = 250  # price of a reroll token in /club shop
 QUEST_REROLL_LIMIT = 2  # rerolls a player can use per week
 QUEST_SPEED = {"easy": 10, "medium": 7, "hard": 5}  # seconds for the "catch a club fast" quests (the quest ids speed5/4/3 are old names, kept so saved quests still work)
@@ -854,7 +872,7 @@ def draw_frame(canvas, box, style: str, radius: int = 28):
     """Draw a decorative frame around one showcase slot."""
     if style in FRAME_COLORS:
         body, light, dark = FRAME_COLORS[style]
-        width = 16 if style == "wood" else 12
+        width = 12
         frame_ring(canvas, box, width, width, body, radius)
         frame_ring(canvas, box, width - 3, 3, light, radius)
         frame_ring(canvas, box, 1, 2, dark, radius)
@@ -886,26 +904,292 @@ def draw_frame(canvas, box, style: str, radius: int = 28):
         frame_ring(canvas, box, 12, 18, (150, 120, 255), radius, blur=8)
         frame_ring(canvas, box, 12, 12, gradient, radius)
         frame_ring(canvas, box, 1, 2, (235, 245, 255), radius)
+    else:
+        draw_special_frame(canvas, box, style, radius)
+
+
+def draw_leaf(draw, cx, cy, angle, size, fill, edge):
+    points = []
+    cos_a, sin_a = math.cos(angle), math.sin(angle)
+    for degrees in range(0, 360, 20):
+        x = math.cos(math.radians(degrees)) * size
+        y = math.sin(math.radians(degrees)) * size * 0.42
+        points.append((cx + x * cos_a - y * sin_a, cy + x * sin_a + y * cos_a))
+    draw.polygon(points, fill=fill, outline=edge)
+
+
+def draw_gem(draw, cx, cy, r, fill, edge, shine=(255, 255, 255)):
+    """A small diamond-shaped gem."""
+    draw.polygon([(cx, cy - r), (cx + r * 0.8, cy), (cx, cy + r), (cx - r * 0.8, cy)], fill=fill, outline=edge)
+    draw.polygon([(cx, cy - r), (cx + r * 0.8, cy), (cx, cy)], fill=shine)
+
+
+def stripe_image(size, a, b, band: int = 26):
+    """Vertical bands of two colours, like a mown pitch."""
+    image = Image.new("RGB", size, a)
+    pen = ImageDraw.Draw(image)
+    for x in range(0, size[0], band * 2):
+        pen.rectangle([x + band, 0, x + band * 2 - 1, size[1]], fill=b)
+    return image
+
+
+FLAME_PERIOD = 96  # distance between two tips of the Hot streak flame
+
+
+def flame_outline(box, radius: int, base: float, amp: float, seed: float = 0.0):
+    """A smooth wavy outline around a rounded rectangle, like a single flame licking up the sides and top."""
+    x0, y0, x1, y1 = box
+    X0, Y0, X1, Y1 = x0 - base, y0 - base, x1 + base, y1 + base
+    r = radius + base
+    path = []
+
+    def line(ax, ay, bx, by, nx, ny):
+        length = math.hypot(bx - ax, by - ay)
+        steps = max(1, int(length / 2))
+        for step in range(steps):
+            t = step / steps
+            path.append((ax + (bx - ax) * t, ay + (by - ay) * t, nx, ny))
+
+    def arc(cx, cy, start, end):
+        steps = max(1, int(r * math.radians(end - start) / 2))
+        for step in range(steps):
+            angle = math.radians(start + (end - start) * step / steps)
+            path.append((cx + r * math.cos(angle), cy + r * math.sin(angle), math.cos(angle), math.sin(angle)))
+
+    line(X0 + r, Y0, X1 - r, Y0, 0, -1)
+    arc(X1 - r, Y0 + r, -90, 0)
+    line(X1, Y0 + r, X1, Y1 - r, 1, 0)
+    arc(X1 - r, Y1 - r, 0, 90)
+    line(X1 - r, Y1, X0 + r, Y1, 0, 1)
+    arc(X0 + r, Y1 - r, 90, 180)
+    line(X0, Y1 - r, X0, Y0 + r, -1, 0)
+    arc(X0 + r, Y0 + r, 180, 270)
+
+    points = []
+    travelled = 0.0
+    previous = None
+    for index, (x, y, nx, ny) in enumerate(path):
+        if previous is not None:
+            travelled += math.hypot(x - previous[0], y - previous[1])
+        previous = (x, y)
+        # Each tongue rises smoothly from the frame, curls forward at the tip and dips back down, so the
+        # whole thing reads as one flame running round the frame. Heights are almost the same everywhere.
+        position = travelled / FLAME_PERIOD
+        phase = (position + seed) % 1.0
+        height = math.sin(math.pi * phase ** 0.85) ** 1.25
+        height *= 1 + 0.05 * math.sin(int(position + seed) * 2.3)
+        fade = 1.0 if ny <= 0 else max(0.0, 1 - 1.6 * ny)  # lower at the bottom so it stays clear of the name
+        reach = amp * height * fade
+        # push the tip along the direction of travel (the tangent) to make it curl
+        tx, ty = -ny, nx
+        curl = amp * 0.62 * height ** 2.2 * fade
+        points.append((x + nx * reach + tx * curl, y + ny * reach + ty * curl))
+    return points
+
+
+def draw_special_frame(canvas, box, style: str, radius: int = 28):
+    """The unlockable frames: Quest Master, Hot streak, Pitch, Midnight, Rose gold, Hat-trick and Collector."""
+    x0, y0, x1, y1 = box
+    if style == "questmaster":
+        gold = ImageOps.colorize(diagonal(canvas.size), black=(150, 100, 14), white=(255, 232, 140))
+        frame_ring(canvas, box, 22, 28, (255, 200, 60), radius, blur=14)
+        frame_ring(canvas, box, 22, 22, gold, radius)
+        frame_ring(canvas, box, 4, 5, (20, 110, 70), radius)
+        frame_ring(canvas, box, 1, 2, (96, 66, 8), radius)
+        pen = ImageDraw.Draw(canvas)
+        leaves = 9
+        for index in range(leaves):
+            y = y0 + (y1 - y0) * (index + 0.8) / (leaves + 0.6)
+            draw_leaf(pen, x0 - 12, y, math.radians(-60 if index % 2 else -120), 22, (46, 160, 96), (16, 80, 48))
+            draw_leaf(pen, x1 + 12, y, math.radians(-120 if index % 2 else -60), 22, (46, 160, 96), (16, 80, 48))
+        for cx, cy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
+            draw_star(pen, cx, cy, 30, (96, 66, 8))
+            draw_star(pen, cx, cy, 23, (255, 215, 80))
+    elif style == "hotstreak":
+        flames = ImageOps.colorize(diagonal(canvas.size), black=(190, 16, 8), white=(255, 225, 70))
+        frame_ring(canvas, box, 20, 34, (255, 110, 20), radius, blur=16)
+        # One continuous, gently licking flame all round the frame (lower at the bottom so it never touches the name).
+        big = (canvas.size[0] * 2, canvas.size[1] * 2)  # drawn twice as large then shrunk, so the edges are smooth
+        for amp, color in ((28, (255, 96, 18)), (19, (255, 170, 40)), (10, (255, 232, 110))):
+            outline = flame_outline(box, radius, base=16, amp=amp, seed=0.0)
+            mask = Image.new("L", big, 0)
+            pen = ImageDraw.Draw(mask)
+            pen.polygon([(px * 2, py * 2) for px, py in outline], fill=255)
+            pen.rounded_rectangle([x0 * 2, y0 * 2, x1 * 2, y1 * 2], radius=radius * 2, fill=0)
+            mask = mask.resize(canvas.size, Image.LANCZOS)
+            canvas.paste(Image.new("RGB", canvas.size, color), (0, 0), mask)
+        frame_ring(canvas, box, 20, 20, flames, radius)
+        frame_ring(canvas, box, 1, 3, (110, 10, 0), radius)
+    elif style == "pitch":
+        grass = stripe_image(canvas.size, (28, 128, 48), (46, 164, 70))
+        frame_ring(canvas, box, 24, 24, grass, radius)
+        frame_ring(canvas, box, 21, 5, (248, 252, 248), radius)
+        frame_ring(canvas, box, 3, 4, (248, 252, 248), radius)
+        frame_ring(canvas, box, 1, 2, (10, 70, 25), radius)
+        frame_ring(canvas, box, 24, 2, (10, 70, 25), radius)
+        pen = ImageDraw.Draw(canvas)
+        for cx, cy in ((x0 - 2, y0 - 2), (x1 + 2, y0 - 2), (x0 - 2, y1 + 2), (x1 + 2, y1 + 2)):
+            pen.ellipse([cx - 11, cy - 11, cx + 11, cy + 11], fill=(248, 252, 248), outline=(10, 70, 25), width=2)
+            pen.ellipse([cx - 4, cy - 4, cx + 4, cy + 4], fill=(30, 30, 30))
+    elif style == "midnight":
+        night = ImageOps.colorize(diagonal(canvas.size), black=(8, 10, 40), white=(70, 40, 130))
+        frame_ring(canvas, box, 20, 30, (90, 110, 255), radius, blur=14)
+        frame_ring(canvas, box, 20, 20, night, radius)
+        frame_ring(canvas, box, 4, 3, (150, 165, 255), radius)
+        frame_ring(canvas, box, 1, 2, (215, 222, 255), radius)
+        pen = ImageDraw.Draw(canvas)
+        rng = random.Random(4)
+        for _ in range(44):
+            side = rng.choice("tblr")
+            if side == "t":
+                x, y = rng.uniform(x0 - 10, x1 + 10), y0 - rng.uniform(2, 36)
+            elif side == "b":
+                x, y = rng.uniform(x0 - 10, x1 + 10), y1 + rng.uniform(2, 36)
+            elif side == "l":
+                x, y = x0 - rng.uniform(2, 36), rng.uniform(y0, y1)
+            else:
+                x, y = x1 + rng.uniform(2, 36), rng.uniform(y0, y1)
+            draw_star(pen, x, y, rng.choice((6, 8, 10, 13)), rng.choice(((255, 255, 255), (255, 240, 170), (190, 205, 255))))
+    elif style == "rosegold":
+        rose = ImageOps.colorize(diagonal(canvas.size), black=(170, 88, 92), white=(255, 222, 208))
+        frame_ring(canvas, box, 20, 28, (255, 170, 170), radius, blur=12)
+        frame_ring(canvas, box, 20, 20, rose, radius)
+        frame_ring(canvas, box, 13, 4, (255, 245, 238), radius)
+        frame_ring(canvas, box, 1, 3, (120, 56, 60), radius)
+        pen = ImageDraw.Draw(canvas)
+        for cx, cy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1), ((x0 + x1) / 2, y0 - 10), ((x0 + x1) / 2, y1 + 10)):
+            draw_gem(pen, cx, cy, 20, (255, 190, 200), (120, 56, 60))
+    elif style == "hattrick":
+        frame_ring(canvas, box, 21, 21, (20, 20, 24), radius)
+        frame_ring(canvas, box, 21, 6, (250, 250, 250), radius)
+        frame_ring(canvas, box, 8, 3, (255, 205, 60), radius)
+        frame_ring(canvas, box, 1, 2, (10, 10, 12), radius)
+        pen = ImageDraw.Draw(canvas)
+        for index in range(3):
+            cx = (x0 + x1) / 2 + (index - 1) * 56
+            cy = y0 - 12 - (6 if index == 1 else 0)
+            draw_star(pen, cx, cy, 30 if index == 1 else 25, (20, 20, 24))
+            draw_star(pen, cx, cy, 24 if index == 1 else 19, (255, 215, 80))
+        for cx, cy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
+            draw_star(pen, cx, cy, 14, (255, 215, 80))
+    elif style in ("collector_silver", "collector_gold"):
+        if style == "collector_gold":
+            metal = ImageOps.colorize(diagonal(canvas.size), black=(160, 108, 16), white=(255, 240, 160))
+            glow, light, dark, gem = (255, 205, 70), (255, 248, 200), (110, 76, 8), (255, 235, 130)
+        else:
+            metal = ImageOps.colorize(diagonal(canvas.size), black=(110, 118, 136), white=(246, 250, 255))
+            glow, light, dark, gem = (190, 215, 255), (255, 255, 255), (70, 76, 92), (225, 238, 255)
+        frame_ring(canvas, box, 20, 28, glow, radius, blur=12)
+        frame_ring(canvas, box, 20, 20, metal, radius)
+        frame_ring(canvas, box, 12, 3, light, radius)
+        frame_ring(canvas, box, 1, 3, dark, radius)
+        pen = ImageDraw.Draw(canvas)
+        studs = max(8, int((x1 - x0) / 34))
+        for index in range(studs):
+            cx = x0 + (x1 - x0) * (index + 0.5) / studs
+            for cy in (y0 - 10, y1 + 10):
+                pen.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=light, outline=dark, width=2)
+        for cx, cy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
+            draw_gem(pen, cx, cy, 20, gem, dark)
+
+
+async def frame_lock_reason(player: Player, key: str) -> str | None:
+    """None if the player may use this frame, otherwise what they still have to do (a phrase like 'own a ...')."""
+    extra = player.extra_data or {}
+    raw = extra.get(QSTATS_KEY)
+    stats = raw if isinstance(raw, dict) else {}
+    field = FRAME_UNLOCKS.get(key)
+    if field is not None:
+        if field == "legacy":
+            unlocked = await ClubOwnership.objects.filter(player=player, club__is_legacy=True).aexists()
+            need = f"own a legacy {LEGACY_MARK} club"
+        else:
+            unlocked = await ClubOwnership.objects.filter(player=player, **{f"{field}__gt": 0}).aexists()
+            tier = field.removesuffix("_count")
+            need = f"own a {TIER_NAME[tier]} {TIER_EMOJI[tier]} club"
+        return None if unlocked else need
+    if key == "questmaster":
+        return None if stats.get("quest_master") else f"finish all of a week's quests in /{CLUB_GROUP} quests"
+    if key == "hotstreak":
+        best = extra.get(ENDLESS_BEST_KEY, 0)
+        if isinstance(best, int) and best >= FRAME_HOT_STREAK:
+            return None
+        return f"score {FRAME_HOT_STREAK} in a row in /penalty endless"
+    if key == "pitch":
+        if int(stats.get("bot_wins", 0) or 0) >= FRAME_PITCH_WINS:
+            return None
+        return f"win {FRAME_PITCH_WINS} games of /penalty bot"
+    if key == "midnight":
+        current = extra.get(STREAK_KEY, 0)
+        best = max(int(stats.get("best_streak", 0) or 0), current if isinstance(current, int) else 0)
+        if best >= FRAME_MIDNIGHT_STREAK:
+            return None
+        return f"reach a {FRAME_MIDNIGHT_STREAK}-day streak with /earn-coins daily"
+    if key == "hattrick":
+        return None if stats.get("hattrick") else "catch all 3 clubs in a triple round"
+    if key in OWNERSHIP_FRAMES:
+        rows = [(row[0], row[1]) async for row in Club.objects.filter(enabled=True).values_list("id", "family_id")]
+        owned = {
+            club_id
+            async for club_id in ClubOwnership.objects.filter(player=player, club__enabled=True).values_list(
+                "club_id", flat=True
+            )
+        }
+        ids = {row[0] for row in rows}
+        have = len(ids & owned)
+        if key == "rosegold":
+            families: dict[int, set[int]] = {}
+            for club_id, family_id in rows:
+                if family_id is not None:
+                    families.setdefault(family_id, set()).add(club_id)
+            if any(members <= owned for members in families.values()):
+                return None
+            return "own every club in one family"
+        if key == "collector_silver":
+            return None if ids and have * 2 >= len(ids) else "own half of all clubs"
+        return None if ids and have == len(ids) else "own every club"
+    return None
 
 
 def build_showcase(slots, theme, frame: str = "none") -> bytes:
-    tile, pad, text_height = SHOWCASE_TILE, SHOWCASE_PAD, SHOWCASE_TEXT
-    width = FAVOURITE_SLOTS * tile + (FAVOURITE_SLOTS + 1) * pad
-    height = tile + text_height + 2 * pad
+    """Your favourite clubs on a podium: 2nd on the left, a bigger 1st in the middle and 3rd on the right."""
+    width = 2 * SHOWCASE_MARGIN + sum(entry[1] for entry in SHOWCASE_PODIUM) + (len(SHOWCASE_PODIUM) - 1) * SHOWCASE_GAP
+    tallest = max(size + SHOWCASE_BELOW + block for _slot, size, block, _c, _e in SHOWCASE_PODIUM)
+    height = SHOWCASE_TOP + tallest + SHOWCASE_BOTTOM
+    base = height - SHOWCASE_BOTTOM
     canvas = Image.new("RGB", (width, height), theme["bg"])
     draw = ImageDraw.Draw(canvas, "RGBA")
-    font = get_font(34)
+    big_font = get_font(34)
+    small_font = get_font(30)
+    number_font = get_font(44)
 
-    for index in range(FAVOURITE_SLOTS):
-        x = pad + index * (tile + pad)
-        y = pad
-        draw.rounded_rectangle([x, y, x + tile, y + tile], radius=28, fill=theme["slot"])
+    draw.line([(SHOWCASE_PAD, base), (width - SHOWCASE_PAD, base)], fill=theme["line"], width=4)
+
+    x = SHOWCASE_MARGIN
+    for position, (index, tile, block, block_color, block_edge) in enumerate(SHOWCASE_PODIUM):
+        y = base - block - SHOWCASE_BELOW - tile
+        first = index == 0
 
         slot = slots[index] if index < len(slots) else None
         if slot is None:
             label, data, tier = "Empty slot", None, "normal"
         else:
             label, data, tier = slot
+
+        # The podium block carries the place number and the club's name, so there's no separate caption.
+        block_width = tile + 40
+        draw.rounded_rectangle([x - 20, base - block, x + tile + 20, base], radius=12, fill=block_color, outline=block_edge, width=4)
+        number = str(index + 1)
+        number_width = draw.textlength(number, font=number_font)
+        name_font = big_font if first else small_font
+        name = fit_text(draw, label, name_font, block_width - 48 - number_width - 20)
+        name_width = draw.textlength(name, font=name_font)
+        start = x - 20 + (block_width - (number_width + 20 + name_width)) / 2
+        middle = base - block / 2
+        draw.text((start, middle - 26), number, font=number_font, fill=(40, 30, 10))
+        draw.text((start + number_width + 20, middle - 17), name, font=name_font, fill=(40, 30, 10))
+
+        draw.rounded_rectangle([x, y, x + tile, y + tile], radius=28, fill=theme["slot"])
 
         if tier in ART_TIERS:
             art = slot_art(tier, tile + 1, tile + 1, 28)
@@ -924,10 +1208,10 @@ def build_showcase(slots, theme, frame: str = "none") -> bytes:
 
         if frame != "none":
             draw_frame(canvas, (x, y, x + tile, y + tile), frame, 28)
+        if first:
+            draw_star(draw, x + tile // 2, y - 78, 24, (255, 215, 80))
 
-        text = fit_text(draw, label, font, tile)
-        text_width = draw.textlength(text, font=font)
-        draw.text((x + (tile - text_width) / 2, y + tile + 18), text, font=font, fill=theme["text"])
+        x += tile + SHOWCASE_GAP
 
     out = io.BytesIO()
     canvas.save(out, format="PNG")
@@ -1101,6 +1385,34 @@ def _duel(ev) -> bool:
     return ev["mode"] in ("bot", "friend", "freeplay")
 
 
+def _distinct(kind: str, field: str):
+    """A rule that counts each different value (for example each different club) only once."""
+
+    def rule(ev, q):
+        if ev["kind"] != kind:
+            return 0
+        seen = q["state"].setdefault("seen", [])
+        if ev[field] in seen:
+            return 0
+        seen.append(ev[field])
+        return 1
+
+    return rule
+
+
+def _modes_in_day(ev, q) -> int:
+    """Different penalty modes finished on one UK day. The best day so far is what counts."""
+    if ev["kind"] != "penalty" or not ev["completed"]:
+        return 0
+    state = q["state"]
+    if state.get("day") != ev["day"]:
+        state["day"] = ev["day"]
+        state["modes"] = []
+    if ev["mode"] not in state["modes"]:
+        state["modes"].append(ev["mode"])
+    return max(0, len(state["modes"]) - q["progress"])
+
+
 def _new_family(ev, q) -> int:
     if ev["kind"] != "catch" or not ev["family"]:
         return 0
@@ -1154,6 +1466,11 @@ def _build_quest_pool():
     _quest("favnew", "easy", "favourite", "Favourite a new club", 1, _event("favourite_new"))
     _quest("comeback", "easy", "comeback", "Win a penalty shootout after missing your first kick", 1, _event("penalty", lambda e, q: _duel(e) and e["win"] and e["first_missed"]))
     _quest("dailypack2", "easy", "dailypack", "Claim /club pack-daily {target} times", 2, _event("daily_pack"))
+    _quest("info3", "easy", "info", "Check /club info on {target} different clubs", 3, _distinct("info", "club_id"))
+    _quest("modes3", "easy", "modes", "Play {target} different penalty modes in one day", 3, _modes_in_day)
+    _quest("spend250", "easy", "spend", "Spend {target} coins in /club shop", 250, _event("shop_spend", amount=lambda e, q: e["amount"]))
+    _quest("goals20", "easy", "goals", "Score {target} goals across all penalty modes", 20, _event("penalty", amount=lambda e, q: e["goals"]))
+    _quest("panenka_e", "easy", "panenka", "Score a Panenka in any penalty mode", 1, _event("penalty", amount=lambda e, q: e["panenkas"]))
 
     # ---- medium
     _quest("catch50", "medium", "catch", "Catch {target} clubs", 50, _event("catch"))
@@ -1174,7 +1491,9 @@ def _build_quest_pool():
     _quest("winfriend3", "medium", "friendwin", "Win {target} games of /penalty friend", 3, _event("penalty", lambda e, q: e["mode"] == "friend" and e["win"]))
     _quest("endless10", "medium", "endless", "Score {target} in a row in /penalty endless", 10, _streak)
     _quest("daily5", "medium", "daily", "Claim /earn-coins daily {target} times", 5, _event("daily"))
-    _quest("panenka1", "medium", "panenka", "Score a Panenka in any penalty mode", 1, _event("penalty", amount=lambda e, q: e["panenkas"]))
+    _quest("panenka_m", "medium", "panenka", "Score {target} Panenkas in any penalty mode", 3, _event("penalty", amount=lambda e, q: e["panenkas"]), luck=True)
+    # Old Panenka quests: no longer handed out, but kept so quests players already have still work.
+    _quest("panenka1", "medium", "panenka", "Score a Panenka in any penalty mode", 1, _event("penalty", amount=lambda e, q: e["panenkas"]), hidden=True)
     _quest("new15", "medium", "new", "Catch {target} clubs you don't own yet", 15, _event("catch", lambda e, q: e["new"]), needs="unowned")
     _quest("speed4", "medium", "speed", "Catch a club in under {seconds} seconds", 1, _fast("medium"), seconds=QUEST_SPEED["medium"])
     _quest("perfect_friend", "medium", "perfect", "Score all 5 kicks in a /penalty friend match", 1, _event("penalty", lambda e, q: e["mode"] == "friend" and e["perfect"]))
@@ -1199,7 +1518,8 @@ def _build_quest_pool():
     _quest("winfriend5", "hard", "friendwin", "Win {target} games of /penalty friend", 5, _event("penalty", lambda e, q: e["mode"] == "friend" and e["win"]))
     _quest("endless15", "hard", "endless", "Score {target} in a row in /penalty endless", 15, _streak)
     _quest("freeplaywin25", "hard", "freeplay", "Win {target} games of /penalty freeplay", 25, _event("penalty", lambda e, q: e["mode"] == "freeplay" and e["win"]))
-    _quest("panenka5", "hard", "panenka", "Score {target} Panenkas in any penalty mode", 5, _event("penalty", amount=lambda e, q: e["panenkas"]), luck=True)
+    _quest("panenka_h", "hard", "panenka", "Score {target} Panenkas in any penalty mode", 15, _event("penalty", amount=lambda e, q: e["panenkas"]), luck=True)
+    _quest("panenka5", "hard", "panenka", "Score {target} Panenkas in any penalty mode", 5, _event("penalty", amount=lambda e, q: e["panenkas"]), luck=True, hidden=True)
     _quest("triple3", "hard", "round", "Catch all 3 clubs in a triple round", 1, _event("round", lambda e, q: e["size"] == 3 and e["caught"] == 3), luck=True)
     _quest("legacy10", "hard", "legacy", "Catch {target} legacy clubs", 10, _event("catch", lambda e, q: e["legacy"]))
     _quest("new25", "hard", "new", "Catch {target} clubs you don't own yet", 25, _event("catch", lambda e, q: e["new"]), needs="unowned")
@@ -1234,6 +1554,14 @@ def quest_week(now: datetime | None = None):
     probe = datetime(following.year, following.month, following.day, 12, tzinfo=dt_timezone.utc)
     reset = datetime(following.year, following.month, following.day, tzinfo=dt_timezone.utc) - uk_offset(probe)
     return monday.isoformat(), reset
+
+
+def uk_today(now: datetime | None = None) -> str:
+    """Today's date in UK time (it changes at UK midnight)."""
+    now = now or timezone.now()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=dt_timezone.utc)
+    return (now + uk_offset(now)).date().isoformat()
 
 
 def family_group(club) -> str | None:
@@ -1293,6 +1621,8 @@ async def quest_eligibility(player: Player) -> set[str]:
 
     allowed = set()
     for qid, spec in QUEST_POOL.items():
+        if spec.get("hidden"):
+            continue
         if spec.get("needs") == "unowned" and unowned < spec["target"] + 5:
             continue
         if spec.get("needs") == "families" and any(size == 0 for size in sizes.values()):
@@ -1309,7 +1639,7 @@ def make_quest_entry(qid: str) -> dict:
 
 
 def choose_quests(rng: random.Random, allowed: set[str]) -> list[str]:
-    """Pick this week's quests: 2 easy, 2 medium, 1 hard. No two share a group, and at most one is luck based."""
+    """Pick this week's quests: 3 easy, 2 medium, 1 hard. No two share a group, and at most one is luck based."""
     chosen: list[str] = []
     groups: set[str] = set()
     luck = False
@@ -1368,15 +1698,34 @@ def apply_quest_event(state: dict, ev: dict) -> bool:
         spec = QUEST_POOL.get(q["id"])
         if spec is None or q["progress"] >= q["target"]:
             continue
+        before = repr(q["state"])
         try:
             gain = spec["rule"](ev, q)
         except Exception:
             log.exception("Quest rule failed for %s", q["id"])
             continue
+        if repr(q["state"]) != before:
+            changed = True
         if gain and gain > 0:
             q["progress"] = min(q["target"], q["progress"] + int(gain))
             changed = True
     return changed
+
+
+def update_stats(stats: dict, ev: dict) -> bool:
+    """Lifetime counters that unlock frames. Returns True if something changed."""
+    kind = ev["kind"]
+    if kind == "penalty" and ev["mode"] == "bot" and ev["win"]:
+        stats["bot_wins"] = int(stats.get("bot_wins", 0) or 0) + 1
+        return True
+    if kind == "round" and ev["size"] == 3 and ev["caught"] == 3 and not stats.get("hattrick"):
+        stats["hattrick"] = True
+        return True
+    streak = ev.get("streak")
+    if kind == "daily" and isinstance(streak, int) and streak > int(stats.get("best_streak", 0) or 0):
+        stats["best_streak"] = streak
+        return True
+    return False
 
 
 async def fire_quest(user_id: int, ev: dict):
@@ -1385,7 +1734,15 @@ async def fire_quest(user_id: int, ev: dict):
         async with user_lock(user_id):
             player, _ = await Player.objects.aget_or_create(discord_id=user_id)
             state, created = await current_quests(player)
-            if apply_quest_event(state, ev) or created:
+            changed = apply_quest_event(state, ev) or created
+            raw = (player.extra_data or {}).get(QSTATS_KEY)
+            stats = dict(raw) if isinstance(raw, dict) else {}
+            if update_stats(stats, ev):
+                data = dict(player.extra_data or {})
+                data[QSTATS_KEY] = stats
+                player.extra_data = data
+                changed = True
+            if changed:
                 await save_quests(player, state)
     except Exception:
         log.exception("Could not update quest progress")
@@ -1442,12 +1799,24 @@ async def claim_quests(user_id: int) -> str:
             if created:
                 await save_quests(player, state)
             return "You have no finished quests to claim yet."
+        first_clear = False
+        if bonus:
+            raw = (player.extra_data or {}).get(QSTATS_KEY)
+            stats = dict(raw) if isinstance(raw, dict) else {}
+            if not stats.get("quest_master"):
+                stats["quest_master"] = True
+                first_clear = True
+                data = dict(player.extra_data or {})
+                data[QSTATS_KEY] = stats
+                player.extra_data = data
         await save_quests(player, state)
         if settings.currency_name and total:
             await player.add_money(total)
     text = f"You claimed {coins_text(total)} for {done} finished quest{'s' if done != 1 else ''}!"
     if bonus:
         text += f"\n🎉 That includes the {coins_text(QUEST_BONUS)} bonus for finishing all of this week's quests!"
+    if first_clear:
+        text += f"\n🖼️ You unlocked the **Quest Master** frame! Wear it with /{CLUB_GROUP} frame."
     return text
 
 
@@ -1507,6 +1876,8 @@ def penalty_event(mode: str, results, win: bool, dirs, panenkas: int, completed:
         "dirs": sorted(dirs),
         "panenkas": panenkas,
         "streak": streak,
+        "goals": streak if mode == "endless" else sum(1 for result in results if result),
+        "day": uk_today(),
     }
 
 
@@ -2455,6 +2826,7 @@ class ShopView(discord.ui.View):
             return
         self.sync()
         await interaction.response.edit_message(embed=self.make_embed(), view=self)
+        await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost})
         if key in ("club_pack", "legacy_pack"):
             await fire_quest(self.user_id, {"kind": "buy_pack", "n": qty})
 
@@ -3325,7 +3697,7 @@ class ResetView(discord.ui.View):
 
             data = dict(player.extra_data or {})
             data.pop(FAVOURITES_KEY, None)
-            if data.get(FRAME_KEY) in FRAME_UNLOCKS:
+            if data.get(FRAME_KEY) in OWNERSHIP_FRAMES:
                 data.pop(FRAME_KEY, None)
             player.extra_data = data
             await player.asave(update_fields=["extra_data"])
@@ -3401,7 +3773,7 @@ class Scudettini(commands.GroupCog, name="earn-coins"):
             f"You claimed {reward} {settings.currency_name}!\n"
             f"You are currently on a streak of {streak}! (+{bonus} {settings.currency_name}!)"
         )
-        await fire_quest(interaction.user.id, {"kind": "daily"})
+        await fire_quest(interaction.user.id, {"kind": "daily", "streak": streak})
 
 
 class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
@@ -3540,20 +3912,10 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         """Choose a frame for your showcase."""
         async with user_lock(interaction.user.id):
             player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-            field = FRAME_UNLOCKS.get(style.value)
-            if field is not None:
-                if field == "legacy":
-                    unlocked = await ClubOwnership.objects.filter(player=player, club__is_legacy=True).aexists()
-                    need = f"a legacy {LEGACY_MARK} club"
-                else:
-                    unlocked = await ClubOwnership.objects.filter(player=player, **{f"{field}__gt": 0}).aexists()
-                    tier = field.removesuffix("_count")
-                    need = f"a {TIER_NAME[tier]} {TIER_EMOJI[tier]} club"
-                if not unlocked:
-                    await interaction.response.send_message(
-                        f"That frame unlocks when you own {need}.", ephemeral=True
-                    )
-                    return
+            reason = await frame_lock_reason(player, style.value)
+            if reason:
+                await interaction.response.send_message(f"That frame unlocks when you {reason}.", ephemeral=True)
+                return
             data = dict(player.extra_data or {})
             data[FRAME_KEY] = style.value
             player.extra_data = data
@@ -3765,6 +4127,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             await interaction.followup.send(embed=embed, file=file)
         else:
             await interaction.followup.send(embed=embed)
+        await fire_quest(interaction.user.id, {"kind": "info", "club_id": club_id})
 
     @info.autocomplete("club")
     async def info_autocomplete(self, interaction: discord.Interaction, current: str):
