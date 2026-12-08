@@ -65,7 +65,7 @@ PACK_SIZE = 5
 PACK_LEGACY_WEIGHT = 0.2  # legacy clubs come up this many times as often in packs
 DUPLICATE_REFUND = 0  # coins given back for each club in a pack that you already own
 
-LEGACY_PACK_PRICE = 200  # price of /club legacypack (always gives one legacy club)
+LEGACY_PACK_PRICE = 250  # price of /club legacypack (always gives one legacy club)
 
 # Hard mode (/guesstheclubhard): one slightly blurry club, exact official name only.
 HARD_COMMAND = "guesstheclubhard"
@@ -75,7 +75,7 @@ HARD_BASE_REWARD = 10  # a plain club pays this; legacy, featured and tier bonus
 HARD_BLUR = 3  # how much the logo is blurred in hard mode (0 = not at all)
 
 # Penalty shootouts (/penalty bot, /penalty endless, /penalty friend)
-PENALTY_COOLDOWN = timedelta(minutes=30)  # each mode (bot, endless, friend) has its own timer
+PENALTY_COOLDOWN = timedelta(minutes=20)  # each mode (bot, endless, friend) has its own timer
 PENALTY_KEY = "catchcoins_penalty_ready"  # saved per mode, e.g. catchcoins_penalty_ready_bot
 ENDLESS_BEST_KEY = "catchcoins_endless_best"
 PENALTY_KICKS = 5  # kicks each in /penalty bot and /penalty friend
@@ -86,13 +86,15 @@ PENALTY_ENDLESS_COINS = 10  # coins per goal in /penalty endless
 PENALTY_ENDLESS_PACK = 3  # clubs in the pack for a long enough /penalty endless run
 PENALTY_ENDLESS_PACK_STREAK = 10  # goals in a row needed for that pack
 PENALTY_FRIEND_PACK = 3  # clubs in the pack for winning /penalty friend
-PENALTY_BET = 100  # coins each player puts in for a bet
-PENALTY_BET_PAYOUT = 250  # what the winner of a bet gets back (both players still pay PENALTY_BET)
+PENALTY_MIN_BET = 100  # the smallest bet in /penalty friend (each player puts in the same amount)
+PENALTY_BET_MAX = 1_000_000  # the biggest bet a player can type in. The winner takes both stakes.
+STATS_KEY = "catchcoins_penalty_stats"  # wins and games for /penalty bot and /penalty friend
 PENALTY_PICK_TIME = 20  # seconds each player has to pick a direction in /penalty friend
 PENALTY_IDLE_TIME = 60  # seconds before a solo shootout is abandoned
 PENALTY_REQUEST_TIME = 60  # seconds a friend challenge stays open
 DIRECTIONS = ("left", "middle", "right")
 DIRECTION_EMOJI = {"left": "⬅️", "middle": "⬆️", "right": "➡️"}
+PANENKA_CHANCE = 1 / 20  # chance per kick that the shooter sees a secret Panenka button (always a goal)
 
 RESET_COINS_PER_COPY = 1  # coins /club resetprogress gives back for every club copy that gets wiped
 ADMIN_USER_IDS: set[int] = set()  # extra Discord user ids allowed to use /club resetprogress (the bot owner always can)
@@ -420,6 +422,29 @@ def with_penalty_cooldown(extra_data, mode: str) -> dict:
 
 def cooldown_text(ready, mode: str) -> str:
     return f"You can play /penalty {mode} again <t:{int(ready.timestamp())}:R>."
+
+
+def penalty_record(extra_data) -> tuple[int, int]:
+    """(wins, games) from /penalty bot and /penalty friend."""
+    raw = (extra_data or {}).get(STATS_KEY)
+    if isinstance(raw, dict):
+        played, won = raw.get("played", 0), raw.get("won", 0)
+        if isinstance(played, int) and isinstance(won, int):
+            return won, played
+    return 0, 0
+
+
+def with_penalty_result(extra_data, won: bool) -> dict:
+    wins, played = penalty_record(extra_data)
+    data = dict(extra_data or {})
+    data[STATS_KEY] = {"played": played + 1, "won": wins + (1 if won else 0)}
+    return data
+
+
+def record_text(wins: int, played: int) -> str:
+    if not played:
+        return "no games yet"
+    return f"{round(wins / played * 100, 1):g}% · {wins}/{played}"
 
 
 def shot_row(results, total: int = PENALTY_KICKS) -> str:
@@ -1761,6 +1786,19 @@ class ShootView(discord.ui.View):
         self.finished = False
         self.message = None
         self.last = ""
+        self.panenka_button = discord.ui.Button(label="Panenka", emoji="✨", style=discord.ButtonStyle.success)
+        self.panenka_button.callback = self.panenka_pressed
+        self.roll_panenka()
+
+    def roll_panenka(self):
+        """Every kick has a small chance of a secret Panenka button that always scores."""
+        if self.panenka_button in self.children:
+            self.remove_item(self.panenka_button)
+        if random.random() < PANENKA_CHANCE:
+            self.add_item(self.panenka_button)
+
+    async def panenka_pressed(self, interaction: discord.Interaction):
+        await self.shoot(interaction, "panenka")
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user.id:
@@ -1784,11 +1822,17 @@ class ShootView(discord.ui.View):
         if self.finished:
             await interaction.response.send_message("This shootout is already over.", ephemeral=True)
             return
-        keeper = random.choice(DIRECTIONS)
-        goal = keeper != direction
-        self.last = f"You shot **{direction}** and the keeper dived **{keeper}**. " + (
-            "⚽ **GOAL!**" if goal else "🧤 **Saved!**"
-        )
+        if direction == "panenka":
+            keeper = random.choice(("left", "right"))
+            goal = True
+            self.last = f"✨ You chipped a **Panenka** down the middle and the keeper dived **{keeper}**. ⚽ **GOAL!**"
+        else:
+            keeper = random.choice(DIRECTIONS)
+            goal = keeper != direction
+            self.last = f"You shot **{direction}** and the keeper dived **{keeper}**. " + (
+                "⚽ **GOAL!**" if goal else "🧤 **Saved!**"
+            )
+        self.roll_panenka()
         await self.after_kick(interaction, goal)
 
     async def after_kick(self, interaction: discord.Interaction, goal: bool):
@@ -1840,10 +1884,12 @@ class BotPenaltyView(ShootView):
         coins = goals * PENALTY_BOT_COINS
         async with user_lock(self.user.id):
             player, _ = await Player.objects.aget_or_create(discord_id=self.user.id)
+            win = goals >= PENALTY_WIN_GOALS and not timed_out
+            player.extra_data = with_penalty_result(player.extra_data, win)
+            await player.asave(update_fields=["extra_data"])
             if settings.currency_name and coins:
                 await player.add_money(coins)
 
-        win = goals >= PENALTY_WIN_GOALS and not timed_out
         text = f"{shot_row(self.results)}\nFinal score: **{goals}/{PENALTY_KICKS}**\n"
         if self.last:
             text += f"\n{self.last}\n"
@@ -1947,11 +1993,18 @@ class EndlessView(ShootView):
 class PickView(discord.ui.View):
     """The private buttons a player uses to pick a direction in /penalty friend."""
 
-    def __init__(self, match: "FriendMatch", user_id: int, kick_id: int):
+    def __init__(self, match: "FriendMatch", user_id: int, kick_id: int, panenka: bool = False):
         super().__init__(timeout=PENALTY_PICK_TIME + 5)
         self.match = match
         self.user_id = user_id
         self.kick_id = kick_id
+        if panenka:
+            button = discord.ui.Button(label="Panenka", emoji="✨", style=discord.ButtonStyle.success)
+            button.callback = self.panenka_pressed
+            self.add_item(button)
+
+    async def panenka_pressed(self, interaction: discord.Interaction):
+        await self.match.submit(interaction, self.user_id, "panenka", self.kick_id)
 
     @discord.ui.button(label="Left", emoji="⬅️", style=discord.ButtonStyle.primary)
     async def left_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1969,7 +2022,7 @@ class PickView(discord.ui.View):
 class FriendMatch(discord.ui.View):
     """A penalty shootout between two players. Each kick, both pick a direction in secret."""
 
-    def __init__(self, challenger, opponent, bet: bool):
+    def __init__(self, challenger, opponent, bet: int):
         super().__init__(timeout=None)
         self.players = [challenger, opponent]
         self.ids = [challenger.id, opponent.id]
@@ -1986,6 +2039,7 @@ class FriendMatch(discord.ui.View):
         self.last = ""
         self.message = None
         self.timer = None
+        self.panenka_ready = random.random() < PANENKA_CHANCE  # does this kick's shooter get the secret button?
 
     @property
     def shooter_index(self) -> int:
@@ -2018,7 +2072,7 @@ class FriendMatch(discord.ui.View):
         )
         embed = discord.Embed(title=f"Penalty shootout: {a.display_name} vs {b.display_name}", description=text)
         if self.bet:
-            embed.set_footer(text=f"Bet: {PENALTY_BET} {settings.currency_name} each, winner gets {PENALTY_BET_PAYOUT}")
+            embed.set_footer(text=f"Bet: {self.bet} {settings.currency_name} each, winner takes {2 * self.bet}")
         return embed
 
     def start_timer(self):
@@ -2051,7 +2105,8 @@ class FriendMatch(discord.ui.View):
             text = "⚽ Where do you want to **shoot**?"
         else:
             text = "🧤 Where do you want to **dive**?"
-        await interaction.response.send_message(text, view=PickView(self, user.id, self.kick_id), ephemeral=True)
+        panenka = user.id == self.shooter.id and self.panenka_ready
+        await interaction.response.send_message(text, view=PickView(self, user.id, self.kick_id, panenka), ephemeral=True)
 
     async def submit(self, interaction: discord.Interaction, user_id: int, direction: str, kick_id: int):
         if self.finished or kick_id != self.kick_id or self.resolving:
@@ -2061,7 +2116,9 @@ class FriendMatch(discord.ui.View):
             await interaction.response.edit_message(content="You're already locked in.", view=None)
             return
         self.picks[user_id] = direction
-        await interaction.response.edit_message(content=f"Locked in: **{direction}** {DIRECTION_EMOJI[direction]}", view=None)
+        await interaction.response.edit_message(
+            content=f"Locked in: **{direction}** {DIRECTION_EMOJI.get(direction, '✨')}", view=None
+        )
         if len(self.picks) == 2 and not self.resolving:
             self.resolving = True
             await self.resolve()
@@ -2092,19 +2149,26 @@ class FriendMatch(discord.ui.View):
         shooter, keeper = self.shooter, self.keeper
         shot = self.picks[shooter.id]
         dive = self.picks[keeper.id]
-        goal = shot != dive
+        goal = shot == "panenka" or shot != dive
         self.history[index].append(goal)
         if goal:
             self.scores[index] += 1
-        self.last = (
-            f"{shooter.display_name} shot **{shot}** and {keeper.display_name} dived **{dive}**. "
-            + ("⚽ **GOAL!**" if goal else "🧤 **Saved!**")
-        )
+        if shot == "panenka":
+            self.last = (
+                f"✨ {shooter.display_name} chipped a **Panenka** down the middle "
+                f"and {keeper.display_name} dived **{dive}**. ⚽ **GOAL!**"
+            )
+        else:
+            self.last = (
+                f"{shooter.display_name} shot **{shot}** and {keeper.display_name} dived **{dive}**. "
+                + ("⚽ **GOAL!**" if goal else "🧤 **Saved!**")
+            )
         for player in self.players:
             if player.id not in self.auto:
                 self.timeouts[player.id] = 0
         self.kick += 1
         self.kick_id += 1
+        self.panenka_ready = random.random() < PANENKA_CHANCE
         self.picks = {}
         self.auto = set()
         self.resolving = False
@@ -2121,7 +2185,7 @@ class FriendMatch(discord.ui.View):
         for player in self.players:
             async with user_lock(player.id):
                 row, _ = await Player.objects.aget_or_create(discord_id=player.id)
-                await row.add_money(PENALTY_BET)
+                await row.add_money(self.bet)
 
     async def cancel(self):
         self.finished = True
@@ -2156,11 +2220,21 @@ class FriendMatch(discord.ui.View):
             text += f"\n⏱️ {forfeit.display_name} stopped picking and forfeits the match."
         text += f"\n🏆 **{winner.display_name} wins!**"
         pack = None
+        try:
+            async with user_lock(loser.id):
+                loser_row, _ = await Player.objects.aget_or_create(discord_id=loser.id)
+                loser_row.extra_data = with_penalty_result(loser_row.extra_data, False)
+                await loser_row.asave(update_fields=["extra_data"])
+        except Exception:
+            log.exception("Could not record the penalty result")
         async with user_lock(winner.id):
             player, _ = await Player.objects.aget_or_create(discord_id=winner.id)
+            player.extra_data = with_penalty_result(player.extra_data, True)
+            await player.asave(update_fields=["extra_data"])
             if self.bet and settings.currency_name:
-                await player.add_money(PENALTY_BET_PAYOUT)
-                text += f"\n+{PENALTY_BET_PAYOUT} {settings.currency_name} from the bet. {loser.display_name} loses their {PENALTY_BET}."
+                pot = 2 * self.bet
+                await player.add_money(pot)
+                text += f"\n+{pot} {settings.currency_name} from the bet. {loser.display_name} loses their {self.bet}."
         try:
             lines, featured, data = await grant_pack(player, PENALTY_FRIEND_PACK)
             if lines:
@@ -2179,7 +2253,7 @@ class FriendMatch(discord.ui.View):
 
 
 class ChallengeView(discord.ui.View):
-    def __init__(self, challenger, opponent, bet: bool):
+    def __init__(self, challenger, opponent, bet: int):
         super().__init__(timeout=PENALTY_REQUEST_TIME)
         self.challenger = challenger
         self.opponent = opponent
@@ -2227,14 +2301,14 @@ class ChallengeView(discord.ui.View):
                         try:
                             if not settings.currency_name:
                                 raise ValueError
-                            await rows[user.id].remove_money(PENALTY_BET)
+                            await rows[user.id].remove_money(self.bet)
                             charged.append(user.id)
                         except ValueError:
-                            error = f"{user.mention} doesn't have {PENALTY_BET} coins for the bet any more."
+                            error = f"{user.mention} doesn't have {self.bet} coins for the bet any more."
                             break
                     if error is not None:
                         for user_id in charged:
-                            await rows[user_id].add_money(PENALTY_BET)
+                            await rows[user_id].add_money(self.bet)
                 if error is None:
                     for user in (self.challenger, self.opponent):
                         row = rows[user.id]
@@ -2316,7 +2390,7 @@ class ResetView(discord.ui.View):
         await interaction.response.edit_message(content="Cancelled.", view=None)
 
 
-class Scudettini(commands.GroupCog, name="earn-coins"):
+class Scudettini(commands.GroupCog, name="coins"):
     """Currency commands."""
 
     def __init__(self, bot):
@@ -3033,9 +3107,14 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
     @app_commands.command(name="friend")
     @app_commands.describe(
         opponent="Who you want to play",
-        bet=f"Both of you put in {PENALTY_BET} coins and the winner gets {PENALTY_BET_PAYOUT}",
+        bet=f"Coins each of you put in (at least {PENALTY_MIN_BET}). The winner takes both. Leave empty to play for fun",
     )
-    async def friend(self, interaction: discord.Interaction, opponent: discord.User, bet: bool = False):
+    async def friend(
+        self,
+        interaction: discord.Interaction,
+        opponent: discord.User,
+        bet: Optional[app_commands.Range[int, PENALTY_MIN_BET, PENALTY_BET_MAX]] = None,
+    ):
         """Challenge a friend to a penalty shootout. The winner gets a club pack."""
         user = interaction.user
         if opponent.id == user.id:
@@ -3057,49 +3136,52 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
                 await interaction.response.send_message("Currency is not enabled, so there's no betting.", ephemeral=True)
                 return
             for person, row in ((user, me), (opponent, them)):
-                if row.money < PENALTY_BET:
+                if row.money < bet:
                     await interaction.response.send_message(
-                        f"{person.display_name} doesn't have {PENALTY_BET} {settings.currency_name}, "
-                        "so you can only play without a bet.",
+                        f"{person.display_name} doesn't have {bet} {settings.currency_name}, "
+                        "so try a smaller bet or play without one.",
                         ephemeral=True,
                     )
                     return
 
         text = f"{opponent.mention}, {user.mention} challenges you to a penalty shootout!"
         if bet:
-            text += f"\n💰 Bet: **{PENALTY_BET} {settings.currency_name}** each. The winner gets {PENALTY_BET_PAYOUT}."
+            text += f"\n💰 Bet: **{bet} {settings.currency_name}** each. The winner takes **{2 * bet}**."
         text += f"\nThe winner also gets a free pack of {PENALTY_FRIEND_PACK} clubs."
-        view = ChallengeView(user, opponent, bet)
+        view = ChallengeView(user, opponent, bet or 0)
         await interaction.response.send_message(
             text, view=view, allowed_mentions=discord.AllowedMentions(users=[opponent])
         )
         view.message = await interaction.original_response()
 
-    @app_commands.command(name="top")
-    async def top(self, interaction: discord.Interaction):
-        """See the longest endless penalty streaks."""
+    @app_commands.command(name="leaderboard")
+    async def leaderboard(self, interaction: discord.Interaction):
+        """See the best penalty players."""
         await interaction.response.defer()
         rows = [
             row
-            async for row in Player.objects.filter(extra_data__has_key=ENDLESS_BEST_KEY).values_list(
-                "discord_id", "extra_data"
-            )
+            async for row in Player.objects.filter(
+                Q(extra_data__has_key=ENDLESS_BEST_KEY) | Q(extra_data__has_key=STATS_KEY)
+            ).values_list("discord_id", "extra_data")
         ]
-        scores = []
+        entries = []
         for discord_id, data in rows:
             value = (data or {}).get(ENDLESS_BEST_KEY, 0)
-            if isinstance(value, int) and value > 0:
-                scores.append((value, discord_id))
-        scores.sort(reverse=True)
-        if not scores:
-            await interaction.followup.send("Nobody has a streak yet. Try /penalty endless!")
+            streak = value if isinstance(value, int) else 0
+            wins, played = penalty_record(data)
+            if streak > 0 or played > 0:
+                entries.append((streak, wins, played, discord_id))
+        entries.sort(key=lambda e: (e[0], e[1]), reverse=True)
+        if not entries:
+            await interaction.followup.send("Nobody has played yet. Try /penalty bot!")
             return
         medals = ["🥇", "🥈", "🥉"]
         lines = []
-        for index, (value, discord_id) in enumerate(scores[:10]):
+        for index, (streak, wins, played, discord_id) in enumerate(entries[:10]):
             marker = medals[index] if index < 3 else f"**{index + 1}.**"
-            lines.append(f"{marker} <@{discord_id}> - {value}")
-        embed = discord.Embed(title="Longest endless penalty streaks", description="\n".join(lines))
+            lines.append(f"{marker} <@{discord_id}> - best streak **{streak}** ({record_text(wins, played)})")
+        embed = discord.Embed(title="Penalty leaderboard", description="\n".join(lines))
+        embed.set_footer(text="Ranked by longest endless streak • Brackets: win rate and wins/games in bot and friend matches")
         await interaction.followup.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
 
