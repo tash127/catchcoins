@@ -3405,12 +3405,32 @@ class ClubGame(commands.Cog):
         self.rounds[interaction.channel_id] = view
 
 
+FALLBACK_COINS_GROUP = "earn-coins"  # used only if /coins is already taken by another command
+
+
+class FallbackScudettini(Scudettini, name=FALLBACK_COINS_GROUP):
+    pass
+
+
 async def setup(bot):
     post_save.connect(give_coin, sender=BallInstance, dispatch_uid=UID)
-    await bot.add_cog(Scudettini(bot))
-    await bot.add_cog(ClubGroup(bot))
-    await bot.add_cog(ClubGame(bot))
-    await bot.add_cog(PenaltyGroup(bot))
+    # Each cog is added on its own, so one that fails (for example a command name that Ballsdex already
+    # uses) is logged and skipped instead of taking the club and penalty commands down with it.
+    try:
+        await bot.add_cog(Scudettini(bot))
+    except discord.app_commands.CommandAlreadyRegistered:
+        log.warning("/%s is already taken by another command, using /%s instead", Scudettini.__cog_group_name__, FALLBACK_COINS_GROUP)
+        try:
+            await bot.add_cog(FallbackScudettini(bot))
+        except Exception:
+            log.exception("Could not add the daily coins commands")
+    except Exception:
+        log.exception("Could not add the daily coins commands")
+    for cog in (ClubGroup, ClubGame, PenaltyGroup):
+        try:
+            await bot.add_cog(cog(bot))
+        except Exception:
+            log.exception("Could not add %s", cog.__name__)
 
 
 async def teardown(bot):
