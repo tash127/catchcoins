@@ -1,4 +1,5 @@
 import asyncio
+import colorsys
 import functools
 import io
 import logging
@@ -22,7 +23,7 @@ from django.utils import timezone
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from bd_models.models import BallInstance, Player
-from catchcoins.models import Club, ClubOwnership, LeagueLogo, SpotlightClub
+from catchcoins.models import Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, SpotlightClub
 from settings.models import settings
 
 CATCH_REWARD = 5  # coins for catching a ball
@@ -111,6 +112,11 @@ SPOTLIGHT_LIMIT = 2  # copies of each spotlight club one player can buy
 SPOTLIGHT_MAX = 15  # most spotlight clubs shown in the shop (the menu holds 25 choices)
 STREAK_REVIVE_PRICE = 500  # price of the Streak revive token in /club shop (you can hold 1 at a time)
 FRAME_GLASS_LOGOS = 2  # whole logos you must finish to unlock the Stained glass frame
+PASS_KEY = "catchcoins_pass"  # saved per player: {"xp": {pass id: xp}, "claimed": {pass id: [tier ids]}}
+CRAFTS_KEY = "catchcoins_crafts"  # saved per player: {club id: times crafted with /club rankup}
+PASS_FRAMES = ("aurora", "lava", "artdeco", "blossom", "frost", "circuit")  # frames that only come from the club pass
+PASS_FRAME_NOTE = "obtainable through club pass"
+PASS_XP = {"normal": 1, "legacy": 2, "shiny": 2, "prismatic": 3, "cosmic": 3}  # club pass XP per club received (no stacking)
 FRAME_PUZZLE_WINS = 25  # daily puzzles you must win to unlock the Puzzle master frame
 STATS_KEY = "catchcoins_penalty_stats"  # wins and games for /penalty bot and /penalty friend
 PENALTY_PICK_TIME = 20  # seconds each player has to pick a direction in /penalty friend
@@ -278,6 +284,12 @@ FRAMES = {
     "collector_gold": "Collector gold (own every club)",
     "puzzlemaster": f"Puzzle master (win {FRAME_PUZZLE_WINS} daily puzzles)",
     "stainedglass": f"Stained glass (complete {FRAME_GLASS_LOGOS} league logos)",
+    "aurora": f"Aurora ({PASS_FRAME_NOTE})",
+    "lava": f"Lava ({PASS_FRAME_NOTE})",
+    "artdeco": f"Art deco ({PASS_FRAME_NOTE})",
+    "blossom": f"Cherry blossom ({PASS_FRAME_NOTE})",
+    "frost": f"Frost ({PASS_FRAME_NOTE})",
+    "circuit": f"Circuit ({PASS_FRAME_NOTE})",
 }
 # frame -> what you must own. A tier frame needs a copy of that tier; "legacy" needs any legacy club.
 FRAME_UNLOCKS = {
@@ -651,6 +663,21 @@ def coins_text(amount: int) -> str:
     return f"{amount} {settings.currency_name}" if settings.currency_name else ""
 
 
+def club_xp(is_legacy: bool, tier: str = "normal") -> int:
+    """Club pass XP for receiving one club: normal 1, legacy or shiny 2, prismatic or cosmic 3 (never added together)."""
+    if tier in ("prismatic", "cosmic"):
+        return PASS_XP[tier]
+    if tier == "shiny" or is_legacy:
+        return PASS_XP["shiny"]
+    return PASS_XP["normal"]
+
+
+class PackLines(list):
+    """The lines of an opened pack. `.xp` is the club pass XP those clubs are worth."""
+
+    xp = 0
+
+
 async def grant_pack(player: Player, size: int):
     """Give a player a pack of random clubs (like a club pack, but free). Returns (lines, featured, image bytes)."""
     rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
@@ -663,11 +690,12 @@ async def grant_pack(player: Player, size: int):
     clubs = [found[club_id] for club_id in chosen_ids]
     featured = next((club for club in clubs if club.is_legacy), clubs[0])
     data = await asyncio.to_thread(read_image, featured)
-    lines = []
+    lines = PackLines()
     for club in clubs:
         star = f"{LEGACY_MARK} " if club.is_legacy else ""
         status = "(New)" if await record_find(player, club) else "(Duplicate)"
         lines.append(f"{star}**{club.name}** {status}")
+        lines.xp += club_xp(bool(club.is_legacy))
     return lines, featured, data
 
 
@@ -1171,6 +1199,201 @@ def glass_points(paths, count: int, rng, jitter: float, wobble: float):
     return rings
 
 
+
+def frame_samples(box, grow: int, radius: int, spacing: float):
+    """(x, y, outward angle) every `spacing` pixels along the rounded rectangle `grow` pixels outside the box."""
+    pts = glass_path(box, grow, radius, step=3)
+    out, acc, nxt = [], 0.0, 0.0
+    for a, b in zip(pts, pts[1:] + pts[:1]):
+        d = math.dist(a, b)
+        if d == 0:
+            continue
+        while nxt <= acc + d:
+            f = (nxt - acc) / d
+            tang = math.atan2(b[1] - a[1], b[0] - a[0])
+            out.append((a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, tang - math.pi / 2))
+            nxt += spacing
+        acc += d
+    return out
+
+
+def frame_hsv(h: float, s: float = 1.0, v: float = 1.0):
+    r, g, b = colorsys.hsv_to_rgb(h % 1.0, s, v)
+    return int(r * 255), int(g * 255), int(b * 255)
+
+
+def glow_paste(canvas, layer, blur: float, strength: float = 0.7):
+    glow = layer.filter(ImageFilter.GaussianBlur(blur))
+    glow.putalpha(glow.getchannel("A").point(lambda v: int(v * strength)))
+    canvas.paste(glow, (0, 0), glow)
+    canvas.paste(layer, (0, 0), layer)
+
+
+def draw_petal(pen, cx, cy, ang, length, fill, outline):
+    pts = [(k / 12 * length, math.sin(k / 12 * math.pi) ** 0.8 * length * 0.42) for k in range(13)]
+    pts += [(px, -py) for px, py in reversed(pts)]
+    c, s = math.cos(ang), math.sin(ang)
+    pen.polygon([(cx + px * c - py * s, cy + px * s + py * c) for px, py in pts], fill=fill, outline=outline)
+
+
+def draw_blossom(pen, cx, cy, r, rng):
+    rot = rng.uniform(0, 6.28)
+    for k in range(5):
+        draw_petal(pen, cx, cy, rot + k * 2 * math.pi / 5, r, (255, 190, 205), (235, 120, 150))
+    pen.ellipse([cx - r * 0.2, cy - r * 0.2, cx + r * 0.2, cy + r * 0.2], fill=(255, 235, 120))
+    for k in range(6):
+        a = rot + k * 1.05
+        pen.line([(cx, cy), (cx + math.cos(a) * r * 0.55, cy + math.sin(a) * r * 0.55)], fill=(200, 70, 100), width=1)
+
+
+def draw_pass_frame(canvas, box, style: str, radius: int = 28):
+    """The frames you can only get from the club pass: Aurora, Lava, Art deco, Cherry blossom, Frost and Circuit."""
+    x0, y0, x1, y1 = box
+    if style == "aurora":
+        scale = 2
+        width, height = canvas.size
+        layer = Image.new("RGBA", (width * scale, height * scale), (0, 0, 0, 0))
+        pen = ImageDraw.Draw(layer)
+        rng = random.Random(4)
+        rings = ((16, 8, 5, 0.0, 9, 0.38), (26, 9, 4, 1.7, 8, 0.5), (36, 7, 6, 3.1, 6, 0.74))
+        for ring, (grow, amp, freq, phase, line, hue0) in enumerate(rings):
+            pts = frame_samples(box, grow, radius, 2.5)
+            n = len(pts)
+            prev = None
+            for k in range(n + 1):
+                px, py, ang = pts[k % n]
+                t_ = k / n
+                off = amp * math.sin(2 * math.pi * freq * t_ + phase) + 3 * math.sin(2 * math.pi * freq * 3 * t_)
+                x, y = px + math.cos(ang) * off, py + math.sin(ang) * off
+                if prev:
+                    colour = frame_hsv(hue0 + 0.13 * math.sin(2 * math.pi * 2 * t_ + ring), 0.72, 1.0)
+                    alpha = int(150 + 95 * math.sin(2 * math.pi * 3 * t_ + phase) ** 2)
+                    pen.line([(prev[0] * scale, prev[1] * scale), (x * scale, y * scale)], fill=colour + (alpha,), width=int(line * scale))
+                prev = (x, y)
+        glow = layer.filter(ImageFilter.GaussianBlur(9 * scale)).resize((width, height), Image.LANCZOS)
+        crisp = layer.resize((width, height), Image.LANCZOS)
+        canvas.paste(glow, (0, 0), glow)
+        canvas.paste(crisp, (0, 0), crisp)
+        pen = ImageDraw.Draw(canvas)
+        pool = frame_samples(box, 40, radius, 7)
+        for _ in range(30):
+            x, y, _ang = rng.choice(pool)
+            r = rng.uniform(1.2, 2.6)
+            pen.ellipse([x - r, y - r, x + r, y + r], fill=(235, 255, 245))
+        frame_ring(canvas, box, 2, 2, (210, 255, 240), radius)
+    elif style == "lava":
+        frame_ring(canvas, box, 20, 30, (255, 90, 10), radius, blur=14)
+        frame_ring(canvas, box, 18, 18, (34, 27, 29), radius)
+        rng = random.Random(8)
+        layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        pen = ImageDraw.Draw(layer)
+        core = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        core_pen = ImageDraw.Draw(core)
+        for x, y, ang in frame_samples(box, 1, radius, 24):
+            px, py = x, y
+            pts = [(px, py)]
+            for _step in range(4):
+                ang2 = ang + rng.uniform(-0.8, 0.8)
+                px += math.cos(ang2) * rng.uniform(4, 6) + math.cos(ang + math.pi / 2) * rng.uniform(-5, 5)
+                py += math.sin(ang2) * rng.uniform(4, 6) + math.sin(ang + math.pi / 2) * rng.uniform(-5, 5)
+                pts.append((px, py))
+            pen.line(pts, fill=(255, 120, 20, 255), width=4, joint="curve")
+            core_pen.line(pts, fill=(255, 235, 140, 255), width=1)
+        glow_paste(canvas, layer, 4)
+        canvas.paste(core, (0, 0), core)
+        frame_ring(canvas, box, 1, 2, (255, 140, 30), radius)
+        pen = ImageDraw.Draw(canvas)
+        pool = frame_samples(box, 40, radius, 5)
+        for _ in range(34):
+            x, y, _ang = rng.choice(pool)
+            r = rng.uniform(0.8, 2.4)
+            pen.ellipse([x - r, y - r, x + r, y + r], fill=rng.choice(((255, 170, 50), (255, 110, 20), (255, 220, 120))))
+    elif style == "artdeco":
+        gold = ImageOps.colorize(diagonal(canvas.size), black=(140, 96, 14), white=(255, 236, 150))
+        frame_ring(canvas, box, 24, 26, (255, 200, 70), radius, blur=10)
+        frame_ring(canvas, box, 8, 18, (14, 16, 30), radius)
+        frame_ring(canvas, box, 8, 4, gold, radius)
+        frame_ring(canvas, box, 26, 4, gold, radius)
+        frame_ring(canvas, box, 17, 2, gold, radius)
+        pen = ImageDraw.Draw(canvas)
+        for x, y, ang in frame_samples(box, 17, radius, 22):
+            c, s = math.cos(ang), math.sin(ang)
+            pen.polygon(
+                [(x + c * 5 - s * 4, y + s * 5 + c * 4), (x + c * 7, y + s * 7), (x + c * 5 + s * 4, y + s * 5 - c * 4), (x - c * 4, y - s * 4)],
+                fill=(255, 220, 110),
+            )
+        for cx, cy, a0 in ((x0 - 4, y0 - 4, math.pi), (x1 + 4, y0 - 4, 1.5 * math.pi), (x1 + 4, y1 + 4, 0), (x0 - 4, y1 + 4, 0.5 * math.pi)):
+            for k in range(9):
+                a = a0 + k * (math.pi / 2) / 8
+                pen.line([(cx + math.cos(a) * 12, cy + math.sin(a) * 12), (cx + math.cos(a) * 34, cy + math.sin(a) * 34)], fill=(255, 224, 120), width=2)
+            for r in (12, 24, 34):
+                pen.arc([cx - r, cy - r, cx + r, cy + r], math.degrees(a0), math.degrees(a0) + 90, fill=(255, 224, 120), width=3)
+            pen.ellipse([cx - 7, cy - 7, cx + 7, cy + 7], fill=(14, 16, 30), outline=(255, 224, 120), width=3)
+    elif style == "blossom":
+        rng = random.Random(21)
+        frame_ring(canvas, box, 8, 10, (84, 52, 42), radius)
+        frame_ring(canvas, box, 8, 3, (120, 80, 62), radius)
+        frame_ring(canvas, box, 12, 4, (60, 38, 32), radius)
+        pen = ImageDraw.Draw(canvas)
+        for x, y, ang in frame_samples(box, 10, radius, 14):
+            if rng.random() < 0.5:
+                length = rng.uniform(10, 22)
+                a = ang + rng.uniform(-0.9, 0.9)
+                pen.line([(x, y), (x + math.cos(a) * length, y + math.sin(a) * length)], fill=(84, 52, 42), width=3)
+        for x, y, ang in frame_samples(box, 14, radius, 44):
+            draw_blossom(pen, x + math.cos(ang) * rng.uniform(0, 10), y + math.sin(ang) * rng.uniform(0, 10), rng.uniform(14, 20), rng)
+        for x, y, _ang in frame_samples(box, 34, radius, 38):
+            if rng.random() < 0.7:
+                draw_petal(pen, x, y, rng.uniform(0, 6.28), rng.uniform(7, 11), (255, 205, 218), (240, 150, 175))
+    elif style == "frost":
+        frame_ring(canvas, box, 14, 22, (120, 200, 255), radius, blur=10)
+        frame_ring(canvas, box, 12, 12, ImageOps.colorize(diagonal(canvas.size), black=(120, 185, 235), white=(235, 250, 255)), radius)
+        frame_ring(canvas, box, 1, 3, (255, 255, 255), radius)
+        rng = random.Random(5)
+        layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        pen = ImageDraw.Draw(layer)
+        for x, y, ang in frame_samples(box, 13, radius, 17):
+            length = rng.uniform(9, 26)
+            w = rng.uniform(3, 6)
+            a = ang + rng.uniform(-0.25, 0.25)
+            tip = (x + math.cos(a) * length, y + math.sin(a) * length)
+            left = (x + math.cos(a + 1.57) * w, y + math.sin(a + 1.57) * w)
+            right = (x + math.cos(a - 1.57) * w, y + math.sin(a - 1.57) * w)
+            pen.polygon([left, tip, right], fill=(225, 245, 255, 235), outline=(255, 255, 255, 255))
+            pen.line([(x, y), tip], fill=(255, 255, 255, 255), width=1)
+        glow_paste(canvas, layer, 4, 0.5)
+        pen = ImageDraw.Draw(canvas)
+        pool = frame_samples(box, 38, radius, 6)
+        for _ in range(18):
+            x, y, _ang = rng.choice(pool)
+            r = rng.uniform(4, 8)
+            pen.line([(x - r, y), (x + r, y)], fill=(235, 250, 255), width=1)
+            pen.line([(x, y - r), (x, y + r)], fill=(235, 250, 255), width=1)
+            pen.ellipse([x - 1.5, y - 1.5, x + 1.5, y + 1.5], fill=(255, 255, 255))
+    elif style == "circuit":
+        frame_ring(canvas, box, 26, 20, (0, 230, 160), radius, blur=12)
+        frame_ring(canvas, box, 8, 28, (8, 24, 22), radius)
+        rng = random.Random(13)
+        layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        pen = ImageDraw.Draw(layer)
+        for grow, colour in ((13, (0, 255, 170)), (22, (0, 205, 255)), (30, (0, 255, 170))):
+            pts = glass_path(box, grow, radius, step=3)
+            n = len(pts)
+            k = 0
+            while k < n:
+                run = rng.randint(14, 60)
+                seg = pts[k:k + run + 1]
+                if len(seg) > 1 and rng.random() < 0.85:
+                    pen.line(seg, fill=colour + (255,), width=3)
+                k += run + rng.randint(2, 5)
+        for x, y, ang in frame_samples(box, 21, radius, 29):
+            if rng.random() < 0.8:
+                length = rng.choice((8, 12, 17))
+                pen.line([(x - math.cos(ang) * length, y - math.sin(ang) * length), (x + math.cos(ang) * length, y + math.sin(ang) * length)], fill=(0, 255, 190, 255), width=2)
+                pen.ellipse([x - 4, y - 4, x + 4, y + 4], fill=(8, 24, 22, 255), outline=(0, 255, 190, 255), width=2)
+        glow_paste(canvas, layer, 3, 0.8)
+
+
 def draw_special_frame(canvas, box, style: str, radius: int = 28):
     """The unlockable frames: Quest Master, Hot streak, Pitch, Midnight, Rose gold, Hat-trick, Puzzle master, Stained glass and Collector."""
     x0, y0, x1, y1 = box
@@ -1312,6 +1535,8 @@ def draw_special_frame(canvas, box, style: str, radius: int = 28):
                     pen.ellipse([cx + sign * 6 - 10, cy - 10, cx + sign * 6 + 10, cy + 10], fill=colour, outline=(20, 24, 50), width=2)
                 else:
                     pen.ellipse([cx + sign * 14 - 8, cy - 8, cx + sign * 14 + 8, cy + 8], fill=(20, 24, 50))
+    elif style in PASS_FRAMES:
+        draw_pass_frame(canvas, box, style, radius)
     elif style in ("collector_silver", "collector_gold"):
         if style == "collector_gold":
             metal = ImageOps.colorize(diagonal(canvas.size), black=(160, 108, 16), white=(255, 240, 160))
@@ -1338,6 +1563,11 @@ async def frame_lock_reason(player: Player, key: str) -> str | None:
     extra = player.extra_data or {}
     raw = extra.get(QSTATS_KEY)
     stats = raw if isinstance(raw, dict) else {}
+    granted = stats.get("pass_frames")
+    if isinstance(granted, list) and key in granted:
+        return None
+    if key in PASS_FRAMES:
+        return f"reach the club pass tier that rewards it (/{CLUB_GROUP} pass)"
     field = FRAME_UNLOCKS.get(key)
     if field is not None:
         if field == "legacy":
@@ -1804,6 +2034,8 @@ def _build_quest_pool():
     _quest("new25", "hard", "new", "Catch {target} clubs you don't own yet", 25, _event("catch", lambda e, q: e["new"]), needs="unowned")
     _quest("speed3", "hard", "speed", "Catch a club in under {seconds} seconds", 1, _fast("hard"), seconds=QUEST_SPEED["hard"])
     _quest("rankup5", "hard", "rankup", "Rank up {target} clubs to shiny", 5, _event("rankup", lambda e, q: e["tier"] == "shiny"))
+    _quest("pass1", "hard", "pass", "Clear {target} tier in club pass", 1, _event("pass_tier", amount=lambda e, q: e["n"]), needs="pass")
+    _quest("pass2", "hard", "pass", "Clear {target} tiers in club pass", 2, _event("pass_tier", amount=lambda e, q: e["n"]), needs="pass")
 
 
 _build_quest_pool()
@@ -1869,6 +2101,7 @@ def catch_event(club: Club, tier: str, is_new: bool, hard: bool, seconds: float 
         "new": bool(is_new),
         "family": family_group(club),
         "seconds": seconds,
+        "xp": club_xp(bool(club.is_legacy), tier),
     }
 
 
@@ -1902,9 +2135,22 @@ async def quest_eligibility(player: Player) -> set[str]:
     have = get_fragments(player.extra_data)
     fragments_left = sum(FRAGMENT_COUNT - len(have.get(logo.id, [])) for logo in await load_logos())
 
+    pass_left = 0
+    try:
+        live = await active_pass()
+        if live is not None:
+            tier_count = len(await pass_tiers(live))
+            data = get_pass_data(player.extra_data)
+            per = max(1, int(live.xp_per_tier or 1))
+            pass_left = tier_count - min(tier_count, int(data["xp"].get(str(live.id), 0) or 0) // per)
+    except Exception:
+        log.exception("Could not check the club pass for quests")
+
     allowed = set()
     for qid, spec in QUEST_POOL.items():
         if spec.get("hidden"):
+            continue
+        if spec.get("needs") == "pass" and pass_left < spec["target"]:
             continue
         if spec.get("needs") == "unowned" and unowned < spec["target"] + 5:
             continue
@@ -2020,7 +2266,7 @@ TRACKED_FRAMES = (
     "shiny", "legacy", "prismatic", "cosmic", "questmaster", "hotstreak", "pitch", "midnight",
     "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass",
 )  # frames that get a "frame unlocked" pop-up
-OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle", "pack_open", "spotlight"}  # events after which you may own new clubs
+OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle", "pack_open", "spotlight", "pass_claim", "xp"}  # events after which you may own new clubs
 POPUP_TIER_COLOR = {"easy": GREEN, "medium": ORANGE, "hard": RED}
 
 
@@ -2105,10 +2351,18 @@ def quest_popup_embeds(finished: list, done: int, total: int, quest_master: bool
     return embeds
 
 
-async def send_popups(interaction: discord.Interaction, player_data, quests: list, frames: list, done: int, total: int, quest_master: bool):
+async def send_popups(interaction: discord.Interaction, player_data, quests: list, frames: list, done: int, total: int, quest_master: bool, pass_note=None):
     """Send the private congratulation embeds. Never raises: a missing pop-up must not break a game."""
     try:
         embeds = quest_popup_embeds(quests, done, total, quest_master)
+        if pass_note:
+            name, reached, count = pass_note
+            embeds.insert(0, discord.Embed(
+                title="🎟️ Club pass tier cleared!",
+                description=(f"You finished the whole **{name}** pass!" if reached >= count else f"You reached **tier {reached}** of **{name}**!")
+                + f"\nOpen /{CLUB_GROUP} pass to claim your reward.",
+                color=GOLD,
+            ))
         files = []
         if frames:
             data = None
@@ -2309,6 +2563,18 @@ async def fire_quest(user_id: int, ev: dict, interaction: discord.Interaction | 
             stats = dict(raw) if isinstance(raw, dict) else {}
             before = repr(stats)
             update_stats(stats, ev)
+            pass_note = None
+            xp = ev.get("xp")
+            if isinstance(xp, int) and xp > 0:
+                try:
+                    gained, cleared, pass_note = await add_pass_xp(player, xp)
+                except Exception:
+                    log.exception("Could not add club pass XP")
+                    gained, cleared = False, 0
+                if gained:
+                    changed = True
+                if cleared:
+                    apply_quest_event(state, {"kind": "pass_tier", "n": cleared})
             if fragment_event(ev) and random.random() < FRAGMENT_CHANCE:
                 try:
                     found = await grant_fragment(player, stats)
@@ -2330,9 +2596,9 @@ async def fire_quest(user_id: int, ev: dict, interaction: discord.Interaction | 
             if found is not None and found["coins"] and settings.currency_name:
                 await player.add_money(found["coins"])
             finished = [q for index, q in enumerate(state["quests"]) if q["progress"] >= q["target"] and not was_done[index]]
-            if interaction is not None and (finished or frames):
+            if interaction is not None and (finished or frames or pass_note):
                 done = sum(1 for q in state["quests"] if q["progress"] >= q["target"])
-                popup = (dict(player.extra_data or {}), finished, frames, done, len(state["quests"]), bool(stats.get("quest_master")))
+                popup = (dict(player.extra_data or {}), finished, frames, done, len(state["quests"]), bool(stats.get("quest_master")), pass_note)
     except Exception:
         log.exception("Could not update quest progress")
     if popup is not None:
@@ -2485,6 +2751,647 @@ def penalty_event(
         "goals": streak if mode == "endless" else sum(1 for result in results if result),
         "day": uk_today(),
     }
+
+
+# ---------------------------------------------------------------------------
+# Club pass
+# ---------------------------------------------------------------------------
+
+PASS_BASE = 280  # size of a reward picture before it is shrunk into the pass picture
+PASS_MARGIN = 58  # room round it for the frame
+PASS_BIG, PASS_MID = 360, 240  # outer sizes of the next-tier picture and of the smaller ones
+PASS_LIST_PER_PAGE = 10
+
+
+async def active_pass():
+    """The one live pass (switched on in the admin panel and not past its end date), or None."""
+    async for club_pass in ClubPass.objects.filter(enabled=True).order_by("id"):
+        if club_pass.is_live():
+            return club_pass
+    return None
+
+
+async def pass_tiers(club_pass) -> list:
+    """The tiers of a pass in order. A tier's number is its place in this list (1 is the first)."""
+    return [
+        tier
+        async for tier in ClubPassTier.objects.filter(club_pass_id=club_pass.id)
+        .select_related("club", "fragment_logo")
+        .order_by("position", "id")
+    ]
+
+
+def get_pass_data(extra_data) -> dict:
+    raw = (extra_data or {}).get(PASS_KEY)
+    xp: dict[str, int] = {}
+    claimed: dict[str, list[int]] = {}
+    if isinstance(raw, dict):
+        if isinstance(raw.get("xp"), dict):
+            xp = {str(key): int(value) for key, value in raw["xp"].items() if isinstance(value, int) and value > 0}
+        if isinstance(raw.get("claimed"), dict):
+            claimed = {str(key): [i for i in value if isinstance(i, int)] for key, value in raw["claimed"].items() if isinstance(value, list)}
+    return {"xp": xp, "claimed": claimed}
+
+
+def put_pass_data(player, data: dict):
+    extra = dict(player.extra_data or {})
+    extra[PASS_KEY] = data
+    player.extra_data = extra
+
+
+def pass_progress(club_pass, tiers: list, data: dict) -> dict:
+    per = max(1, int(club_pass.xp_per_tier or 1))
+    total = len(tiers)
+    cap = total * per
+    xp = min(cap, int(data["xp"].get(str(club_pass.id), 0) or 0))
+    reached = min(total, xp // per)
+    claimed = set(data["claimed"].get(str(club_pass.id), []))
+    ready = [index for index, tier in enumerate(tiers, 1) if index <= reached and tier.id not in claimed]
+    return {"xp": xp, "per": per, "total": total, "cap": cap, "reached": reached, "claimed": claimed, "ready": ready}
+
+
+async def add_pass_xp(player: Player, xp: int):
+    """Add club pass XP to the live pass. The caller holds the user lock and saves the player.
+
+    Returns (changed, tiers cleared by this XP, (pass name, tier now reached, tier count) or None).
+    """
+    club_pass = await active_pass()
+    if club_pass is None or xp <= 0:
+        return False, 0, None
+    total = await ClubPassTier.objects.filter(club_pass_id=club_pass.id).acount()
+    if not total:
+        return False, 0, None
+    data = get_pass_data(player.extra_data)
+    per = max(1, int(club_pass.xp_per_tier or 1))
+    key = str(club_pass.id)
+    before = int(data["xp"].get(key, 0) or 0)
+    after = min(total * per, before + xp)
+    if after == before:
+        return False, 0, None
+    data["xp"][key] = after
+    put_pass_data(player, data)
+    cleared = after // per - before // per
+    return True, cleared, ((club_pass.name, after // per, total) if cleared else None)
+
+
+def reward_emoji(tier) -> str:
+    if (tier.emoji or "").strip():
+        return tier.emoji.strip()
+    kind = tier.reward_type
+    if kind == "coins":
+        return "🪙"
+    if kind == "item":
+        return SHOP_ITEMS.get(tier.item, {}).get("emoji", "🎁")
+    if kind == "fragment":
+        return "🧩"
+    if kind == "frame":
+        return "🖼️"
+    return TIER_EMOJI.get(tier.club_variant, "⚽")
+
+
+def reward_name(tier) -> str:
+    kind = tier.reward_type
+    if kind == "club":
+        name = tier.club.name if tier.club is not None else "a club"
+        variant = tier.club_variant
+        return f"{name} ({TIER_NAME[variant]})" if variant in TIER_NAME else name
+    if kind == "coins":
+        return f"{tier.coins} {settings.currency_name or 'coins'}"
+    if kind == "item":
+        item = SHOP_ITEMS.get(tier.item)
+        quantity = int(tier.item_quantity or 1)
+        return (item["name"] if item else str(tier.item)) + (f" x{quantity}" if quantity > 1 else "")
+    if kind == "fragment":
+        title = logo_title(tier.fragment_logo) if tier.fragment_logo is not None else "League logo"
+        return f"{title} fragment #{tier.fragment_piece}"
+    if kind == "frame":
+        return f"{frame_name(tier.frame)} frame" if tier.frame in FRAMES else "Frame"
+    return "Reward"
+
+
+def reward_text(tier) -> str:
+    return f"{reward_emoji(tier)} {reward_name(tier)}"
+
+
+async def reward_data(tier) -> bytes | None:
+    """The picture for a reward: the club's logo for a club, otherwise the picture uploaded in the admin panel."""
+    try:
+        if tier.reward_type == "club":
+            if tier.club is not None:
+                return await asyncio.to_thread(read_image, tier.club)
+            return None
+        if tier.image:
+            return await asyncio.to_thread(read_logo_image, tier)
+    except Exception:
+        log.exception("Could not read the picture of a pass reward")
+    return None
+
+
+def draw_reward_icon(canvas, box, tier, theme):
+    """A simple built-in picture for a reward that has no uploaded image (coins, items and fragments)."""
+    x0, y0, x1, y1 = box
+    size = x1 - x0
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    pen = ImageDraw.Draw(canvas)
+    kind = tier.reward_type
+    text, font = "", get_font(int(size * 0.17))
+    if kind == "coins":
+        r = size * 0.25
+        cy -= size * 0.06
+        pen.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(235, 180, 40), outline=(140, 96, 14), width=5)
+        pen.ellipse([cx - r * 0.72, cy - r * 0.72, cx + r * 0.72, cy + r * 0.72], outline=(255, 232, 140), width=4)
+        draw_star(pen, cx, cy, r * 0.42, (255, 240, 170))
+        text = str(tier.coins)
+    elif kind == "fragment":
+        side = size * 0.36
+        left, top = cx - side / 2, cy - side / 2 - size * 0.04
+        accent = theme["accent"]
+        pen.rectangle([left, top, left + side, top + side], fill=accent)
+        pen.ellipse([left + side - side * 0.16, top + side * 0.3, left + side + side * 0.16, top + side * 0.62], fill=accent)
+        pen.ellipse([left + side * 0.3, top - side * 0.16, left + side * 0.62, top + side * 0.16], fill=theme["slot"])
+        pen.ellipse([left - side * 0.16, top + side * 0.3, left + side * 0.16, top + side * 0.62], fill=theme["slot"])
+        pen.ellipse([left + side * 0.3, top + side - side * 0.16, left + side * 0.62, top + side + side * 0.16], fill=accent)
+        text = f"#{tier.fragment_piece}"
+    elif kind == "item":
+        colour = {
+            "club_pack": (70, 120, 220), "legacy_pack": (214, 160, 40), "shiny_pack": (90, 190, 240),
+            "quest_reroll": (60, 170, 110), "streak_revive": (230, 100, 30), "penalty_pass": (200, 50, 70),
+        }.get(tier.item, theme["accent"])
+        w, h = size * 0.42, size * 0.54
+        left, top = cx - w / 2, cy - h / 2 - size * 0.05
+        pen.rounded_rectangle([left, top, left + w, top + h], radius=18, fill=colour, outline=(255, 255, 255), width=4)
+        mx, my = cx, top + h / 2
+        if tier.item in ("club_pack", "legacy_pack"):
+            draw_star(pen, mx, my, w * 0.3, (255, 240, 170))
+        elif tier.item == "shiny_pack":
+            draw_diamond(pen, mx, my, w * 0.3, (235, 250, 255))
+        elif tier.item == "streak_revive":
+            draw_flame(pen, mx, my, w * 0.3, (255, 230, 120))
+        elif tier.item == "quest_reroll":
+            pen.arc([mx - w * 0.24, my - w * 0.24, mx + w * 0.24, my + w * 0.24], 40, 320, fill=(255, 255, 255), width=6)
+            pen.polygon([(mx + w * 0.24, my - w * 0.34), (mx + w * 0.38, my - w * 0.08), (mx + w * 0.1, my - w * 0.12)], fill=(255, 255, 255))
+        else:
+            pen.rectangle([mx - w * 0.3, my - h * 0.12, mx + w * 0.3, my + h * 0.12], fill=(255, 240, 170))
+        quantity = int(tier.item_quantity or 1)
+        text = f"x{quantity}" if quantity > 1 else ""
+    if text:
+        width = pen.textlength(text, font=font)
+        pen.text((cx - width / 2, y1 - size * 0.27), text, font=font, fill=theme["text"])
+
+
+def render_pass_square(tier, data: bytes | None, theme: dict, frame: str) -> Image.Image:
+    """One reward picture wearing a frame: the player's own frame, or the frame itself when the reward is a frame."""
+    size = PASS_BASE + 2 * PASS_MARGIN
+    canvas = Image.new("RGB", (size, size), theme["bg"])
+    box = (PASS_MARGIN, PASS_MARGIN, PASS_MARGIN + PASS_BASE, PASS_MARGIN + PASS_BASE)
+    pen = ImageDraw.Draw(canvas)
+    pen.rounded_rectangle(list(box), radius=28, fill=theme["slot"])
+    kind = tier.reward_type
+    use_frame = frame
+    if kind == "club":
+        if data and tier.club is not None:
+            tile = make_tile(data, (PASS_BASE, PASS_BASE), club_kind(tier.club, tier.club_variant), tier.club_variant)
+            canvas.paste(tile, (PASS_MARGIN, PASS_MARGIN), tile)
+        else:
+            pen.text((size / 2 - 20, size / 2 - 40), "?", font=get_font(100), fill=theme["line"])
+    elif kind == "frame":
+        use_frame = tier.frame if tier.frame in FRAMES else "none"
+        label = "NEW FRAME"
+        font = get_font(34)
+        pen.text((size / 2 - pen.textlength(label, font=font) / 2, size / 2 - 18), label, font=font, fill=theme["line"])
+    elif data:
+        try:
+            with Image.open(io.BytesIO(data)) as source:
+                art = ImageOps.contain(source.convert("RGBA"), (int(PASS_BASE * 0.8), int(PASS_BASE * 0.8)))
+            canvas.paste(art, (PASS_MARGIN + (PASS_BASE - art.width) // 2, PASS_MARGIN + (PASS_BASE - art.height) // 2), art)
+        except Exception:
+            log.exception("Could not draw a pass reward picture")
+    else:
+        draw_reward_icon(canvas, box, tier, theme)
+    if use_frame and use_frame != "none":
+        draw_frame(canvas, box, use_frame, 28)
+    return canvas
+
+
+def pass_entries(tiers: list, state: dict) -> list:
+    """Which tiers to show: the next one big, the two after it, and the last tier of the pass."""
+    total = len(tiers)
+    if not total:
+        return []
+    upcoming = [(index, tiers[index - 1]) for index in range(state["reached"] + 1, total + 1)]
+    if not upcoming:
+        return [(total, tiers[-1], "done")]
+    entries = [(upcoming[0][0], upcoming[0][1], "big")]
+    entries += [(index, tier, "mid") for index, tier in upcoming[1:3]]
+    if entries[-1][0] != total:
+        entries.append((total, tiers[-1], "final"))
+    return entries
+
+
+def build_pass_image(entries: list, theme: dict, frame: str, per: int) -> bytes:
+    """One wide picture: the next reward big, the two after it, a gap and the final reward."""
+    pad, gap, divider, top, bottom = 40, 24, 56, 64, 92
+    sizes = [PASS_BIG if role in ("big", "done") else PASS_MID for _i, _t, role, _d in entries]
+    width = 2 * pad + sum(sizes) + gap * (len(entries) - 1) + (divider if any(role == "final" for _i, _t, role, _d in entries) else 0)
+    height = top + max(sizes) + bottom
+    canvas = Image.new("RGB", (width, height), theme["bg"])
+    pen = ImageDraw.Draw(canvas, "RGBA")
+    label_font, name_font, small_font = get_font(30), get_font(28), get_font(24)
+    x = pad
+    for (index, tier, role, data), outer in zip(entries, sizes):
+        if role == "final":
+            for k in range(3):
+                pen.ellipse([x + 8 + k * 16 - 6, top + max(sizes) / 2 - 5, x + 8 + k * 16 + 4, top + max(sizes) / 2 + 5], fill=theme["line"])
+            x += divider
+        square = scaled_pass_square(tier, data, theme, frame, outer)
+        y = top + (max(sizes) - outer) // 2
+        canvas.paste(square, (x, y))
+        caption = {"big": f"NEXT - TIER {index}", "done": "PASS COMPLETE", "final": f"FINAL - TIER {index}"}.get(role, f"TIER {index}")
+        colour = theme["accent"] if role in ("big", "final", "done") else theme["text"]
+        pen.text((x + (outer - pen.textlength(caption, font=label_font)) / 2, 16), caption, font=label_font, fill=colour)
+        name = fit_text(pen, reward_name(tier), name_font, outer)
+        pen.text((x + (outer - pen.textlength(name, font=name_font)) / 2, top + max(sizes) + 14), name, font=name_font, fill=theme["text"])
+        need = f"{index * per} XP"
+        pen.text((x + (outer - pen.textlength(need, font=small_font)) / 2, top + max(sizes) + 52), need, font=small_font, fill=theme["line"])
+        x += outer + gap
+    out = io.BytesIO()
+    canvas.save(out, format="PNG")
+    return out.getvalue()
+
+
+def scaled_pass_square(tier, data, theme, frame, outer: int) -> Image.Image:
+    """The reward picture shrunk so the picture and its frame together fill `outer` pixels."""
+    square = render_pass_square(tier, data, theme, frame)
+    return square.resize((outer, outer), Image.LANCZOS)
+
+
+def pass_embed(club_pass, state: dict, note: str = "") -> discord.Embed:
+    reached, total, per = state["reached"], state["total"], state["per"]
+    into = state["xp"] - reached * per
+    if reached >= total:
+        bar = f"{quest_bar(1, 1, 12)} **Pass complete!**"
+    else:
+        bar = f"{quest_bar(into, per, 12)} {into}/{per} XP to tier {reached + 1}"
+    lines = [f"Tier **{reached}/{total}** - **{state['xp']}/{state['cap']} XP**", bar]
+    if state["ready"]:
+        count = len(state["ready"])
+        lines.append(f"🎁 **{count} reward{'s' if count != 1 else ''} ready to claim!**")
+    if club_pass.ends_at is not None:
+        lines.append(f"⏳ Ends <t:{int(club_pass.ends_at.timestamp())}:R>")
+    if note:
+        lines.append(note)
+    embed = discord.Embed(title=f"🎟️ {club_pass.name}", description="\n".join(lines), color=GOLD)
+    embed.add_field(
+        name="How to earn XP",
+        value=(
+            "Every club you catch or win gives XP: normal **1** - ⭐ legacy or 💎 shiny **2** - 🌈 prismatic or 🌌 cosmic **3**.\n"
+            "Clubs from stored or bought packs don't count."
+        ),
+        inline=False,
+    )
+    embed.set_footer(text=f"See every reward with /{CLUB_GROUP} passview")
+    return embed
+
+
+async def pass_overview(user_id: int):
+    """Everything /club pass needs to draw the live pass for one player, or None when no pass is live."""
+    club_pass = await active_pass()
+    if club_pass is None:
+        return None
+    tiers = await pass_tiers(club_pass)
+    if not tiers:
+        return None
+    player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+    state = pass_progress(club_pass, tiers, get_pass_data(player.extra_data))
+    frame = (player.extra_data or {}).get(FRAME_KEY, "none")
+    return {
+        "pass": club_pass,
+        "tiers": tiers,
+        "state": state,
+        "theme": get_theme(player.extra_data),
+        "frame": frame if frame in FRAMES else "none",
+    }
+
+
+async def render_pass_menu(overview: dict, note: str = ""):
+    """(embed, file) for the main /club pass screen."""
+    state = overview["state"]
+    entries = []
+    for index, tier, role in pass_entries(overview["tiers"], state):
+        entries.append((index, tier, role, await reward_data(tier)))
+    embed = pass_embed(overview["pass"], state, note)
+    file = None
+    try:
+        image = await asyncio.to_thread(build_pass_image, entries, overview["theme"], overview["frame"], state["per"])
+        embed.set_image(url="attachment://pass.png")
+        file = discord.File(io.BytesIO(image), filename="pass.png")
+    except Exception:
+        log.exception("Could not draw the club pass picture")
+    return embed, file
+
+
+async def give_pass_reward(player: Player, stats: dict, tier) -> dict:
+    """Give one tier's reward. The caller holds the user lock, has put `stats` into player.extra_data and saves the player.
+
+    Returns what happened: given, why not (note), the club and its XP, coins paid, and so on.
+    """
+    kind = tier.reward_type
+    result = {"given": False, "note": "", "xp": 0, "club": None, "variant": "normal", "new": False, "coins": 0, "extra": ""}
+    if kind == "club":
+        club = tier.club
+        if club is None or not club.enabled:
+            result["note"] = "That club isn't available any more."
+        else:
+            variant = tier.club_variant if tier.club_variant in TIER_NAME else "normal"
+            result.update(given=True, club=club, variant=variant, new=await record_find(player, club, variant))
+            result["xp"] = club_xp(bool(club.is_legacy), variant)
+    elif kind == "coins":
+        if tier.coins and settings.currency_name:
+            await player.add_money(tier.coins)
+            result.update(given=True, coins=tier.coins)
+        else:
+            result["note"] = "Coins aren't enabled."
+    elif kind == "item":
+        spec = SHOP_ITEMS.get(tier.item)
+        quantity = max(1, int(tier.item_quantity or 1))
+        data = dict(player.extra_data or {})
+        inventory = get_inventory(data)
+        if spec is None or spec.get("limit_week") or spec.get("spotlight"):
+            result["note"] = "That item isn't available."
+        elif spec.get("once") and inventory.get(tier.item):
+            result["note"] = f"You already own the {spec['name']}."
+        elif spec.get("hold_max") and inventory.get(tier.item, 0) >= spec["hold_max"]:
+            result["note"] = f"You already have a {spec['name']}."
+        else:
+            if spec.get("hold_max"):
+                quantity = min(quantity, spec["hold_max"] - inventory.get(tier.item, 0))
+            inventory[tier.item] = inventory.get(tier.item, 0) + quantity
+            data[INVENTORY_KEY] = inventory
+            player.extra_data = data
+            result["given"] = True
+    elif kind == "fragment":
+        logo = tier.fragment_logo
+        piece = (tier.fragment_piece or 0) - 1
+        owned = get_fragments(player.extra_data)
+        if logo is None or not 0 <= piece < FRAGMENT_COUNT:
+            result["note"] = "That fragment isn't available."
+        elif piece in owned.get(logo.id, []):
+            result["note"] = "You already have that fragment."
+        else:
+            have = sorted(owned.get(logo.id, []) + [piece])
+            owned[logo.id] = have
+            data = dict(player.extra_data or {})
+            data[FRAGMENT_KEY] = {str(logo_id): numbers for logo_id, numbers in owned.items()}
+            player.extra_data = data
+            result["given"] = True
+            result["extra"] = f"Logo progress: {len(have)}/{FRAGMENT_COUNT} fragments."
+            if len(have) >= FRAGMENT_COUNT:
+                done = stats.get("logos_complete")
+                done = list(done) if isinstance(done, list) else []
+                if logo.id not in done:
+                    done.append(logo.id)
+                stats["logos_complete"] = sorted(done)
+                if settings.currency_name:
+                    await player.add_money(FRAGMENT_COMPLETE_COINS)
+                    result["coins"] += FRAGMENT_COMPLETE_COINS
+                result["extra"] += f"\n🏆 Logo complete! +{coins_text(FRAGMENT_COMPLETE_COINS)}"
+    elif kind == "frame":
+        key = tier.frame
+        if key not in FRAMES or key == "none":
+            result["note"] = "That frame isn't available."
+        elif await frame_lock_reason(player, key) is None:
+            result["note"] = f"You already unlocked the {frame_name(key)} frame."
+        else:
+            granted = stats.get("pass_frames")
+            granted = list(granted) if isinstance(granted, list) else []
+            granted.append(key)
+            stats["pass_frames"] = granted
+            result["given"] = True
+    if not result["given"] and tier.compensation_coins and settings.currency_name:
+        await player.add_money(tier.compensation_coins)
+        result["coins"] += tier.compensation_coins
+        result["extra"] = f"+{coins_text(tier.compensation_coins)} instead."
+    return result
+
+
+async def collect_pass_rewards(user_id: int, active: bool) -> list:
+    """Hand out the rewards a player has unlocked but not claimed yet.
+
+    active=True claims the live pass (the Claim button). active=False delivers earlier passes that are no longer live,
+    so players never lose what they unlocked. Returns [{number, tier, pass, result}] in the order they were given.
+    """
+    delivered = []
+    async with user_lock(user_id):
+        player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        data = get_pass_data(player.extra_data)
+        live = await active_pass()
+        if active:
+            passes = [live] if live is not None else []
+        else:
+            wanted = [int(key) for key in data["xp"] if key.isdigit() and (live is None or int(key) != live.id)]
+            passes = [club_pass async for club_pass in ClubPass.objects.filter(pk__in=wanted).order_by("id")] if wanted else []
+        if not passes:
+            return []
+        raw = (player.extra_data or {}).get(QSTATS_KEY)
+        stats = dict(raw) if isinstance(raw, dict) else {}
+        player.extra_data = {**(player.extra_data or {}), QSTATS_KEY: stats}
+        for club_pass in passes:
+            tiers = await pass_tiers(club_pass)
+            state = pass_progress(club_pass, tiers, data)
+            claimed = list(data["claimed"].get(str(club_pass.id), []))
+            for number in state["ready"]:
+                tier = tiers[number - 1]
+                try:
+                    result = await give_pass_reward(player, stats, tier)
+                except Exception:
+                    log.exception("Could not give a club pass reward")
+                    continue
+                claimed.append(tier.id)
+                delivered.append({"number": number, "tier": tier, "pass": club_pass, "result": result})
+            data["claimed"][str(club_pass.id)] = claimed
+        if delivered:
+            put_pass_data(player, data)
+            await player.asave(update_fields=["extra_data"])
+    return delivered
+
+
+async def reward_message(item: dict, theme: dict, old: bool):
+    """The private message for one reward: (embed, file or None)."""
+    tier, result, club_pass = item["tier"], item["result"], item["pass"]
+    title = f"🎁 Reward from {club_pass.name}" if old else f"🎁 Tier {item['number']} reward!"
+    name = f"{reward_emoji(tier)} **{reward_name(tier)}**"
+    if result["given"]:
+        text = f"You got {name}!"
+        if result["club"] is not None:
+            text += " (New)" if result["new"] else " (Duplicate)"
+        if tier.reward_type == "frame":
+            text += f"\nWear it with /{CLUB_GROUP} frame."
+        elif tier.reward_type == "item":
+            text += f"\nIt's in your inventory. Use it from /{CLUB_GROUP} shop."
+    else:
+        text = f"{name}\n{result['note'] or 'This reward could not be given.'}"
+    if result["extra"]:
+        text += "\n" + result["extra"]
+    if old:
+        text += f"\n*Tier {item['number']} of the earlier pass.*"
+    embed = discord.Embed(title=title, description=text, color=GOLD if result["given"] else ORANGE)
+    embed.set_footer(text=club_pass.name)
+    file = None
+    try:
+        if tier.reward_type == "club" and result["club"] is not None:
+            data = await reward_data(tier)
+            image = await asyncio.to_thread(build_spawn_image, data, club_kind(result["club"], result["variant"]), result["variant"])
+        elif tier.reward_type == "frame" and tier.frame in FRAMES:
+            image = await asyncio.to_thread(build_frame_preview, None, tier.frame, theme)
+        else:
+            data = await reward_data(tier)
+            image = None
+            if data:
+                image = data
+        if image:
+            filename = "reward.png"
+            embed.set_image(url=f"attachment://{filename}")
+            file = discord.File(io.BytesIO(image), filename=filename)
+    except Exception:
+        log.exception("Could not draw a pass reward message")
+    return embed, file
+
+
+async def send_pass_rewards(interaction: discord.Interaction, items: list, theme: dict, old: bool):
+    """Send each reward as its own private message."""
+    for item in items:
+        try:
+            embed, file = await reward_message(item, theme, old)
+            kwargs = {"embed": embed, "ephemeral": True}
+            if file is not None:
+                kwargs["file"] = file
+            await interaction.followup.send(**kwargs)
+        except Exception:
+            log.exception("Could not send a pass reward message")
+
+
+def pass_xp_of(items: list) -> int:
+    return sum(int(item["result"].get("xp", 0)) for item in items)
+
+
+class PassView(discord.ui.View):
+    """The buttons under /club pass."""
+
+    def __init__(self, user_id: int, ready: int):
+        super().__init__(timeout=300)
+        self.user_id = user_id
+        self.message = None
+        self.sync(ready)
+
+    def sync(self, ready: int):
+        self.claim_button.disabled = ready <= 0
+        self.claim_button.label = f"Claim rewards ({ready})" if ready else "Nothing to claim"
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your pass. Run /club pass yourself!", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        for child in self.children:
+            child.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
+
+    @discord.ui.button(label="Claim rewards", emoji="🎁", style=discord.ButtonStyle.success)
+    async def claim_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer()
+        items = await collect_pass_rewards(self.user_id, active=True)
+        xp = pass_xp_of(items)
+        if xp:
+            await fire_quest(self.user_id, {"kind": "pass_claim", "xp": xp}, interaction)
+        overview = await pass_overview(self.user_id)
+        if overview is None:
+            self.sync(0)
+            await interaction.edit_original_response(content="This pass is over.", embed=None, attachments=[], view=self)
+        else:
+            note = ""
+            if items and overview["state"]["ready"]:
+                note = "✨ Your rewards unlocked more tiers! Press **Claim** again."
+            embed, file = await render_pass_menu(overview, note)
+            self.sync(len(overview["state"]["ready"]))
+            kwargs = {"embed": embed, "view": self}
+            if file is not None:
+                kwargs["attachments"] = [file]
+            await interaction.edit_original_response(**kwargs)
+        theme = overview["theme"] if overview is not None else get_theme(None)
+        if items:
+            await send_pass_rewards(interaction, items, theme, old=False)
+        else:
+            await interaction.followup.send("You have nothing to claim right now. Earn more XP by getting clubs!", ephemeral=True)
+
+    @discord.ui.button(label="All rewards", emoji="📜", style=discord.ButtonStyle.secondary)
+    async def list_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        built = await build_pass_list(self.user_id)
+        if built is None:
+            await interaction.response.send_message("There's no club pass right now.", ephemeral=True)
+            return
+        pages, make_page = built
+        view = PassListView(self.user_id, pages, make_page)
+        await interaction.response.send_message(embed=make_page(0), view=view if pages > 1 else discord.utils.MISSING, ephemeral=True)
+
+
+async def build_pass_list(user_id: int):
+    """(page count, function that makes one page) for /club passview, or None when no pass is live."""
+    overview = await pass_overview(user_id)
+    if overview is None:
+        return None
+    club_pass, tiers, state = overview["pass"], overview["tiers"], overview["state"]
+    lines = []
+    for index, tier in enumerate(tiers, 1):
+        mark = "✅" if tier.id in state["claimed"] else ("🎁" if index in state["ready"] else "🔒")
+        lines.append(f"{mark} **Tier {index}** ({index * state['per']} XP): {reward_text(tier)}")
+    pages = max(1, math.ceil(len(lines) / PASS_LIST_PER_PAGE))
+
+    def make_page(page: int) -> discord.Embed:
+        chunk = lines[page * PASS_LIST_PER_PAGE:(page + 1) * PASS_LIST_PER_PAGE]
+        embed = discord.Embed(title=f"🎟️ {club_pass.name} - all rewards", description="\n".join(chunk), color=GOLD)
+        embed.set_footer(text=f"You have {state['xp']} XP (tier {state['reached']}/{state['total']}) - page {page + 1}/{pages}  -  ✅ claimed  🎁 ready  🔒 locked")
+        return embed
+
+    return pages, make_page
+
+
+class PassListView(discord.ui.View):
+    def __init__(self, user_id: int, pages: int, make_page):
+        super().__init__(timeout=120)
+        self.user_id = user_id
+        self.pages = pages
+        self.make_page = make_page
+        self.page = 0
+        self.sync()
+
+    def sync(self):
+        self.prev_button.disabled = self.page <= 0
+        self.next_button.disabled = self.page >= self.pages - 1
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your list.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Previous", style=discord.ButtonStyle.secondary)
+    async def prev_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.page = max(0, self.page - 1)
+        self.sync()
+        await interaction.response.edit_message(embed=self.make_page(self.page), view=self)
+
+    @discord.ui.button(label="Next", style=discord.ButtonStyle.secondary)
+    async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.page = min(self.pages - 1, self.page + 1)
+        self.sync()
+        await interaction.response.edit_message(embed=self.make_page(self.page), view=self)
+
 
 
 @dataclass
@@ -3266,6 +4173,17 @@ class RankupView(discord.ui.View):
         emoji = TIER_EMOJI[tier]
         await interaction.edit_original_response(content=f"Ranked up! {emoji}", view=None)
 
+        try:
+            async with user_lock(self.user_id):
+                crafter, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+                data = dict(crafter.extra_data or {})
+                crafts = dict(data.get(CRAFTS_KEY) or {})
+                crafts[str(self.club_id)] = int(crafts.get(str(self.club_id), 0) or 0) + 1
+                data[CRAFTS_KEY] = crafts
+                crafter.extra_data = data
+                await crafter.asave(update_fields=["extra_data"])
+        except Exception:
+            log.exception("Could not count a craft")
         marks = f"{LEGACY_MARK} " if club.is_legacy else ""
         used = f"{PRISMATIC_COST} shiny copies" if tier == "prismatic" else f"{RANKUP_COST} normal copies"
         extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count)
@@ -3290,7 +4208,7 @@ class RankupView(discord.ui.View):
             await interaction.followup.send(embed=embed, file=file)
         else:
             await interaction.followup.send(embed=embed)
-        await fire_quest(self.user_id, {"kind": "rankup", "tier": tier}, interaction)
+        await fire_quest(self.user_id, {"kind": "rankup", "tier": tier, "xp": club_xp(bool(club.is_legacy), tier)}, interaction)
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
     async def cancel_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4052,9 +4970,11 @@ class BotPenaltyView(ShootView):
         embed = discord.Embed(title=title, description=text, color=GREEN if win else RED)
         await self.show_final(interaction, embed)
 
+        pack_xp = 0
         if win and interaction is not None:
             try:
                 lines, featured, data = await grant_pack(player, self.pack_size)
+                pack_xp = getattr(lines, "xp", 0)
                 if lines:
                     pack, file = pack_embed("Penalty prize pack opened!", lines, featured, data, "Free for winning")
                     await interaction.followup.send(content=self.user.mention, embed=pack, file=file)
@@ -4063,8 +4983,11 @@ class BotPenaltyView(ShootView):
                 await interaction.followup.send("Something went wrong opening your prize pack.")
         await fire_quest(
             self.user.id,
-            penalty_event(
-                "bot", self.results, win, self.dirs_scored, self.panenkas, len(self.results) >= self.kicks, long=self.long
+            dict(
+                penalty_event(
+                    "bot", self.results, win, self.dirs_scored, self.panenkas, len(self.results) >= self.kicks, long=self.long
+                ),
+                xp=pack_xp,
             ),
             interaction,
             message_channel(getattr(self, "message", None)),
@@ -4127,6 +5050,8 @@ class FreeplayView(BotPenaltyView):
                     await interaction.followup.send(content=self.user.mention, embed=pack, file=file)
                 elif self.message is not None:
                     await self.message.channel.send(content=self.user.mention, embed=pack, file=file)
+                if getattr(lines, "xp", 0):
+                    await fire_quest(self.user.id, {"kind": "xp", "xp": lines.xp}, interaction)
             except Exception:
                 log.exception("Could not open the lucky free play club")
 
@@ -4199,9 +5124,11 @@ class EndlessView(ShootView):
         embed = discord.Embed(title="Endless penalties over", description=text, color=GOLD)
         await self.show_final(interaction, embed)
 
+        pack_xp = 0
         if earned_pack:
             try:
                 lines, featured, data = await grant_pack(player, PENALTY_ENDLESS_PACK)
+                pack_xp = getattr(lines, "xp", 0)
                 if lines:
                     pack, file = pack_embed("Endless prize pack opened!", lines, featured, data, "Free for your streak")
                     if interaction is not None:
@@ -4212,7 +5139,7 @@ class EndlessView(ShootView):
                 log.exception("Could not open the endless prize pack")
         await fire_quest(
             self.user.id,
-            penalty_event("endless", [], False, self.dirs_scored, self.panenkas, True, streak=self.streak),
+            dict(penalty_event("endless", [], False, self.dirs_scored, self.panenkas, True, streak=self.streak), xp=pack_xp),
             interaction,
             message_channel(getattr(self, "message", None)),
         )
@@ -4485,8 +5412,10 @@ class FriendMatch(discord.ui.View):
             if settings.currency_name and self.passes[winner_index]:
                 await player.add_money(PENALTY_PASS_COINS)
                 text += f"\n🎟️ +{PENALTY_PASS_COINS} {settings.currency_name} Penalty pass win bonus for {winner.display_name}."
+        pack_xp = 0
         try:
             lines, featured, data = await grant_pack(player, PENALTY_FRIEND_PACK)
+            pack_xp = getattr(lines, "xp", 0)
             if lines:
                 pack = pack_embed("Winner's club pack opened!", lines, featured, data, "Free for winning")
         except Exception:
@@ -4504,9 +5433,12 @@ class FriendMatch(discord.ui.View):
         for position, person in enumerate(self.players):
             await fire_quest(
                 person.id,
-                penalty_event(
-                    "friend", self.history[position], position == winner_index, self.dirs[position],
-                    self.panenkas[position], True,
+                dict(
+                    penalty_event(
+                        "friend", self.history[position], position == winner_index, self.dirs[position],
+                        self.panenkas[position], True,
+                    ),
+                    xp=pack_xp if position == winner_index else 0,
                 ),
                 last if last is not None and last.user.id == person.id else None,
                 message_channel(getattr(self, "message", None)),
@@ -4881,7 +5813,11 @@ class PuzzleView(discord.ui.View):
             embed=embed, attachments=[discord.File(io.BytesIO(image), filename=filename)], view=None if finished else self
         )
         if won:
-            await fire_quest(self.user_id, {"kind": "puzzle", "win": True, "try": self.state["won_try"]}, interaction)
+            await fire_quest(
+                self.user_id,
+                {"kind": "puzzle", "win": True, "try": self.state["won_try"], "xp": club_xp(bool(self.club.is_legacy))},
+                interaction,
+            )
 
 
 class ResetView(discord.ui.View):
@@ -5348,6 +6284,11 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         details = [f"Family: **{target.family.name}**" if target.family else "Family: none"]
         if row:
             details.append(f"Your copies: **x{count}**")
+            rarest = {"normal": "⚪ Normal", "shiny": "💎 Shiny", "prismatic": "🌈 Prismatic", "cosmic": "🌌 Cosmic"}[top]
+            details.append(f"Rarest version: **{rarest}**")
+            crafted = (player.extra_data or {}).get(CRAFTS_KEY)
+            crafted = int(crafted.get(str(club_id), 0) or 0) if isinstance(crafted, dict) else 0
+            details.append(f"Times crafted: **{crafted}**")
         else:
             details.append("You haven't found this club yet.")
         embed = discord.Embed(
@@ -5402,6 +6343,45 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         await interaction.response.send_message(embed=view.make_embed(), view=view)
         view.origin = interaction
 
+    @app_commands.command(name="pass")
+    async def club_pass(self, interaction: discord.Interaction):
+        """See the club pass, claim your rewards and collect any you missed from earlier passes."""
+        await interaction.response.defer()
+        delivered = []
+        try:
+            delivered = await collect_pass_rewards(interaction.user.id, active=False)
+        except Exception:
+            log.exception("Could not deliver earlier club pass rewards")
+        overview = await pass_overview(interaction.user.id)
+        theme = overview["theme"] if overview is not None else get_theme(None)
+        if overview is None:
+            await interaction.followup.send("There's no club pass right now.")
+        else:
+            embed, file = await render_pass_menu(overview)
+            view = PassView(interaction.user.id, len(overview["state"]["ready"]))
+            kwargs = {"embed": embed, "view": view, "wait": True}
+            if file is not None:
+                kwargs["file"] = file
+            view.message = await interaction.followup.send(**kwargs)
+        if delivered:
+            await send_pass_rewards(interaction, delivered, theme, old=True)
+            xp = pass_xp_of(delivered)
+            if xp:
+                await fire_quest(interaction.user.id, {"kind": "pass_claim", "xp": xp}, interaction)
+
+    @app_commands.command(name="passview")
+    async def passview(self, interaction: discord.Interaction):
+        """See every reward in the club pass."""
+        built = await build_pass_list(interaction.user.id)
+        if built is None:
+            await interaction.response.send_message("There's no club pass right now.", ephemeral=True)
+            return
+        pages, make_page = built
+        if pages > 1:
+            await interaction.response.send_message(embed=make_page(0), view=PassListView(interaction.user.id, pages, make_page), ephemeral=True)
+        else:
+            await interaction.response.send_message(embed=make_page(0), ephemeral=True)
+
     @app_commands.command(name="pack-daily")
     async def pack_daily(self, interaction: discord.Interaction):
         """Claim your free daily pack of random clubs."""
@@ -5447,7 +6427,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
         embed, file = pack_embed("Daily pack opened!", lines, featured, image, "Come back in 24 hours for another one")
         await interaction.followup.send(embed=embed, file=file)
-        await fire_quest(interaction.user.id, {"kind": "daily_pack"}, interaction)
+        await fire_quest(interaction.user.id, {"kind": "daily_pack", "xp": getattr(lines, "xp", 0)}, interaction)
 
     @app_commands.command(name="puzzle")
     async def puzzle(self, interaction: discord.Interaction):
