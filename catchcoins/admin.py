@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Club, ClubCountry, ClubFamily, ClubOwnership
+from .models import Club, ClubCountry, ClubFamily, ClubOwnership, LeagueLogo
 
 
 @admin.register(ClubFamily)
@@ -14,6 +14,13 @@ class ClubFamilyAdmin(admin.ModelAdmin):
 class ClubCountryAdmin(admin.ModelAdmin):
     list_display = ("name", "position")
     list_editable = ("position",)
+    search_fields = ("name",)
+
+
+@admin.register(LeagueLogo)
+class LeagueLogoAdmin(admin.ModelAdmin):
+    list_display = ("name", "family")
+    list_select_related = ("family",)
     search_fields = ("name",)
 
 
