@@ -22,7 +22,7 @@ from django.utils import timezone
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from bd_models.models import BallInstance, Player
-from catchcoins.models import Club, ClubOwnership, LeagueLogo
+from catchcoins.models import Club, ClubOwnership, LeagueLogo, SpotlightClub
 from settings.models import settings
 
 CATCH_REWARD = 5  # coins for catching a ball
@@ -66,7 +66,7 @@ PACK_SIZE = 5
 PACK_LEGACY_WEIGHT = 0.2  # legacy clubs come up this many times as often in packs
 DUPLICATE_REFUND = 0  # coins given back for each club in a pack that you already own
 
-LEGACY_PACK_PRICE = 500  # price of /club pack-legacy (always gives one legacy club)
+LEGACY_PACK_PRICE = 500  # price of a legacy pack in /club shop (always gives one legacy club)
 
 # Hard mode (/guesstheclubhard): one slightly blurry club, exact official name only.
 HARD_COMMAND = "guesstheclubhard"
@@ -105,6 +105,11 @@ QSTATS_KEY = "catchcoins_progress"  # lifetime counters used to unlock frames (b
 FRAME_HOT_STREAK = 20  # endless streak that unlocks the Hot streak frame
 FRAME_PITCH_WINS = 25  # /penalty bot wins that unlock the Pitch frame
 FRAME_MIDNIGHT_STREAK = 30  # daily streak that unlocks the Midnight frame
+SHINY_PACK_PRICE = 500  # price of a shiny pack in /club shop (one guaranteed shiny club, may be a duplicate)
+SPOTLIGHT_KEY = "catchcoins_spotlight"  # saved per player: {club id: copies bought}
+SPOTLIGHT_LIMIT = 2  # copies of each spotlight club one player can buy
+SPOTLIGHT_MAX = 15  # most spotlight clubs shown in the shop (the menu holds 25 choices)
+STREAK_REVIVE_PRICE = 500  # price of the Streak revive token in /club shop (you can hold 1 at a time)
 FRAME_GLASS_LOGOS = 2  # whole logos you must finish to unlock the Stained glass frame
 FRAME_PUZZLE_WINS = 25  # daily puzzles you must win to unlock the Puzzle master frame
 STATS_KEY = "catchcoins_penalty_stats"  # wins and games for /penalty bot and /penalty friend
@@ -299,7 +304,7 @@ DAILY_PACK_KEY = "catchcoins_daily_pack"
 DAILY_PACK_COOLDOWN = timedelta(hours=24)
 DAILY_PACK_SIZE = 3  # clubs in /club pack-daily
 SHOP_BULK = (1, 5, 10)  # the "Buy x1 / x5 / x10" buttons in /club shop
-PENALTY_PASS_PRICE = 3000  # price of the Penalty pass in /club shop (bought once, kept for good)
+PENALTY_PASS_PRICE = 4500  # price of the Penalty pass in /club shop (bought once, kept for good)
 
 PUZZLE_KEY = "catchcoins_puzzle"
 PUZZLE_COOLDOWN = timedelta(hours=24)  # a new puzzle every 24 hours, counted from when you first open it (like /club pack-daily)
@@ -345,11 +350,24 @@ SHOP_ITEMS = {
         "price": LEGACY_PACK_PRICE,
         "info": "1 random legacy club",
     },
+    "shiny_pack": {
+        "name": "Shiny pack",
+        "emoji": "💎",
+        "price": SHINY_PACK_PRICE,
+        "info": "1 random club, guaranteed shiny (can be one you already have)",
+    },
     "quest_reroll": {
         "name": "Quest reroll",
         "emoji": "🔄",
         "price": QUEST_REROLL_PRICE,
         "info": f"swap one unfinished quest in /club quests (max {QUEST_REROLL_LIMIT} a week)",
+    },
+    "streak_revive": {
+        "name": "Streak revive token",
+        "emoji": "🔥",
+        "price": STREAK_REVIVE_PRICE,
+        "info": "Saves your /earn-coins daily streak the next time you would lose it (hold 1 at a time)",
+        "hold_max": 1,
     },
     "family_fragment": {
         "name": "Family fragment",
@@ -634,7 +652,7 @@ def coins_text(amount: int) -> str:
 
 
 async def grant_pack(player: Player, size: int):
-    """Give a player a pack of random clubs (like /club pack, but free). Returns (lines, featured, image bytes)."""
+    """Give a player a pack of random clubs (like a club pack, but free). Returns (lines, featured, image bytes)."""
     rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
     if not rows:
         return [], None, None
@@ -2002,7 +2020,7 @@ TRACKED_FRAMES = (
     "shiny", "legacy", "prismatic", "cosmic", "questmaster", "hotstreak", "pitch", "midnight",
     "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass",
 )  # frames that get a "frame unlocked" pop-up
-OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle"}  # events after which you may own new clubs
+OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle", "pack_open", "spotlight"}  # events after which you may own new clubs
 POPUP_TIER_COLOR = {"easy": GREEN, "medium": ORANGE, "hard": RED}
 
 
@@ -3330,25 +3348,67 @@ async def roll_legacy_pack(player: Player):
     return club, data, is_new
 
 
+async def roll_shiny_pack(player: Player):
+    """Open a shiny pack: one random club that is always shiny (it may be one you already have). Returns (club, image bytes, is_new)."""
+    rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
+    if not rows:
+        raise ValueError("There are no clubs yet.")
+    weights = [PACK_LEGACY_WEIGHT if row[1] else 1.0 for row in rows]
+    club_id = weighted_sample([row[0] for row in rows], weights, 1)[0]
+    club = await Club.objects.aget(id=club_id)
+    data = await asyncio.to_thread(read_image, club)
+    is_new = await record_find(player, club, "shiny")
+    return club, data, is_new
+
+
+def get_spotlight_bought(extra_data) -> dict[int, int]:
+    """{club id: copies of that spotlight club the player has bought}."""
+    raw = (extra_data or {}).get(SPOTLIGHT_KEY)
+    bought: dict[int, int] = {}
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            try:
+                bought[int(key)] = int(value)
+            except (TypeError, ValueError):
+                continue
+    return bought
+
+
+async def load_spotlights() -> list:
+    """The spotlight clubs for sale right now, in the order set in the admin panel."""
+    rows = SpotlightClub.objects.select_related("club").filter(enabled=True, club__enabled=True).order_by("position", "id")
+    return [spot async for spot in rows][:SPOTLIGHT_MAX]
+
+
 class ShopView(discord.ui.View):
     """/club shop: buy packs and tokens (in bulk if you like) and open the packs you have stored, one at a time."""
 
-    def __init__(self, user_id: int, money: int, extra_data):
+    def __init__(self, user_id: int, money: int, extra_data, spotlights=None):
         super().__init__(timeout=300)
         self.user_id = user_id
         self.money = money
         self.inventory = get_inventory(extra_data)
         self.fragment_left = fragment_shop_left(extra_data)
+        self.spot_bought = get_spotlight_bought(extra_data)
         self.selected = "club_pack"
         self.origin: discord.Interaction | None = None
+        self.items = dict(SHOP_ITEMS)
+        for spot in (spotlights or [])[:SPOTLIGHT_MAX]:
+            self.items[f"spot:{spot.pk}"] = {
+                "name": spot.club.name,
+                "emoji": "🌟",
+                "price": spot.price,
+                "info": f"Spotlight club (max {SPOTLIGHT_LIMIT} copies)",
+                "spotlight": spot,
+            }
         self.item_select.options = [
             discord.SelectOption(
-                label=f"{item['name']} ({item['price']} {settings.currency_name})",
+                label=f"{item['name']} ({item['price']} {settings.currency_name})"[:100],
                 value=key,
                 emoji=item["emoji"],
                 description=item["info"][:100],
             )
-            for key, item in SHOP_ITEMS.items()
+            for key, item in self.items.items()
         ]
         self.buy_buttons = []
         for qty in SHOP_BULK:
@@ -3365,14 +3425,23 @@ class ShopView(discord.ui.View):
         return callback
 
     def sync(self):
-        item = SHOP_ITEMS[self.selected]
+        item = self.items[self.selected]
         for option in self.item_select.options:
             option.default = option.value == self.selected
         owned = bool(item.get("once")) and bool(self.inventory.get(self.selected))
         for button, qty in zip(self.buy_buttons, SHOP_BULK):
             button.label = f"Buy x{qty} ({item['price'] * qty})"
             button.disabled = self.money < item["price"] * qty
-            if item.get("limit_week"):  # one at a time, and only a few every week
+            if item.get("spotlight"):  # a few copies per club
+                left = SPOTLIGHT_LIMIT - self.spot_bought.get(item["spotlight"].club_id, 0)
+                button.disabled = qty > left or self.money < item["price"] * qty
+                if left <= 0:
+                    button.label = f"✅ Maxed ({SPOTLIGHT_LIMIT}/{SPOTLIGHT_LIMIT})" if qty == 1 else f"Buy x{qty}"
+            elif item.get("hold_max"):  # one at a time, and only while you don't already hold one
+                have = self.inventory.get(self.selected, 0) >= item["hold_max"]
+                button.disabled = qty != 1 or have or self.money < item["price"]
+                button.label = ("✅ You have one" if have else f"Buy ({item['price']})") if qty == 1 else f"Buy x{qty}"
+            elif item.get("limit_week"):  # one at a time, and only a few every week
                 left = self.fragment_left
                 button.disabled = qty != 1 or left <= 0 or self.money < item["price"]
                 button.label = ("Sold out this week" if left <= 0 else f"Buy ({item['price']})") if qty == 1 else f"Buy x{qty}"
@@ -3381,29 +3450,59 @@ class ShopView(discord.ui.View):
                 button.label = "✅ Owned" if owned else (f"Buy ({item['price']})" if qty == 1 else f"Buy x{qty}")
         club_packs = self.inventory.get("club_pack", 0)
         legacy_packs = self.inventory.get("legacy_pack", 0)
+        shiny_packs = self.inventory.get("shiny_pack", 0)
         self.open_club.label = f"Open a club pack ({club_packs})"
         self.open_club.disabled = club_packs <= 0
         self.open_legacy.label = f"Open a legacy pack ({legacy_packs})"
         self.open_legacy.disabled = legacy_packs <= 0
+        self.open_shiny.label = f"Open a shiny pack ({shiny_packs})"
+        self.open_shiny.disabled = shiny_packs <= 0
 
     def make_embed(self) -> discord.Embed:
         lines = []
-        for key, item in SHOP_ITEMS.items():
+        spotlight_lines = []
+        for key, item in self.items.items():
             pointer = "▶ " if key == self.selected else ""
+            if item.get("spotlight"):
+                bought = self.spot_bought.get(item["spotlight"].club_id, 0)
+                spotlight_lines.append(
+                    f"{pointer}🌟 **{item['name']}**: {item['price']} {settings.currency_name} ({bought}/{SPOTLIGHT_LIMIT} bought)"
+                )
+                continue
             owned = " ✅ **Owned**" if item.get("once") and self.inventory.get(key) else ""
+            if item.get("hold_max") and self.inventory.get(key, 0) >= item["hold_max"]:
+                owned = " ✅ **You have one**"
             if item.get("limit_week"):
                 owned = f" ({self.fragment_left}/{item['limit_week']} left this week)"
             line = f"{pointer}{item['emoji']} **{item['name']}**: {item['price']} {settings.currency_name}{owned}\n{item['info']}"
             if key == self.selected and item.get("details"):
                 line += "\n" + "\n".join(f"• {detail}" for detail in item["details"])
             lines.append(line)
-        text = "\n\n".join(lines) + f"\n\n💰 Balance: **{self.money} {settings.currency_name}**"
+        text = "\n\n".join(lines)
+        if spotlight_lines:
+            text += f"\n\n🌟 **SPOTLIGHT CLUBS** 🌟\nLimited picks, max {SPOTLIGHT_LIMIT} copies each.\n" + "\n".join(spotlight_lines)
+        text += f"\n\n💰 Balance: **{self.money} {settings.currency_name}**"
         inventory = inventory_line({INVENTORY_KEY: self.inventory})
         if inventory:
             text += f"\n{inventory}"
         embed = discord.Embed(title="Club shop", description=text, color=GOLD)
         embed.set_footer(text="Packs you buy here are stored and opened one at a time.")
         return embed
+
+    async def payload(self) -> dict:
+        """What to show: the shop embed, this view, and (for a spotlight club) its logo."""
+        embed = self.make_embed()
+        files = []
+        spot = self.items[self.selected].get("spotlight")
+        if spot is not None:
+            try:
+                data = await asyncio.to_thread(read_image, spot.club)
+                filename = "spotlight" + (os.path.splitext(spot.club.image.name)[1] or ".png")
+                embed.set_thumbnail(url=f"attachment://{filename}")
+                files.append(discord.File(io.BytesIO(data), filename=filename))
+            except Exception:
+                log.exception("Could not load the spotlight club picture")
+        return {"embed": embed, "view": self, "attachments": files}
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
@@ -3424,7 +3523,72 @@ class ShopView(discord.ui.View):
     async def item_select(self, interaction: discord.Interaction, select: discord.ui.Select):
         self.selected = select.values[0]
         self.sync()
-        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+        await interaction.response.edit_message(**await self.payload())
+
+    async def buy_spotlight(self, interaction: discord.Interaction, qty: int):
+        """A spotlight club: the club goes straight into your collection. Max SPOTLIGHT_LIMIT copies of each."""
+        key = self.selected
+        spot = self.items[key]["spotlight"]
+        error = None
+        club = None
+        data = None
+        results: list[bool] = []
+        cost = 0
+        async with user_lock(self.user_id):
+            player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            fresh = await SpotlightClub.objects.select_related("club").filter(
+                pk=spot.pk, enabled=True, club__enabled=True
+            ).afirst()
+            bought = get_spotlight_bought(player.extra_data)
+            left = SPOTLIGHT_LIMIT - bought.get(spot.club_id, 0)
+            if fresh is None:
+                error = "That club isn't in the spotlight any more."
+            elif qty > left:
+                error = f"You can only buy {SPOTLIGHT_LIMIT} copies of each spotlight club."
+            else:
+                cost = fresh.price * qty
+                try:
+                    await player.remove_money(cost)
+                except ValueError:
+                    error = f"That costs {cost} {settings.currency_name}, and you have {player.money}."
+                else:
+                    try:
+                        club = fresh.club
+                        data = await asyncio.to_thread(read_image, club)
+                        for _ in range(qty):
+                            results.append(await record_find(player, club))
+                        bought[club.id] = bought.get(club.id, 0) + qty
+                        extra = dict(player.extra_data or {})
+                        extra[SPOTLIGHT_KEY] = {str(club_id): amount for club_id, amount in bought.items()}
+                        player.extra_data = extra
+                        await player.asave(update_fields=["extra_data"])
+                    except Exception:
+                        log.exception("Could not buy a spotlight club")
+                        await player.add_money(cost)
+                        club = None
+                        error = "Something went wrong, so you were refunded."
+            self.money = player.money
+            self.inventory = get_inventory(player.extra_data)
+            self.spot_bought = get_spotlight_bought(player.extra_data)
+            if fresh is not None:  # the price may have been changed in the admin panel
+                self.items[key]["price"] = fresh.price
+        self.sync()
+        await interaction.response.edit_message(**await self.payload())
+        if error:
+            await interaction.followup.send(error, ephemeral=True)
+            return
+        status = "(New)" if results[0] else "(Duplicate)"
+        embed = discord.Embed(
+            title="🌟 Spotlight club bought!",
+            description=f"{interaction.user.mention} bought **{club.name}** {status}" + (f" x{qty}" if qty > 1 else ""),
+            color=GOLD,
+        )
+        filename = "club" + (os.path.splitext(club.image.name)[1] or ".png")
+        embed.set_image(url=f"attachment://{filename}")
+        embed.set_footer(text=f"Spent {cost} {settings.currency_name} • {self.spot_bought.get(club.id, 0)}/{SPOTLIGHT_LIMIT} bought")
+        await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename=filename))
+        await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost}, interaction)
+        await fire_quest(self.user_id, {"kind": "spotlight"}, interaction)
 
     async def buy_fragment(self, interaction: discord.Interaction, qty: int):
         """The Family fragment: gives a random new logo fragment right away, a few a week."""
@@ -3470,7 +3634,7 @@ class ShopView(discord.ui.View):
             self.inventory = get_inventory(player.extra_data)
             self.fragment_left = fragment_shop_left(player.extra_data)
         self.sync()
-        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+        await interaction.response.edit_message(**await self.payload())
         if error:
             await interaction.followup.send(error, ephemeral=True)
             return
@@ -3479,10 +3643,13 @@ class ShopView(discord.ui.View):
 
     async def buy(self, interaction: discord.Interaction, qty: int):
         key = self.selected
-        item = SHOP_ITEMS[key]
+        item = self.items[key]
         cost = item["price"] * qty
         if not settings.currency_name:
             await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
+            return
+        if item.get("spotlight"):
+            await self.buy_spotlight(interaction, qty)
             return
         if item.get("limit_week"):
             await self.buy_fragment(interaction, qty)
@@ -3490,11 +3657,18 @@ class ShopView(discord.ui.View):
         error = None
         async with user_lock(self.user_id):
             player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            if item.get("hold_max") and (qty != 1 or get_inventory(player.extra_data).get(key, 0) >= item["hold_max"]):
+                self.money = player.money
+                self.inventory = get_inventory(player.extra_data)
+                self.sync()
+                await interaction.response.edit_message(**await self.payload())
+                await interaction.followup.send(f"You already have a {item['name']}. It's used up when it saves a streak.", ephemeral=True)
+                return
             if item.get("once") and (qty != 1 or get_inventory(player.extra_data).get(key)):
                 self.money = player.money
                 self.inventory = get_inventory(player.extra_data)
                 self.sync()
-                await interaction.response.edit_message(embed=self.make_embed(), view=self)
+                await interaction.response.edit_message(**await self.payload())
                 await interaction.followup.send(f"You already own the {item['name']}.", ephemeral=True)
                 return
             try:
@@ -3517,13 +3691,13 @@ class ShopView(discord.ui.View):
             self.inventory = get_inventory(player.extra_data)
         if error:
             self.sync()
-            await interaction.response.edit_message(embed=self.make_embed(), view=self)
+            await interaction.response.edit_message(**await self.payload())
             await interaction.followup.send(error, ephemeral=True)
             return
         self.sync()
-        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+        await interaction.response.edit_message(**await self.payload())
         await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost}, interaction)
-        if key in ("club_pack", "legacy_pack"):
+        if key in ("club_pack", "legacy_pack", "shiny_pack"):
             await fire_quest(self.user_id, {"kind": "buy_pack", "n": qty}, interaction)
 
     async def open_stored(self, interaction: discord.Interaction, key: str):
@@ -3542,7 +3716,7 @@ class ShopView(discord.ui.View):
             self.inventory = get_inventory(player.extra_data)
         if missing:
             self.sync()
-            await interaction.response.edit_message(embed=self.make_embed(), view=self)
+            await interaction.response.edit_message(**await self.payload())
             await interaction.followup.send("You don't have one of those to open.", ephemeral=True)
             return
 
@@ -3554,6 +3728,17 @@ class ShopView(discord.ui.View):
                 if refund:
                     footer += f" • Refunded {refund} for duplicates"
                 embed, file = pack_embed("Club pack opened!", lines, featured, data_bytes, footer)
+            elif key == "shiny_pack":
+                club, data_bytes, is_new = await roll_shiny_pack(player)
+                ext = os.path.splitext(club.image.name)[1] or ".png"
+                filename = f"club{ext}"
+                embed = discord.Embed(
+                    title="Shiny pack opened!",
+                    description=f"{TIER_EMOJI['shiny']} **{club.name}** {'(New)' if is_new else '(Duplicate)'}",
+                )
+                embed.set_image(url=f"attachment://{filename}")
+                embed.set_footer(text="From your inventory")
+                file = discord.File(io.BytesIO(data_bytes), filename=filename)
             else:
                 club, data_bytes, is_new = await roll_legacy_pack(player)
                 ext = os.path.splitext(club.image.name)[1] or ".png"
@@ -3577,14 +3762,15 @@ class ShopView(discord.ui.View):
                 await player.asave(update_fields=["extra_data"])
                 self.inventory = get_inventory(player.extra_data)
             self.sync()
-            await interaction.edit_original_response(embed=self.make_embed(), view=self)
+            await interaction.edit_original_response(**await self.payload())
             await interaction.followup.send("Something went wrong opening that pack, so it's back in your inventory.", ephemeral=True)
             return
 
         self.money = player.money
         self.sync()
-        await interaction.edit_original_response(embed=self.make_embed(), view=self)
+        await interaction.edit_original_response(**await self.payload())
         await interaction.followup.send(content=interaction.user.mention, embed=embed, file=file, ephemeral=False)
+        await fire_quest(self.user_id, {"kind": "pack_open"}, interaction)
 
     @discord.ui.button(label="Open a club pack", emoji="📦", style=discord.ButtonStyle.primary, row=2)
     async def open_club(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3593,6 +3779,10 @@ class ShopView(discord.ui.View):
     @discord.ui.button(label="Open a legacy pack", emoji="⭐", style=discord.ButtonStyle.primary, row=2)
     async def open_legacy(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.open_stored(interaction, "legacy_pack")
+
+    @discord.ui.button(label="Open a shiny pack", emoji="💎", style=discord.ButtonStyle.primary, row=2)
+    async def open_shiny(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.open_stored(interaction, "shiny_pack")
 
 
 class RerollView(discord.ui.View):
@@ -4785,10 +4975,18 @@ class Scudettini(commands.GroupCog, name="earn-coins"):
             previous = data.get(STREAK_KEY, 0)
             if not isinstance(previous, int):
                 previous = 0
+            revived = False
             if last is not None and now - last < STREAK_GRACE:
                 streak = previous + 1
             else:
                 streak = 1
+                inventory = get_inventory(data)
+                if last is not None and previous >= 2 and inventory.get("streak_revive"):
+                    # the token saves the streak however long you were away: the missed days just don't count
+                    inventory["streak_revive"] -= 1
+                    data[INVENTORY_KEY] = inventory
+                    streak = previous + 1
+                    revived = True
 
             bonus = streak + WEEK_BONUS * (streak // 7)
             reward = random.randint(DAILY_MIN, DAILY_MAX) + bonus
@@ -4799,10 +4997,16 @@ class Scudettini(commands.GroupCog, name="earn-coins"):
             await player.asave(update_fields=["extra_data"])
             await player.add_money(reward)
 
-        await interaction.response.send_message(
+        text = (
             f"You claimed {reward} {settings.currency_name}!\n"
             f"You are currently on a streak of {streak}! (+{bonus} {settings.currency_name}!)"
         )
+        if revived:
+            text += (
+                f"\n🔥 You missed a day, but your **Streak revive token** saved your **{streak - 1}-day** streak "
+                f"(the token is now used up). You can buy another in /{CLUB_GROUP} shop."
+            )
+        await interaction.response.send_message(text)
         await fire_quest(interaction.user.id, {"kind": "daily", "streak": streak}, interaction)
 
 
@@ -5184,13 +5388,18 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
     @app_commands.command(name="shop")
     async def shop(self, interaction: discord.Interaction):
-        """Buy packs, quest rerolls and the Penalty pass, and open the packs you have stored."""
+        """Buy packs, spotlight clubs, tokens, logo fragments and the Penalty pass, and open your stored packs."""
         if not settings.currency_name:
             await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
             return
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-        view = ShopView(interaction.user.id, player.money, player.extra_data)
-        await interaction.response.send_message(embed=view.make_embed(), view=view, ephemeral=True)
+        try:
+            spotlights = await load_spotlights()
+        except Exception:
+            log.exception("Could not load the spotlight clubs")
+            spotlights = []
+        view = ShopView(interaction.user.id, player.money, player.extra_data, spotlights)
+        await interaction.response.send_message(embed=view.make_embed(), view=view)
         view.origin = interaction
 
     @app_commands.command(name="pack-daily")
@@ -5305,126 +5514,6 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         view.message = await interaction.followup.send(
             embed=embed, file=discord.File(io.BytesIO(image), filename=filename), view=view, wait=True
         )
-
-    @app_commands.command(name="pack")
-    async def pack(self, interaction: discord.Interaction):
-        """Buy a club pack with random clubs."""
-        if not settings.currency_name:
-            await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
-            return
-
-        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-        if player.money < PACK_PRICE:
-            await interaction.response.send_message(
-                f"A club pack costs {PACK_PRICE} {settings.currency_name}. You have {player.money}.",
-                ephemeral=True,
-            )
-            return
-
-        rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
-        if not rows:
-            await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
-            return
-
-        await interaction.response.defer()
-        try:
-            await player.remove_money(PACK_PRICE)
-        except ValueError:
-            await interaction.followup.send(f"You need {PACK_PRICE} {settings.currency_name} for a club pack.")
-            return
-
-        try:
-            ids = [row[0] for row in rows]
-            weights = [PACK_LEGACY_WEIGHT if row[1] else 1.0 for row in rows]
-            chosen_ids = weighted_sample(ids, weights, PACK_SIZE)
-            found = {club.id: club async for club in Club.objects.filter(id__in=chosen_ids)}
-            clubs = [found[club_id] for club_id in chosen_ids]
-
-            featured = next((club for club in clubs if club.is_legacy), clubs[0])
-            data = await asyncio.to_thread(read_image, featured)
-
-            lines = []
-            duplicates = 0
-            for club in clubs:
-                star = f"{LEGACY_MARK} " if club.is_legacy else ""
-                if await record_find(player, club):
-                    lines.append(f"{star}**{club.name}** (New)")
-                else:
-                    duplicates += 1
-                    lines.append(f"{star}**{club.name}** (Duplicate)")
-
-            refund = duplicates * DUPLICATE_REFUND
-            if refund:
-                await player.add_money(refund)
-        except Exception:
-            log.exception("Club pack failed")
-            await player.add_money(PACK_PRICE)
-            await interaction.followup.send("Something went wrong opening your pack, so you were refunded.")
-            return
-
-        ext = os.path.splitext(featured.image.name)[1] or ".png"
-        filename = f"club{ext}"
-        embed = discord.Embed(title="Club pack opened!", description="\n".join(lines))
-        embed.set_image(url=f"attachment://{filename}")
-        footer = f"Pictured: {featured.name} • Spent {PACK_PRICE} {settings.currency_name}"
-        if refund:
-            footer += f" • Refunded {refund} for duplicates"
-        footer += f" • Balance: {player.money}"
-        embed.set_footer(text=footer)
-        await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename=filename))
-        await fire_quest(interaction.user.id, {"kind": "buy_pack", "n": 1}, interaction)
-
-    @app_commands.command(name="pack-legacy")
-    async def legacypack(self, interaction: discord.Interaction):
-        """Buy a legacy pack with one random legacy club."""
-        if not settings.currency_name:
-            await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
-            return
-
-        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-        if player.money < LEGACY_PACK_PRICE:
-            await interaction.response.send_message(
-                f"A legacy pack costs {LEGACY_PACK_PRICE} {settings.currency_name}. You have {player.money}.",
-                ephemeral=True,
-            )
-            return
-
-        ids = [
-            club_id
-            async for club_id in Club.objects.filter(enabled=True, is_legacy=True).values_list("id", flat=True)
-        ]
-        if not ids:
-            await interaction.response.send_message("There are no legacy clubs yet.", ephemeral=True)
-            return
-
-        await interaction.response.defer()
-        try:
-            await player.remove_money(LEGACY_PACK_PRICE)
-        except ValueError:
-            await interaction.followup.send(f"You need {LEGACY_PACK_PRICE} {settings.currency_name} for a legacy pack.")
-            return
-
-        try:
-            club = await Club.objects.aget(id=random.choice(ids))
-            data = await asyncio.to_thread(read_image, club)
-            is_new = await record_find(player, club)
-        except Exception:
-            log.exception("Legacy pack failed")
-            await player.add_money(LEGACY_PACK_PRICE)
-            await interaction.followup.send("Something went wrong opening your pack, so you were refunded.")
-            return
-
-        ext = os.path.splitext(club.image.name)[1] or ".png"
-        filename = f"club{ext}"
-        status = "(New)" if is_new else "(Duplicate)"
-        embed = discord.Embed(
-            title="Legacy pack opened!",
-            description=f"{LEGACY_MARK} **{club.name}** {status}",
-        )
-        embed.set_image(url=f"attachment://{filename}")
-        embed.set_footer(text=f"Spent {LEGACY_PACK_PRICE} {settings.currency_name} • Balance: {player.money}")
-        await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename=filename))
-        await fire_quest(interaction.user.id, {"kind": "buy_pack", "n": 1}, interaction)
 
     @app_commands.command(name="leaderboard")
     async def leaderboard(self, interaction: discord.Interaction):
