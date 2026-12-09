@@ -84,6 +84,7 @@ PENALTY_WIN_GOALS = 3  # goals needed to win /penalty bot
 PENALTY_LONG_KICKS = 10  # kicks in a long /penalty bot game (long: true)
 PENALTY_LONG_WIN_GOALS = 7  # goals needed to win a long /penalty bot game
 PENALTY_LONG_PACK = 5  # clubs in the pack for winning a long /penalty bot game
+PENALTY_PASS_LONG_WIN_GOALS = 6  # Penalty pass: goals needed to win a long /penalty bot game (instead of PENALTY_LONG_WIN_GOALS)
 PENALTY_WINDOW = timedelta(minutes=20)  # tries in /penalty bot, long and endless refill this long after the first one is used
 PENALTY_WINDOW_KEY = "catchcoins_penalty_window"
 PENALTY_TRIES = {"bot": (2, 3), "long": (1, 2), "endless": (1, 2)}  # tries per window: (normal, with the Penalty pass)
@@ -344,6 +345,7 @@ SHOP_ITEMS = {
             "3 /penalty bot tries every 20 minutes (instead of 2)",
             "2 long /penalty bot games every 20 minutes (instead of 1)",
             "2 /penalty endless tries every 20 minutes (instead of 1)",
+            f"Long /penalty bot games: score {PENALTY_PASS_LONG_WIN_GOALS} to win (instead of {PENALTY_LONG_WIN_GOALS})",
             f"+{PENALTY_PASS_COINS} coins for every win in /penalty bot, friend and endless",
             "Panenka chance of 1 in 18 (instead of 1 in 20)",
             "Lucky club in /penalty freeplay: 1 in 30 per goal (instead of 1 in 50)",
@@ -3427,7 +3429,7 @@ class BotPenaltyView(ShootView):
         super().__init__(user, passed=passed)
         self.long = long
         self.kicks = PENALTY_LONG_KICKS if long else PENALTY_KICKS
-        self.win_goals = PENALTY_LONG_WIN_GOALS if long else PENALTY_WIN_GOALS
+        self.win_goals = (PENALTY_PASS_LONG_WIN_GOALS if passed else PENALTY_LONG_WIN_GOALS) if long else PENALTY_WIN_GOALS
         self.pack_size = PENALTY_LONG_PACK if long else PENALTY_BOT_PACK
         self.tries = tries  # the "tries left" line
         self.results: list[bool] = []
