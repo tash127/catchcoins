@@ -81,6 +81,12 @@ PENALTY_KEY = "catchcoins_penalty_ready"  # saved per mode, e.g. catchcoins_pena
 ENDLESS_BEST_KEY = "catchcoins_endless_best"
 PENALTY_KICKS = 5  # kicks each in /penalty bot and /penalty friend
 PENALTY_WIN_GOALS = 3  # goals needed to win /penalty bot
+PENALTY_LONG_KICKS = 10  # kicks in a long /penalty bot game (long: true)
+PENALTY_LONG_WIN_GOALS = 7  # goals needed to win a long /penalty bot game
+PENALTY_LONG_PACK = 5  # clubs in the pack for winning a long /penalty bot game
+PENALTY_WINDOW = timedelta(minutes=20)  # tries in /penalty bot, long and endless refill this long after the first one is used
+PENALTY_WINDOW_KEY = "catchcoins_penalty_window"
+PENALTY_TRIES = {"bot": (2, 3), "long": (1, 2), "endless": (1, 2)}  # tries per window: (normal, with the Penalty pass)
 FREEPLAY_PACK_CHANCE = 1 / 50  # /penalty freeplay: chance per goal of a lucky one-club pack
 FREEPLAY_PACK_SIZE = 1  # clubs in that lucky pack
 PENALTY_BOT_COINS = 5  # coins per goal in /penalty bot (win or lose)
@@ -89,12 +95,16 @@ PENALTY_ENDLESS_COINS = 10  # coins per goal in /penalty endless
 PENALTY_ENDLESS_PACK = 3  # clubs in the pack for a long enough /penalty endless run
 PENALTY_ENDLESS_PACK_STREAK = 10  # goals in a row needed for that pack
 PENALTY_FRIEND_PACK = 3  # clubs in the pack for winning /penalty friend
+PENALTY_PASS_COINS = 5  # Penalty pass: extra coins for every win in /penalty bot, friend and endless
+PENALTY_PASS_PANENKA = 1 / 18  # Penalty pass: Panenka chance per kick (instead of PANENKA_CHANCE)
+FREEPLAY_PACK_CHANCE_PASS = 1 / 30  # Penalty pass: lucky club chance per goal in /penalty freeplay
 PENALTY_MIN_BET = 100  # the smallest bet in /penalty friend (each player puts in the same amount)
 PENALTY_BET_MAX = 1_000_000  # the biggest bet a player can type in. The winner takes both stakes.
 QSTATS_KEY = "catchcoins_progress"  # lifetime counters used to unlock frames (bot wins, best streak, ...)
 FRAME_HOT_STREAK = 20  # endless streak that unlocks the Hot streak frame
 FRAME_PITCH_WINS = 25  # /penalty bot wins that unlock the Pitch frame
 FRAME_MIDNIGHT_STREAK = 30  # daily streak that unlocks the Midnight frame
+FRAME_PUZZLE_WINS = 25  # daily puzzles you must win to unlock the Puzzle master frame
 STATS_KEY = "catchcoins_penalty_stats"  # wins and games for /penalty bot and /penalty friend
 PENALTY_PICK_TIME = 20  # seconds each player has to pick a direction in /penalty friend
 PENALTY_IDLE_TIME = 60  # seconds before a solo shootout is abandoned
@@ -254,6 +264,7 @@ FRAMES = {
     "hattrick": "Hat-trick (catch all 3 clubs in a triple round)",
     "collector_silver": "Collector silver (own half of all clubs)",
     "collector_gold": "Collector gold (own every club)",
+    "puzzlemaster": f"Puzzle master (win {FRAME_PUZZLE_WINS} daily puzzles)",
 }
 # frame -> what you must own. A tier frame needs a copy of that tier; "legacy" needs any legacy club.
 FRAME_UNLOCKS = {
@@ -280,6 +291,20 @@ DAILY_PACK_KEY = "catchcoins_daily_pack"
 DAILY_PACK_COOLDOWN = timedelta(hours=24)
 DAILY_PACK_SIZE = 3  # clubs in /club pack-daily
 SHOP_BULK = (1, 5, 10)  # the "Buy x1 / x5 / x10" buttons in /club shop
+PENALTY_PASS_PRICE = 3000  # price of the Penalty pass in /club shop (bought once, kept for good)
+
+PUZZLE_KEY = "catchcoins_puzzle"
+PUZZLE_COOLDOWN = timedelta(hours=24)  # a new puzzle every 24 hours, counted from when you first open it (like /club pack-daily)
+PUZZLE_GRID = 4  # the logo is cut into GRID x GRID squares (4 x 4 = 16)
+PUZZLE_REVEAL = (1, 2, 5)  # squares shown on try 1, try 2 and try 3
+PUZZLE_TRIES = len(PUZZLE_REVEAL)  # tries per puzzle (3)
+PUZZLE_REWARDS = (100, 50, 20)  # coins for winning on try 1, 2 and 3 (you also get the club)
+PUZZLE_LOSS_COINS = 10  # coins you get for losing (no club)
+PUZZLE_MIN_FILL = 0.06  # a square needs at least this share of logo in it before it can be revealed
+PUZZLE_FIRST_FILL = 0.25  # the very first square shown is picked from squares at least this full (if there are any)
+PUZZLE_SIZE = 720  # width and height of the puzzle picture
+PUZZLE_PAD = 40  # empty space round the logo in the puzzle picture
+PUZZLE_BG = (92, 96, 108)  # background colour of the puzzle picture
 
 QUESTS_KEY = "catchcoins_quests"
 QUEST_REWARDS = {"easy": 100, "medium": 250, "hard": 500}  # coins per finished quest
@@ -308,6 +333,21 @@ SHOP_ITEMS = {
         "emoji": "🔄",
         "price": QUEST_REROLL_PRICE,
         "info": f"swap one unfinished quest in /club quests (max {QUEST_REROLL_LIMIT} a week)",
+    },
+    "penalty_pass": {
+        "name": "Penalty pass",
+        "emoji": "🎟️",
+        "price": PENALTY_PASS_PRICE,
+        "info": "Yours forever: more /penalty tries, +5 coins per win, better Panenka and lucky odds",
+        "once": True,
+        "details": [
+            "3 /penalty bot tries every 20 minutes (instead of 2)",
+            "2 long /penalty bot games every 20 minutes (instead of 1)",
+            "2 /penalty endless tries every 20 minutes (instead of 1)",
+            f"+{PENALTY_PASS_COINS} coins for every win in /penalty bot, friend and endless",
+            "Panenka chance of 1 in 18 (instead of 1 in 20)",
+            "Lucky club in /penalty freeplay: 1 in 30 per goal (instead of 1 in 50)",
+        ],
     },
 }
 
@@ -480,6 +520,61 @@ def with_penalty_cooldown(extra_data, mode: str) -> dict:
 
 def cooldown_text(ready, mode: str) -> str:
     return f"You can play /penalty {mode} again <t:{int(ready.timestamp())}:R>."
+
+
+def has_pass(extra_data) -> bool:
+    """Does this player own the Penalty pass (bought once in /club shop)?"""
+    raw = (extra_data or {}).get(INVENTORY_KEY)
+    return isinstance(raw, dict) and isinstance(raw.get("penalty_pass"), int) and raw["penalty_pass"] > 0
+
+
+def penalty_window(extra_data, bucket: str):
+    """(tries used, when this 20 minute window started) for /penalty bot ("bot"), long ("long") or endless. start is None when no window is running."""
+    raw = (extra_data or {}).get(PENALTY_WINDOW_KEY)
+    entry = raw.get(bucket) if isinstance(raw, dict) else None
+    used, start = 0, None
+    if isinstance(entry, dict):
+        try:
+            start = datetime.fromisoformat(entry["start"])
+            used = max(0, int(entry.get("used", 0)))
+        except (KeyError, ValueError, TypeError):
+            start, used = None, 0
+    elif bucket in ("bot", "endless"):  # carry over a cooldown that was running from before this update
+        ready = penalty_wait(extra_data, bucket)
+        if ready:
+            start, used = ready - PENALTY_COOLDOWN, 1
+    if start is None or timezone.now() >= start + PENALTY_WINDOW:
+        return 0, None
+    return used, start
+
+
+def penalty_tries(extra_data, bucket: str):
+    """(tries left, tries per window, when they refill or None)."""
+    normal, passed = PENALTY_TRIES[bucket]
+    limit = passed if has_pass(extra_data) else normal
+    used, start = penalty_window(extra_data, bucket)
+    refill = start + PENALTY_WINDOW if start is not None else None
+    return max(0, limit - used), limit, refill
+
+
+def with_penalty_try(extra_data, bucket: str) -> dict:
+    """Use up one try (this starts the 20 minute window if none is running)."""
+    used, start = penalty_window(extra_data, bucket)
+    if start is None:
+        start, used = timezone.now(), 0
+    data = dict(extra_data or {})
+    windows = dict(data.get(PENALTY_WINDOW_KEY) or {}) if isinstance(data.get(PENALTY_WINDOW_KEY), dict) else {}
+    windows[bucket] = {"start": start.isoformat(), "used": used + 1}
+    data[PENALTY_WINDOW_KEY] = windows
+    return data
+
+
+def tries_line(extra_data, bucket: str) -> str:
+    left, limit, refill = penalty_tries(extra_data, bucket)
+    text = f"🎟️ Tries left: **{left}/{limit}**"
+    if refill is not None:
+        text += f" • refills <t:{int(refill.timestamp())}:R>"
+    return text
 
 
 def penalty_record(extra_data) -> tuple[int, int]:
@@ -988,7 +1083,7 @@ def flame_outline(box, radius: int, base: float, amp: float, seed: float = 0.0):
 
 
 def draw_special_frame(canvas, box, style: str, radius: int = 28):
-    """The unlockable frames: Quest Master, Hot streak, Pitch, Midnight, Rose gold, Hat-trick and Collector."""
+    """The unlockable frames: Quest Master, Hot streak, Pitch, Midnight, Rose gold, Hat-trick, Puzzle master and Collector."""
     x0, y0, x1, y1 = box
     if style == "questmaster":
         gold = ImageOps.colorize(diagonal(canvas.size), black=(150, 100, 14), white=(255, 232, 140))
@@ -1072,6 +1167,37 @@ def draw_special_frame(canvas, box, style: str, radius: int = 28):
             draw_star(pen, cx, cy, 24 if index == 1 else 19, (255, 215, 80))
         for cx, cy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
             draw_star(pen, cx, cy, 14, (255, 215, 80))
+    elif style == "puzzlemaster":
+        piece = 44
+        palette = ((70, 130, 240), (60, 190, 170), (250, 190, 60), (240, 100, 120))
+        board = Image.new("RGB", canvas.size)
+        pen = ImageDraw.Draw(board)
+        for i in range(canvas.size[0] // piece + 2):
+            for j in range(canvas.size[1] // piece + 2):
+                pen.rectangle([i * piece, j * piece, i * piece + piece, j * piece + piece], fill=palette[(i + 2 * j) % 4])
+        frame_ring(canvas, box, 24, 24, (20, 24, 50), radius, blur=2)
+        frame_ring(canvas, box, 22, 20, board, radius)
+        frame_ring(canvas, box, 3, 3, (255, 255, 255), radius)
+        frame_ring(canvas, box, 1, 2, (20, 24, 50), radius)
+        pen = ImageDraw.Draw(canvas)
+        # jigsaw knobs sticking out of the frame and sockets cut into it, alternating along every side
+        span = 88
+        for index in range(max(2, int((x1 - x0) / span))):
+            cx = x0 + (index + 0.5) * (x1 - x0) / max(2, int((x1 - x0) / span))
+            for cy, sign in ((y0 - 22, -1), (y1 + 22, 1)):
+                colour = palette[(index + (0 if sign < 0 else 2)) % 4]
+                if index % 2 == 0:
+                    pen.ellipse([cx - 10, cy + sign * 6 - 10, cx + 10, cy + sign * 6 + 10], fill=colour, outline=(20, 24, 50), width=2)
+                else:
+                    pen.ellipse([cx - 8, cy + sign * 14 - 8, cx + 8, cy + sign * 14 + 8], fill=(20, 24, 50))
+        for index in range(max(2, int((y1 - y0) / span))):
+            cy = y0 + (index + 0.5) * (y1 - y0) / max(2, int((y1 - y0) / span))
+            for cx, sign in ((x0 - 22, -1), (x1 + 22, 1)):
+                colour = palette[(index + (1 if sign < 0 else 3)) % 4]
+                if index % 2 == 1:
+                    pen.ellipse([cx + sign * 6 - 10, cy - 10, cx + sign * 6 + 10, cy + 10], fill=colour, outline=(20, 24, 50), width=2)
+                else:
+                    pen.ellipse([cx + sign * 14 - 8, cy - 8, cx + sign * 14 + 8, cy + 8], fill=(20, 24, 50))
     elif style in ("collector_silver", "collector_gold"):
         if style == "collector_gold":
             metal = ImageOps.colorize(diagonal(canvas.size), black=(160, 108, 16), white=(255, 240, 160))
@@ -1127,6 +1253,10 @@ async def frame_lock_reason(player: Player, key: str) -> str | None:
         return f"reach a {FRAME_MIDNIGHT_STREAK}-day streak with /earn-coins daily"
     if key == "hattrick":
         return None if stats.get("hattrick") else "catch all 3 clubs in a triple round"
+    if key == "puzzlemaster":
+        if int(stats.get("puzzle_wins", 0) or 0) >= FRAME_PUZZLE_WINS:
+            return None
+        return f"win {FRAME_PUZZLE_WINS} daily puzzles with /{CLUB_GROUP} puzzle"
     if key in OWNERSHIP_FRAMES:
         rows = [(row[0], row[1]) async for row in Club.objects.filter(enabled=True).values_list("id", "family_id")]
         owned = {
@@ -1445,7 +1575,11 @@ def _build_quest_pool():
     _quest("legacy2", "easy", "legacy", "Catch {target} legacy clubs", 2, _event("catch", lambda e, q: e["legacy"]))
     _quest("daily3", "easy", "daily", "Claim /earn-coins daily {target} times", 3, _event("daily"))
     _quest("buy2", "easy", "buy", "Buy {target} club packs", 2, _event("buy_pack", amount=lambda e, q: e["n"]))
-    _quest("winbot1", "easy", "botwin", "Win a game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]))
+    _quest("playbot5", "easy", "botwin", "Play {target} games of /penalty bot", 5, _event("penalty", lambda e, q: e["mode"] == "bot" and e["completed"]))
+    _quest("winlong1", "easy", "longwin", "Win a long game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
+    _quest("puzzle1", "easy", "puzzle", "Win a daily puzzle with /club puzzle", 1, _event("puzzle", lambda e, q: e["win"]))
+    # Old win-a-bot-game quests: no longer handed out, but kept so quests players already have still work.
+    _quest("winbot1", "easy", "botwin", "Win a game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]), hidden=True)
     _quest("winfriend1", "easy", "friendwin", "Win a game of /penalty friend", 1, _event("penalty", lambda e, q: e["mode"] == "friend" and e["win"]))
     _quest("freeplay5", "easy", "freeplay", "Play {target} games of /penalty freeplay", 5, _event("penalty", lambda e, q: e["mode"] == "freeplay" and e["completed"]))
     _quest("shiny2", "easy", "shiny", "Catch {target} shiny clubs", 2, _event("catch", shiny))
@@ -1486,7 +1620,10 @@ def _build_quest_pool():
     _quest("shiny5", "medium", "shiny", "Catch {target} shiny clubs", 5, _event("catch", shiny), luck=True)
     _quest("rankup_shiny", "medium", "rankup", "Rank up a club to shiny", 1, _event("rankup", lambda e, q: e["tier"] == "shiny"))
     _quest("prismatic1", "medium", "prismatic", "Catch a prismatic club", 1, _event("catch", lambda e, q: e["tier"] == "prismatic"), luck=True)
-    _quest("winbot3", "medium", "botwin", "Win {target} games of /penalty bot", 3, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]))
+    _quest("winbot10m", "medium", "botwin", "Win {target} games of /penalty bot", 10, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]))
+    _quest("winlong5", "medium", "longwin", "Win {target} long games of /penalty bot", 5, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
+    _quest("puzzle3", "medium", "puzzle", "Win {target} daily puzzles with /club puzzle", 3, _event("puzzle", lambda e, q: e["win"]))
+    _quest("winbot3", "medium", "botwin", "Win {target} games of /penalty bot", 3, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]), hidden=True)
     _quest("freeplaywin10", "medium", "freeplay", "Win {target} games of /penalty freeplay", 10, _event("penalty", lambda e, q: e["mode"] == "freeplay" and e["win"]))
     _quest("winfriend3", "medium", "friendwin", "Win {target} games of /penalty friend", 3, _event("penalty", lambda e, q: e["mode"] == "friend" and e["win"]))
     _quest("endless10", "medium", "endless", "Score {target} in a row in /penalty endless", 10, _streak)
@@ -1508,13 +1645,23 @@ def _build_quest_pool():
     _quest("catch100", "hard", "catch", "Catch {target} clubs", 100, _event("catch"))
     _quest("hard25", "hard", "hardmode", "Catch {target} clubs in /guesstheclubhard", 25, _event("catch", lambda e, q: e["hard"]))
     for name in FAMILY_QUEST_GROUPS:
+        amount = 25 if name == "Other" else 20
         _quest(
-            f"fam20_{name.lower()}", "hard", "family", "Catch {target} clubs from {family}", 20,
+            f"fam{amount}_{name.lower()}", "hard", "family", "Catch {target} clubs from {family}", amount,
             _event("catch", lambda e, q, name=name: e["family"] == name), family=name,
         )
+    # The old "20 from other clubs" quest: no longer handed out, but kept so quests players already have still work.
+    _quest(
+        "fam20_other", "hard", "family", "Catch {target} clubs from {family}", 20,
+        _event("catch", lambda e, q: e["family"] == "Other"), family="Other", hidden=True,
+    )
     _quest("prismatic2", "hard", "prismatic", "Catch {target} prismatic clubs", 2, _event("catch", lambda e, q: e["tier"] == "prismatic"), luck=True)
     _quest("shiny10", "hard", "shiny", "Catch {target} shiny clubs", 10, _event("catch", shiny), luck=True)
-    _quest("winbot10", "hard", "botwin", "Win {target} games of /penalty bot", 10, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]))
+    _quest("winbot25", "hard", "botwin", "Win {target} games of /penalty bot", 25, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]))
+    _quest("winlong15", "hard", "longwin", "Win {target} long games of /penalty bot", 15, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
+    _quest("perfect_long", "hard", "longperfect", "Score all 10 kicks in a long /penalty bot game", 1, _event("penalty", lambda e, q: e["perfect_long"]))
+    _quest("puzzle5", "hard", "puzzle", "Win {target} daily puzzles with /club puzzle", 5, _event("puzzle", lambda e, q: e["win"]))
+    _quest("winbot10", "hard", "botwin", "Win {target} games of /penalty bot", 10, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]), hidden=True)
     _quest("winfriend5", "hard", "friendwin", "Win {target} games of /penalty friend", 5, _event("penalty", lambda e, q: e["mode"] == "friend" and e["win"]))
     _quest("endless15", "hard", "endless", "Score {target} in a row in /penalty endless", 15, _streak)
     _quest("freeplaywin25", "hard", "freeplay", "Win {target} games of /penalty freeplay", 25, _event("penalty", lambda e, q: e["mode"] == "freeplay" and e["win"]))
@@ -1718,6 +1865,9 @@ def update_stats(stats: dict, ev: dict) -> bool:
     if kind == "penalty" and ev["mode"] == "bot" and ev["win"]:
         stats["bot_wins"] = int(stats.get("bot_wins", 0) or 0) + 1
         return True
+    if kind == "puzzle" and ev["win"]:
+        stats["puzzle_wins"] = int(stats.get("puzzle_wins", 0) or 0) + 1
+        return True
     if kind == "round" and ev["size"] == 3 and ev["caught"] == 3 and not stats.get("hattrick"):
         stats["hattrick"] = True
         return True
@@ -1728,24 +1878,168 @@ def update_stats(stats: dict, ev: dict) -> bool:
     return False
 
 
-async def fire_quest(user_id: int, ev: dict):
-    """Tell the quest system that something happened. Never raises, so it can't break a game."""
+TRACKED_FRAMES = (
+    "shiny", "legacy", "prismatic", "cosmic", "questmaster", "hotstreak", "pitch", "midnight",
+    "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster",
+)  # frames that get a "frame unlocked" pop-up
+OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle"}  # events after which you may own new clubs
+POPUP_TIER_COLOR = {"easy": GREEN, "medium": ORANGE, "hard": RED}
+
+
+async def newly_unlocked_frames(player: Player, stats: dict, ev: dict, notify: bool) -> list[str]:
+    """Frames the player has unlocked since the last check. The first check only records what is already unlocked (no pop-ups).
+
+    Without a live interaction to answer (notify is False) nothing is marked as seen, so it is announced at the next chance.
+    """
+    seen = stats.get("frames_seen")
+    first = not isinstance(seen, list)
+    seen_set = set() if first else set(seen)
+    if not first and not notify:
+        return []
+    unlocked = []
+    for key in TRACKED_FRAMES:
+        if key in seen_set:
+            continue
+        ownership = key in FRAME_UNLOCKS or key in ("rosegold", "collector_silver", "collector_gold")
+        if ownership and not first and ev["kind"] not in OWNERSHIP_EVENTS:
+            continue
+        try:
+            reason = await frame_lock_reason(player, key)
+        except Exception:
+            log.exception("Could not check frame %s", key)
+            continue
+        if reason is None:
+            unlocked.append(key)
+    if first or unlocked:
+        stats["frames_seen"] = sorted(seen_set | set(unlocked))
+    return [] if first else unlocked
+
+
+def build_frame_preview(data: bytes | None, frame: str, theme: dict) -> bytes:
+    """A small picture of one club wearing a frame (for the 'frame unlocked' pop-up)."""
+    size, pad = 340, 80
+    canvas = Image.new("RGB", (size + 2 * pad, size + 2 * pad), theme["bg"])
+    draw = ImageDraw.Draw(canvas)
+    draw.rounded_rectangle([pad, pad, pad + size, pad + size], radius=28, fill=theme["slot"])
+    if data:
+        try:
+            tile = make_tile(data, (size, size), "normal", "normal")
+            canvas.paste(tile, (pad, pad), tile)
+        except Exception:
+            log.exception("Could not draw the frame preview")
+    draw_frame(canvas, (pad, pad, pad + size, pad + size), frame, 28)
+    out = io.BytesIO()
+    canvas.save(out, format="PNG")
+    return out.getvalue()
+
+
+def frame_name(key: str) -> str:
+    return FRAMES[key].split(" (")[0]
+
+
+def quest_popup_embeds(finished: list, done: int, total: int, quest_master: bool) -> list[discord.Embed]:
+    """The private 'quest complete' embeds. `finished` are the quests that were just completed."""
+    embeds = []
+    for q in finished:
+        embed = discord.Embed(
+            title=f"{QUEST_TIER_EMOJI.get(q['tier'], '🎯')} Quest complete!",
+            description=f"**{quest_title(q)}**",
+            color=POPUP_TIER_COLOR.get(q["tier"], GREEN),
+        )
+        embed.add_field(
+            name=f"{q['tier'].title()} reward",
+            value=f"**{coins_text(QUEST_REWARDS.get(q['tier'], 0))}**\nPress **Claim rewards** in /{CLUB_GROUP} quests",
+            inline=False,
+        )
+        embed.set_footer(text=f"{done} of {total} quests finished this week")
+        embeds.append(embed)
+    if finished and total and done >= total:
+        embed = discord.Embed(
+            title="👑 All quests complete!",
+            description="You finished **every** quest this week. Amazing work!",
+            color=GOLD,
+        )
+        embed.add_field(name="Bonus reward", value=f"**{coins_text(QUEST_BONUS)}** when you claim everything", inline=False)
+        if not quest_master:
+            embed.add_field(name="Quest Master frame", value="Claim them all to unlock it!", inline=False)
+        embed.set_footer(text=f"{done} of {total} quests finished this week")
+        embeds.append(embed)
+    return embeds
+
+
+async def send_popups(interaction: discord.Interaction, player_data, quests: list, frames: list, done: int, total: int, quest_master: bool):
+    """Send the private congratulation embeds. Never raises: a missing pop-up must not break a game."""
+    try:
+        embeds = quest_popup_embeds(quests, done, total, quest_master)
+        files = []
+        if frames:
+            data = None
+            try:
+                club = await Club.objects.filter(enabled=True).order_by("?").afirst()
+                if club is not None:
+                    data = await asyncio.to_thread(read_image, club)
+            except Exception:
+                log.exception("Could not pick a club for the frame preview")
+            theme = get_theme(player_data)
+            for key in frames:
+                embed = discord.Embed(
+                    title="🖼️ Frame unlocked!",
+                    description=f"You unlocked the **{frame_name(key)}** frame!\nWear it with /{CLUB_GROUP} frame.",
+                    color=GOLD,
+                )
+                try:
+                    image = await asyncio.to_thread(build_frame_preview, data, key, theme)
+                    filename = f"frame_{key}.png"
+                    embed.set_image(url=f"attachment://{filename}")
+                    files.append(discord.File(io.BytesIO(image), filename=filename))
+                except Exception:
+                    log.exception("Could not draw a frame preview")
+                embeds.append(embed)
+        if not embeds:
+            return
+        embeds = embeds[:10]
+        if interaction.response.is_done():
+            await interaction.followup.send(embeds=embeds, files=files, ephemeral=True)
+        else:
+            await interaction.response.send_message(embeds=embeds, files=files, ephemeral=True)
+    except Exception:
+        log.exception("Could not send a congratulation pop-up")
+
+
+async def fire_quest(user_id: int, ev: dict, interaction: discord.Interaction | None = None):
+    """Tell the quest system that something happened. Never raises, so it can't break a game.
+
+    With an interaction, the player also gets a private pop-up for each quest they just finished and each frame they just unlocked.
+    """
+    popup = None
     try:
         async with user_lock(user_id):
             player, _ = await Player.objects.aget_or_create(discord_id=user_id)
             state, created = await current_quests(player)
+            was_done = [q["progress"] >= q["target"] for q in state["quests"]]
             changed = apply_quest_event(state, ev) or created
             raw = (player.extra_data or {}).get(QSTATS_KEY)
             stats = dict(raw) if isinstance(raw, dict) else {}
-            if update_stats(stats, ev):
-                data = dict(player.extra_data or {})
-                data[QSTATS_KEY] = stats
-                player.extra_data = data
+            before = repr(stats)
+            update_stats(stats, ev)
+            player.extra_data = {**(player.extra_data or {}), QSTATS_KEY: stats}  # so the frame checks see the new numbers
+            frames = []
+            try:
+                frames = await newly_unlocked_frames(player, stats, ev, interaction is not None)
+            except Exception:
+                log.exception("Could not check for new frames")
+            if repr(stats) != before:
                 changed = True
             if changed:
                 await save_quests(player, state)
+            finished = [q for index, q in enumerate(state["quests"]) if q["progress"] >= q["target"] and not was_done[index]]
+            if interaction is not None and (finished or frames):
+                done = sum(1 for q in state["quests"] if q["progress"] >= q["target"])
+                popup = (dict(player.extra_data or {}), finished, frames, done, len(state["quests"]), bool(stats.get("quest_master")))
     except Exception:
         log.exception("Could not update quest progress")
+    if popup is not None:
+        await send_popups(interaction, *popup)
 
 
 def quest_title(q: dict) -> str:
@@ -1772,14 +2066,20 @@ def get_inventory(extra_data) -> dict:
 def inventory_line(extra_data) -> str:
     inventory = get_inventory(extra_data)
     parts = [
-        f"{SHOP_ITEMS[key]['emoji']} {inventory[key]} {SHOP_ITEMS[key]['name'].lower()}{'s' if inventory[key] != 1 else ''}"
+        (
+            f"{SHOP_ITEMS[key]['emoji']} {SHOP_ITEMS[key]['name']}"
+            if SHOP_ITEMS[key].get("once")
+            else f"{SHOP_ITEMS[key]['emoji']} {inventory[key]} {SHOP_ITEMS[key]['name'].lower()}{'s' if inventory[key] != 1 else ''}"
+        )
         for key in SHOP_ITEMS
         if inventory.get(key)
     ]
     return "🎒 Inventory: " + ", ".join(parts) if parts else ""
 
 
-async def claim_quests(user_id: int) -> str:
+async def claim_quests(user_id: int):
+    """Claim the finished quests. Returns (message, frame keys unlocked just now, extra data for drawing the pop-up)."""
+    unlocked: list[str] = []
     async with user_lock(user_id):
         player, _ = await Player.objects.aget_or_create(discord_id=user_id)
         state, created = await current_quests(player)
@@ -1798,7 +2098,7 @@ async def claim_quests(user_id: int) -> str:
         if not done and not bonus:
             if created:
                 await save_quests(player, state)
-            return "You have no finished quests to claim yet."
+            return "You have no finished quests to claim yet.", [], None
         first_clear = False
         if bonus:
             raw = (player.extra_data or {}).get(QSTATS_KEY)
@@ -1806,6 +2106,9 @@ async def claim_quests(user_id: int) -> str:
             if not stats.get("quest_master"):
                 stats["quest_master"] = True
                 first_clear = True
+                unlocked.append("questmaster")
+                if isinstance(stats.get("frames_seen"), list) and "questmaster" not in stats["frames_seen"]:
+                    stats["frames_seen"] = sorted(stats["frames_seen"] + ["questmaster"])
                 data = dict(player.extra_data or {})
                 data[QSTATS_KEY] = stats
                 player.extra_data = data
@@ -1817,7 +2120,7 @@ async def claim_quests(user_id: int) -> str:
         text += f"\n🎉 That includes the {coins_text(QUEST_BONUS)} bonus for finishing all of this week's quests!"
     if first_clear:
         text += f"\n🖼️ You unlocked the **Quest Master** frame! Wear it with /{CLUB_GROUP} frame."
-    return text
+    return text, unlocked, dict(player.extra_data or {})
 
 
 async def reroll_quest(user_id: int, index: int) -> str:
@@ -1864,14 +2167,18 @@ async def reroll_quest(user_id: int, index: int) -> str:
     return f"🔄 Rerolled! Your new quest: **{quest_title(quests[index])}**"
 
 
-def penalty_event(mode: str, results, win: bool, dirs, panenkas: int, completed: bool, streak: int = 0) -> dict:
+def penalty_event(
+    mode: str, results, win: bool, dirs, panenkas: int, completed: bool, streak: int = 0, long: bool = False
+) -> dict:
     results = list(results)
     return {
         "kind": "penalty",
         "mode": mode,
+        "long": long,
         "win": bool(win),
         "completed": completed,
         "perfect": len(results) >= PENALTY_KICKS and all(results[:PENALTY_KICKS]),
+        "perfect_long": long and len(results) >= PENALTY_LONG_KICKS and all(results),
         "first_missed": bool(results) and not results[0],
         "dirs": sorted(dirs),
         "panenkas": panenkas,
@@ -2081,6 +2388,7 @@ class AnswerModal(discord.ui.Modal, title="Which club is this?"):
             await fire_quest(
                 user.id,
                 catch_event(quiz.club, quiz.tier, is_new, quiz.hard, answer_seconds(interaction, quiz.message)),
+                interaction,
             )
         else:
             quiz.wrong_users.add(user.id)
@@ -2235,8 +2543,8 @@ class TwinAnswerModal(discord.ui.Modal):
             await interaction.followup.send(text)
             await quiz.after_solve(index)
             quiz.catches[user.id] = quiz.catches.get(user.id, 0) + 1
-            await fire_quest(user.id, catch_event(club, tier, is_new, False, answer_seconds(interaction, quiz.message)))
-            await fire_quest(user.id, {"kind": "round", "size": len(quiz.clubs), "caught": quiz.catches[user.id]})
+            await fire_quest(user.id, catch_event(club, tier, is_new, False, answer_seconds(interaction, quiz.message)), interaction)
+            await fire_quest(user.id, {"kind": "round", "size": len(quiz.clubs), "caught": quiz.catches[user.id]}, interaction)
         else:
             quiz.wrong_users[index].add(user.id)
             others = [
@@ -2627,7 +2935,6 @@ class RankupView(discord.ui.View):
         club = row.club
         emoji = TIER_EMOJI[tier]
         await interaction.edit_original_response(content=f"Ranked up! {emoji}", view=None)
-        await fire_quest(self.user_id, {"kind": "rankup", "tier": tier})
 
         marks = f"{LEGACY_MARK} " if club.is_legacy else ""
         used = f"{PRISMATIC_COST} shiny copies" if tier == "prismatic" else f"{RANKUP_COST} normal copies"
@@ -2653,6 +2960,7 @@ class RankupView(discord.ui.View):
             await interaction.followup.send(embed=embed, file=file)
         else:
             await interaction.followup.send(embed=embed)
+        await fire_quest(self.user_id, {"kind": "rankup", "tier": tier}, interaction)
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
     async def cancel_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2747,9 +3055,13 @@ class ShopView(discord.ui.View):
         item = SHOP_ITEMS[self.selected]
         for option in self.item_select.options:
             option.default = option.value == self.selected
+        owned = bool(item.get("once")) and bool(self.inventory.get(self.selected))
         for button, qty in zip(self.buy_buttons, SHOP_BULK):
             button.label = f"Buy x{qty} ({item['price'] * qty})"
             button.disabled = self.money < item["price"] * qty
+            if item.get("once"):  # something you can only have once: a single Buy button
+                button.disabled = owned or qty != 1 or self.money < item["price"]
+                button.label = "✅ Owned" if owned else (f"Buy ({item['price']})" if qty == 1 else f"Buy x{qty}")
         club_packs = self.inventory.get("club_pack", 0)
         legacy_packs = self.inventory.get("legacy_pack", 0)
         self.open_club.label = f"Open a club pack ({club_packs})"
@@ -2761,7 +3073,11 @@ class ShopView(discord.ui.View):
         lines = []
         for key, item in SHOP_ITEMS.items():
             pointer = "▶ " if key == self.selected else ""
-            lines.append(f"{pointer}{item['emoji']} **{item['name']}**: {item['price']} {settings.currency_name}\n{item['info']}")
+            owned = " ✅ **Owned**" if item.get("once") and self.inventory.get(key) else ""
+            line = f"{pointer}{item['emoji']} **{item['name']}**: {item['price']} {settings.currency_name}{owned}\n{item['info']}"
+            if key == self.selected and item.get("details"):
+                line += "\n" + "\n".join(f"• {detail}" for detail in item["details"])
+            lines.append(line)
         text = "\n\n".join(lines) + f"\n\n💰 Balance: **{self.money} {settings.currency_name}**"
         inventory = inventory_line({INVENTORY_KEY: self.inventory})
         if inventory:
@@ -2801,6 +3117,13 @@ class ShopView(discord.ui.View):
         error = None
         async with user_lock(self.user_id):
             player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            if item.get("once") and (qty != 1 or get_inventory(player.extra_data).get(key)):
+                self.money = player.money
+                self.inventory = get_inventory(player.extra_data)
+                self.sync()
+                await interaction.response.edit_message(embed=self.make_embed(), view=self)
+                await interaction.followup.send(f"You already own the {item['name']}.", ephemeral=True)
+                return
             try:
                 await player.remove_money(cost)
             except ValueError:
@@ -2826,9 +3149,9 @@ class ShopView(discord.ui.View):
             return
         self.sync()
         await interaction.response.edit_message(embed=self.make_embed(), view=self)
-        await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost})
+        await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost}, interaction)
         if key in ("club_pack", "legacy_pack"):
-            await fire_quest(self.user_id, {"kind": "buy_pack", "n": qty})
+            await fire_quest(self.user_id, {"kind": "buy_pack", "n": qty}, interaction)
 
     async def open_stored(self, interaction: discord.Interaction, key: str):
         async with user_lock(self.user_id):
@@ -3002,10 +3325,12 @@ class QuestView(discord.ui.View):
     @discord.ui.button(label="Claim rewards", emoji="🎁", style=discord.ButtonStyle.success)
     async def claim_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer()
-        text = await claim_quests(self.user_id)
+        text, frames, extra = await claim_quests(self.user_id)
         await self.reload()
         await interaction.edit_original_response(embed=self.make_embed(), view=self)
         await interaction.followup.send(text, ephemeral=True)
+        if frames:
+            await send_popups(interaction, extra, [], frames, 0, 0, True)
 
     @discord.ui.button(label="Reroll a quest", emoji="🔄", style=discord.ButtonStyle.secondary)
     async def reroll_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3015,9 +3340,10 @@ class QuestView(discord.ui.View):
 class ShootView(discord.ui.View):
     """Base for the solo penalty modes: the player picks left, middle or right and the keeper dives at random."""
 
-    def __init__(self, user):
+    def __init__(self, user, passed: bool = False):
         super().__init__(timeout=PENALTY_IDLE_TIME)
         self.user = user
+        self.passed = passed  # owns the Penalty pass
         self.finished = False
         self.message = None
         self.last = ""
@@ -3031,7 +3357,7 @@ class ShootView(discord.ui.View):
         """Every kick has a small chance of a secret Panenka button that always scores."""
         if self.panenka_button in self.children:
             self.remove_item(self.panenka_button)
-        if random.random() < PANENKA_CHANCE:
+        if random.random() < (PENALTY_PASS_PANENKA if self.passed else PANENKA_CHANCE):
             self.add_item(self.panenka_button)
 
     async def panenka_pressed(self, interaction: discord.Interaction):
@@ -3097,23 +3423,33 @@ class ShootView(discord.ui.View):
 
 
 class BotPenaltyView(ShootView):
-    def __init__(self, user):
-        super().__init__(user)
+    def __init__(self, user, long: bool = False, passed: bool = False, tries: str = ""):
+        super().__init__(user, passed=passed)
+        self.long = long
+        self.kicks = PENALTY_LONG_KICKS if long else PENALTY_KICKS
+        self.win_goals = PENALTY_LONG_WIN_GOALS if long else PENALTY_WIN_GOALS
+        self.pack_size = PENALTY_LONG_PACK if long else PENALTY_BOT_PACK
+        self.tries = tries  # the "tries left" line
         self.results: list[bool] = []
 
     def make_embed(self) -> discord.Embed:
         goals = sum(self.results)
-        text = f"{shot_row(self.results)}\nScore: **{goals}/{PENALTY_KICKS}**\n"
+        text = f"{shot_row(self.results, self.kicks)}\nScore: **{goals}/{self.kicks}**\n"
         if self.last:
             text += f"\n{self.last}\n"
-        text += f"\nKick {len(self.results) + 1}/{PENALTY_KICKS}: pick where to shoot!"
-        embed = discord.Embed(title="Penalty shootout vs the bot", description=text)
-        embed.set_footer(text=f"{PENALTY_WIN_GOALS} or more goals wins a club pack • {PENALTY_BOT_COINS} coins per goal")
+        text += f"\nKick {len(self.results) + 1}/{self.kicks}: pick where to shoot!"
+        if self.tries:
+            text += f"\n\n{self.tries}"
+        title = "Long penalty shootout vs the bot" if self.long else "Penalty shootout vs the bot"
+        embed = discord.Embed(title=title, description=text)
+        embed.set_footer(
+            text=f"{self.win_goals} or more goals wins a pack of {self.pack_size} clubs • {PENALTY_BOT_COINS} coins per goal"
+        )
         return embed
 
     async def after_kick(self, interaction: discord.Interaction, goal: bool):
         self.results.append(goal)
-        if len(self.results) >= PENALTY_KICKS:
+        if len(self.results) >= self.kicks:
             await self.finish(interaction)
         else:
             await interaction.response.edit_message(embed=self.make_embed(), view=self)
@@ -3125,48 +3461,55 @@ class BotPenaltyView(ShootView):
         coins = goals * PENALTY_BOT_COINS
         async with user_lock(self.user.id):
             player, _ = await Player.objects.aget_or_create(discord_id=self.user.id)
-            win = goals >= PENALTY_WIN_GOALS and not timed_out
+            win = goals >= self.win_goals and not timed_out
+            bonus = PENALTY_PASS_COINS if win and self.passed else 0
             player.extra_data = with_penalty_result(player.extra_data, win)
             await player.asave(update_fields=["extra_data"])
-            if settings.currency_name and coins:
-                await player.add_money(coins)
-        await fire_quest(
-            self.user.id,
-            penalty_event("bot", self.results, win, self.dirs_scored, self.panenkas, len(self.results) >= PENALTY_KICKS),
-        )
+            if settings.currency_name and coins + bonus:
+                await player.add_money(coins + bonus)
 
-        text = f"{shot_row(self.results)}\nFinal score: **{goals}/{PENALTY_KICKS}**\n"
+        text = f"{shot_row(self.results, self.kicks)}\nFinal score: **{goals}/{self.kicks}**\n"
         if self.last:
             text += f"\n{self.last}\n"
         if timed_out:
             text += "\n⏱️ You took too long, so the shootout was called off."
         elif win:
-            text += f"\n🏆 **You win!** {PENALTY_WIN_GOALS} or more goals earns a club pack."
+            text += f"\n🏆 **You win!** {self.win_goals} or more goals earns a pack of {self.pack_size} clubs."
         else:
-            text += f"\nNot enough goals this time. You need {PENALTY_WIN_GOALS} to win."
+            text += f"\nNot enough goals this time. You need {self.win_goals} to win."
         if settings.currency_name and coins:
             text += f"\n+{coins_text(coins)} for your goals."
-        embed = discord.Embed(
-            title="Penalty shootout over", description=text, color=GREEN if win else RED
-        )
+        if settings.currency_name and bonus:
+            text += f"\n🎟️ +{coins_text(bonus)} Penalty pass win bonus."
+        if self.tries:
+            text += f"\n\n{self.tries}"
+        title = "Long penalty shootout over" if self.long else "Penalty shootout over"
+        embed = discord.Embed(title=title, description=text, color=GREEN if win else RED)
         await self.show_final(interaction, embed)
 
         if win and interaction is not None:
             try:
-                lines, featured, data = await grant_pack(player, PENALTY_BOT_PACK)
+                lines, featured, data = await grant_pack(player, self.pack_size)
                 if lines:
                     pack, file = pack_embed("Penalty prize pack opened!", lines, featured, data, "Free for winning")
                     await interaction.followup.send(content=self.user.mention, embed=pack, file=file)
             except Exception:
                 log.exception("Could not open the penalty prize pack")
                 await interaction.followup.send("Something went wrong opening your prize pack.")
+        await fire_quest(
+            self.user.id,
+            penalty_event(
+                "bot", self.results, win, self.dirs_scored, self.panenkas, len(self.results) >= self.kicks, long=self.long
+            ),
+            interaction,
+        )
 
 
 class FreeplayView(BotPenaltyView):
     """/penalty freeplay: like the bot shootout but no coins, no win rate and no cooldown. Goals can get lucky."""
 
-    def __init__(self, user):
-        super().__init__(user)
+    def __init__(self, user, passed: bool = False):
+        super().__init__(user, passed=passed)
         self.lucky = 0
 
     def make_embed(self) -> discord.Embed:
@@ -3176,7 +3519,7 @@ class FreeplayView(BotPenaltyView):
         return embed
 
     async def after_kick(self, interaction: discord.Interaction, goal: bool):
-        if goal and random.random() < FREEPLAY_PACK_CHANCE:
+        if goal and random.random() < (FREEPLAY_PACK_CHANCE_PASS if self.passed else FREEPLAY_PACK_CHANCE):
             self.lucky += 1
         await super().after_kick(interaction, goal)
 
@@ -3203,6 +3546,7 @@ class FreeplayView(BotPenaltyView):
         await fire_quest(
             self.user.id,
             penalty_event("freeplay", self.results, win, self.dirs_scored, self.panenkas, len(self.results) >= PENALTY_KICKS),
+            interaction,
         )
 
         for _ in range(self.lucky):
@@ -3222,15 +3566,18 @@ class FreeplayView(BotPenaltyView):
 
 
 class EndlessView(ShootView):
-    def __init__(self, user):
-        super().__init__(user)
+    def __init__(self, user, passed: bool = False, tries: str = ""):
+        super().__init__(user, passed=passed)
         self.streak = 0
+        self.tries = tries  # the "tries left" line
 
     def make_embed(self) -> discord.Embed:
         text = f"Streak: **{self.streak}** {'⚽' * min(self.streak, 30)}\n"
         if self.last:
             text += f"\n{self.last}\n"
         text += "\nPick where to shoot. One miss and it's over!"
+        if self.tries:
+            text += f"\n\n{self.tries}"
         embed = discord.Embed(title="Endless penalties", description=text)
         embed.set_footer(
             text=f"{PENALTY_ENDLESS_COINS} coins for every goal • {PENALTY_ENDLESS_PACK_STREAK} in a row wins a club pack"
@@ -3247,6 +3594,8 @@ class EndlessView(ShootView):
     async def finish(self, interaction: discord.Interaction | None = None, timed_out: bool = False):
         self.finished = True
         self.stop()
+        earned_pack = self.streak >= PENALTY_ENDLESS_PACK_STREAK
+        bonus = PENALTY_PASS_COINS if earned_pack and self.passed else 0
         coins = self.streak * PENALTY_ENDLESS_COINS
         new_record = False
         best = 0
@@ -3261,12 +3610,8 @@ class EndlessView(ShootView):
                 data[ENDLESS_BEST_KEY] = best
                 player.extra_data = data
                 await player.asave(update_fields=["extra_data"])
-            if settings.currency_name and coins:
-                await player.add_money(coins)
-        await fire_quest(
-            self.user.id,
-            penalty_event("endless", [], False, self.dirs_scored, self.panenkas, True, streak=self.streak),
-        )
+            if settings.currency_name and coins + bonus:
+                await player.add_money(coins + bonus)
 
         text = f"Final streak: **{self.streak}** {'⚽' * min(self.streak, 30)}\n"
         if self.last:
@@ -3279,9 +3624,12 @@ class EndlessView(ShootView):
             text += "\n🏅 **New personal best!**"
         else:
             text += f"\nYour best: **{best}**"
-        earned_pack = self.streak >= PENALTY_ENDLESS_PACK_STREAK
         if earned_pack:
             text += f"\n🎁 {PENALTY_ENDLESS_PACK_STREAK} in a row! You earned a club pack."
+        if settings.currency_name and bonus:
+            text += f"\n🎟️ +{coins_text(bonus)} Penalty pass win bonus."
+        if self.tries:
+            text += f"\n\n{self.tries}"
         embed = discord.Embed(title="Endless penalties over", description=text, color=GOLD)
         await self.show_final(interaction, embed)
 
@@ -3296,6 +3644,11 @@ class EndlessView(ShootView):
                         await self.message.channel.send(content=self.user.mention, embed=pack, file=file)
             except Exception:
                 log.exception("Could not open the endless prize pack")
+        await fire_quest(
+            self.user.id,
+            penalty_event("endless", [], False, self.dirs_scored, self.panenkas, True, streak=self.streak),
+            interaction,
+        )
 
 
 class PickView(discord.ui.View):
@@ -3330,8 +3683,10 @@ class PickView(discord.ui.View):
 class FriendMatch(discord.ui.View):
     """A penalty shootout between two players. Each kick, both pick a direction in secret."""
 
-    def __init__(self, challenger, opponent, bet: int):
+    def __init__(self, challenger, opponent, bet: int, passes=(False, False)):
         super().__init__(timeout=None)
+        self.passes = list(passes)  # which players own the Penalty pass
+        self.last_interaction = None
         self.players = [challenger, opponent]
         self.ids = [challenger.id, opponent.id]
         self.bet = bet
@@ -3347,9 +3702,12 @@ class FriendMatch(discord.ui.View):
         self.last = ""
         self.message = None
         self.timer = None
-        self.panenka_ready = random.random() < PANENKA_CHANCE  # does this kick's shooter get the secret button?
+        self.panenka_ready = random.random() < self.panenka_chance(0)  # does this kick's shooter get the secret button?
         self.dirs: list[set[str]] = [set(), set()]  # directions each player scored in
         self.panenkas = [0, 0]
+
+    def panenka_chance(self, index: int) -> float:
+        return PENALTY_PASS_PANENKA if self.passes[index] else PANENKA_CHANCE
 
     @property
     def shooter_index(self) -> int:
@@ -3426,6 +3784,7 @@ class FriendMatch(discord.ui.View):
             await interaction.response.edit_message(content="You're already locked in.", view=None)
             return
         self.picks[user_id] = direction
+        self.last_interaction = interaction
         await interaction.response.edit_message(
             content=f"Locked in: **{direction}** {DIRECTION_EMOJI.get(direction, '✨')}", view=None
         )
@@ -3489,7 +3848,7 @@ class FriendMatch(discord.ui.View):
                 self.timeouts[player.id] = 0
         self.kick += 1
         self.kick_id += 1
-        self.panenka_ready = random.random() < PANENKA_CHANCE
+        self.panenka_ready = random.random() < self.panenka_chance(self.shooter_index)
         self.picks = {}
         self.auto = set()
         self.resolving = False
@@ -3556,6 +3915,9 @@ class FriendMatch(discord.ui.View):
                 pot = 2 * self.bet
                 await player.add_money(pot)
                 text += f"\n+{pot} {settings.currency_name} from the bet. {loser.display_name} loses their {self.bet}."
+            if settings.currency_name and self.passes[winner_index]:
+                await player.add_money(PENALTY_PASS_COINS)
+                text += f"\n🎟️ +{PENALTY_PASS_COINS} {settings.currency_name} Penalty pass win bonus for {winner.display_name}."
         try:
             lines, featured, data = await grant_pack(player, PENALTY_FRIEND_PACK)
             if lines:
@@ -3571,6 +3933,7 @@ class FriendMatch(discord.ui.View):
                 pass
             if pack is not None:
                 await self.message.channel.send(content=winner.mention, embed=pack[0], file=pack[1])
+        last = self.last_interaction
         for position, person in enumerate(self.players):
             await fire_quest(
                 person.id,
@@ -3578,6 +3941,7 @@ class FriendMatch(discord.ui.View):
                     "friend", self.history[position], position == winner_index, self.dirs[position],
                     self.panenkas[position], True,
                 ),
+                last if last is not None and last.user.id == person.id else None,
             )
 
 
@@ -3648,7 +4012,10 @@ class ChallengeView(discord.ui.View):
             await interaction.edit_original_response(content=error, embed=None, view=None)
             return
 
-        match = FriendMatch(self.challenger, self.opponent, self.bet)
+        match = FriendMatch(
+            self.challenger, self.opponent, self.bet,
+            (has_pass(rows[self.challenger.id].extra_data), has_pass(rows[self.opponent.id].extra_data)),
+        )
         await interaction.edit_original_response(content=None, embed=match.make_embed(), view=match)
         match.message = interaction.message
         match.start_timer()
@@ -3662,6 +4029,258 @@ class ChallengeView(discord.ui.View):
         else:
             text = f"{self.challenger.display_name} cancelled the challenge."
         await interaction.response.edit_message(content=text, embed=None, view=None)
+
+
+# ---------------------------------------------------------------------------
+# /club puzzle
+# ---------------------------------------------------------------------------
+
+
+def puzzle_logo(data: bytes) -> Image.Image:
+    """The plain logo (no card background, no tier), trimmed to its edges and scaled to fit the puzzle picture."""
+    with Image.open(io.BytesIO(data)) as source:
+        logo = source.convert("RGBA")
+    box = logo.getchannel("A").point(lambda v: 255 if v > 40 else 0).getbbox()
+    if box:
+        logo = logo.crop(box)
+    inner = PUZZLE_SIZE - 2 * PUZZLE_PAD
+    scale = min(inner / logo.width, inner / logo.height)
+    return logo.resize(
+        (max(PUZZLE_GRID, round(logo.width * scale)), max(PUZZLE_GRID, round(logo.height * scale))), Image.LANCZOS
+    )
+
+
+def puzzle_box(size, index: int):
+    """Where square number `index` (0 to 15, left to right, top to bottom) sits on a logo of this size."""
+    row, col = divmod(index, PUZZLE_GRID)
+    width, height = size
+    return (
+        round(col * width / PUZZLE_GRID),
+        round(row * height / PUZZLE_GRID),
+        round((col + 1) * width / PUZZLE_GRID),
+        round((row + 1) * height / PUZZLE_GRID),
+    )
+
+
+def puzzle_fills(logo: Image.Image) -> list[float]:
+    """For every square, the share of it that holds logo (0 = empty)."""
+    alpha = logo.getchannel("A").point(lambda v: 255 if v > 40 else 0)
+    fills = []
+    for index in range(PUZZLE_GRID * PUZZLE_GRID):
+        cell = alpha.crop(puzzle_box(logo.size, index))
+        area = max(1, cell.width * cell.height)
+        fills.append(cell.histogram()[255] / area)
+    return fills
+
+
+def puzzle_order(fills: list[float]) -> list[int]:
+    """The order squares are revealed in. Only squares that really contain logo are used, so you never get an empty one."""
+    wanted = PUZZLE_REVEAL[-1]
+    usable = [index for index, fill in enumerate(fills) if fill >= PUZZLE_MIN_FILL]
+    if len(usable) < wanted:  # a very small logo: use the fullest squares instead
+        usable = sorted(range(len(fills)), key=lambda index: fills[index], reverse=True)[:wanted]
+    strong = [index for index in usable if fills[index] >= PUZZLE_FIRST_FILL] or usable
+    first = random.choice(strong)
+    rest = [index for index in usable if index != first]
+    random.shuffle(rest)
+    return [first] + rest[: wanted - 1]
+
+
+def render_puzzle(data: bytes, order: list[int], count: int, full: bool = False) -> bytes:
+    """The puzzle picture: the first `count` squares of the logo on a plain background, everything else empty."""
+    logo = puzzle_logo(data)
+    canvas = Image.new("RGB", (PUZZLE_SIZE, PUZZLE_SIZE), PUZZLE_BG)
+    ox = (PUZZLE_SIZE - logo.width) // 2
+    oy = (PUZZLE_SIZE - logo.height) // 2
+    if full:
+        canvas.paste(logo, (ox, oy), logo)
+    else:
+        for index in order[:count]:
+            box = puzzle_box(logo.size, index)
+            piece = logo.crop(box)
+            canvas.paste(piece, (ox + box[0], oy + box[1]), piece)
+    out = io.BytesIO()
+    canvas.save(out, format="PNG")
+    return out.getvalue()
+
+
+def make_puzzle(data: bytes) -> list[int]:
+    return puzzle_order(puzzle_fills(puzzle_logo(data)))
+
+
+def read_puzzle_state(extra_data):
+    """(state dict, when it was started) for the player's current puzzle, or None."""
+    raw = (extra_data or {}).get(PUZZLE_KEY)
+    if not isinstance(raw, dict):
+        return None
+    try:
+        started = datetime.fromisoformat(raw["started"])
+        if not isinstance(raw["club_id"], int) or not isinstance(raw["tries"], int):
+            return None
+        if raw["status"] not in ("active", "won", "lost") or not isinstance(raw["order"], list):
+            return None
+    except (KeyError, ValueError, TypeError):
+        return None
+    return raw, started
+
+
+def puzzle_embed(club: Club, state: dict, started: datetime, note: str = "", is_new: bool = False) -> discord.Embed:
+    ready = int((started + PUZZLE_COOLDOWN).timestamp())
+    status = state["status"]
+    tries = state["tries"]
+    if status == "won":
+        lines = [f"🎉 You got it on try **{state['won_try']}**! It was **{club.name}**."]
+        lines.append(f"{'(New) ' if is_new else ''}The club is yours" + (
+            f", plus **{coins_text(PUZZLE_REWARDS[state['won_try'] - 1])}**." if settings.currency_name else "."
+        ))
+        lines.append(f"\nNext puzzle <t:{ready}:R>")
+        embed = discord.Embed(title="Daily club puzzle: solved!", description="\n".join(lines), color=GREEN)
+    elif status == "lost":
+        text = f"❌ Out of tries! It was **{club.name}**."
+        if settings.currency_name and PUZZLE_LOSS_COINS:
+            text += f"\nYou get **{coins_text(PUZZLE_LOSS_COINS)}** for playing, but not the club."
+        embed = discord.Embed(
+            title="Daily club puzzle: failed", description=f"{text}\n\nNext puzzle <t:{ready}:R>", color=RED
+        )
+    else:
+        shown = PUZZLE_REVEAL[tries]
+        lines = []
+        if note:
+            lines.append(note + "\n")
+        lines.append("Which club is this logo?")
+        lines.append(f"\n**Try {tries + 1} of {PUZZLE_TRIES}** • {shown} of {PUZZLE_GRID * PUZZLE_GRID} squares shown")
+        if settings.currency_name:
+            lines.append(f"Win now: the club + **{coins_text(PUZZLE_REWARDS[tries])}**")
+        else:
+            lines.append("Win now: the club")
+        lines.append("-# Skipping a turn uses up a try. A wrong guess uses one too.")
+        lines.append(f"-# New puzzle <t:{ready}:R>")
+        embed = discord.Embed(title="Daily club puzzle", description="\n".join(lines), color=discord.Color.blurple())
+    return embed
+
+
+class PuzzleModal(discord.ui.Modal, title="Which club is this?"):
+    answer = discord.ui.TextInput(label="Club name", placeholder="Type your answer", max_length=100)
+
+    def __init__(self, puzzle: "PuzzleView"):
+        super().__init__()
+        self.puzzle = puzzle
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await self.puzzle.turn(interaction, self.answer.value)
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception):
+        log.exception("Error in the puzzle guess", exc_info=error)
+        if not interaction.response.is_done():
+            await interaction.response.send_message("Something went wrong.", ephemeral=True)
+
+
+class PuzzleView(discord.ui.View):
+    """One player's daily puzzle. The progress lives in the player's saved data, so it survives restarts."""
+
+    def __init__(self, user_id: int, club: Club, data: bytes, state: dict, started: datetime):
+        super().__init__(timeout=600)
+        self.user_id = user_id
+        self.club = club
+        self.data = data
+        self.answers = accepted_answers(club)
+        self.state = state
+        self.started = started
+        self.message = None
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your puzzle. Run /club puzzle yourself!", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        for child in self.children:
+            child.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
+
+    @discord.ui.button(label="Guess", emoji="🧩", style=discord.ButtonStyle.primary)
+    async def guess_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(PuzzleModal(self))
+
+    @discord.ui.button(label="Skip turn", emoji="⏭️", style=discord.ButtonStyle.secondary)
+    async def skip_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.turn(interaction, None)
+
+    async def turn(self, interaction: discord.Interaction, guess: str | None):
+        """Use up one turn. `guess` is None for a skip."""
+        await interaction.response.defer()
+        won = False
+        is_new = False
+        note = ""
+        stale = False
+        async with user_lock(self.user_id):
+            player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            current = read_puzzle_state(player.extra_data)
+            if (
+                current is None
+                or current[0]["status"] != "active"
+                or current[0]["club_id"] != self.state["club_id"]
+                or current[1] != self.started
+                or current[0]["tries"] != self.state["tries"]
+            ):
+                stale = True
+            else:
+                state = dict(current[0])
+                tries = state["tries"]
+                answer = normalise(guess) if guess else ""
+                if answer and answer in self.answers:
+                    won = True
+                    state["status"] = "won"
+                    state["won_try"] = tries + 1
+                    state["tries"] = tries + 1
+                    try:
+                        is_new = await record_find(player, self.club)
+                    except Exception:
+                        log.exception("Could not save the puzzle club")
+                    if settings.currency_name:
+                        await player.add_money(PUZZLE_REWARDS[tries])
+                else:
+                    state["tries"] = tries + 1
+                    note = "⏭️ You skipped that turn." if guess is None else "❌ That's not it."
+                    if state["tries"] >= PUZZLE_TRIES:
+                        state["status"] = "lost"
+                        if settings.currency_name and PUZZLE_LOSS_COINS:
+                            await player.add_money(PUZZLE_LOSS_COINS)
+                data = dict(player.extra_data or {})
+                data[PUZZLE_KEY] = state
+                player.extra_data = data
+                await player.asave(update_fields=["extra_data"])
+                self.state = state
+        if stale:
+            for child in self.children:
+                child.disabled = True
+            self.stop()
+            try:
+                await interaction.edit_original_response(view=self)
+            except discord.HTTPException:
+                pass
+            await interaction.followup.send("That puzzle is out of date. Run /club puzzle again.", ephemeral=True)
+            return
+
+        finished = self.state["status"] != "active"
+        image = await asyncio.to_thread(
+            render_puzzle, self.data, self.state["order"], PUZZLE_REVEAL[min(self.state["tries"], len(PUZZLE_REVEAL) - 1)], finished
+        )
+        filename = f"puzzle_{self.state['tries']}.png"
+        embed = puzzle_embed(self.club, self.state, self.started, note, is_new)
+        embed.set_image(url=f"attachment://{filename}")
+        if finished:
+            self.stop()
+        await interaction.edit_original_response(
+            embed=embed, attachments=[discord.File(io.BytesIO(image), filename=filename)], view=None if finished else self
+        )
+        if won:
+            await fire_quest(self.user_id, {"kind": "puzzle", "win": True, "try": self.state["won_try"]}, interaction)
 
 
 class ResetView(discord.ui.View):
@@ -3773,7 +4392,7 @@ class Scudettini(commands.GroupCog, name="earn-coins"):
             f"You claimed {reward} {settings.currency_name}!\n"
             f"You are currently on a streak of {streak}! (+{bonus} {settings.currency_name}!)"
         )
-        await fire_quest(interaction.user.id, {"kind": "daily", "streak": streak})
+        await fire_quest(interaction.user.id, {"kind": "daily", "streak": streak}, interaction)
 
 
 class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
@@ -3903,7 +4522,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         await interaction.response.send_message(
             f"Theme set to **{style.name}**. Try /{CLUB_GROUP} gallery or /{CLUB_GROUP} showcase!", ephemeral=True
         )
-        await fire_quest(interaction.user.id, {"kind": "theme"})
+        await fire_quest(interaction.user.id, {"kind": "theme"}, interaction)
 
     @app_commands.command(name="frame")
     @app_commands.describe(style="The frame around your showcase pictures")
@@ -3923,7 +4542,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         await interaction.response.send_message(
             f"Frame set to **{FRAMES[style.value].split(' (')[0]}**. Try /{CLUB_GROUP} showcase!", ephemeral=True
         )
-        await fire_quest(interaction.user.id, {"kind": "frame"})
+        await fire_quest(interaction.user.id, {"kind": "frame"}, interaction)
 
     @app_commands.command(name="title")
     @app_commands.describe(text="Your album title (leave empty to go back to the default)")
@@ -3945,7 +4564,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             message = "Album title reset to the default."
         await interaction.response.send_message(message, ephemeral=True)
         if cleaned:
-            await fire_quest(interaction.user.id, {"kind": "album"})
+            await fire_quest(interaction.user.id, {"kind": "album"}, interaction)
 
     @app_commands.command(name="rankup")
     @app_commands.describe(
@@ -4127,7 +4746,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             await interaction.followup.send(embed=embed, file=file)
         else:
             await interaction.followup.send(embed=embed)
-        await fire_quest(interaction.user.id, {"kind": "info", "club_id": club_id})
+        await fire_quest(interaction.user.id, {"kind": "info", "club_id": club_id}, interaction)
 
     @info.autocomplete("club")
     async def info_autocomplete(self, interaction: discord.Interaction, current: str):
@@ -4147,7 +4766,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
     @app_commands.command(name="shop")
     async def shop(self, interaction: discord.Interaction):
-        """Buy packs and quest rerolls, and open the packs you have stored."""
+        """Buy packs, quest rerolls and the Penalty pass, and open the packs you have stored."""
         if not settings.currency_name:
             await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
             return
@@ -4201,7 +4820,73 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
         embed, file = pack_embed("Daily pack opened!", lines, featured, image, "Come back in 24 hours for another one")
         await interaction.followup.send(embed=embed, file=file)
-        await fire_quest(interaction.user.id, {"kind": "daily_pack"})
+        await fire_quest(interaction.user.id, {"kind": "daily_pack"}, interaction)
+
+    @app_commands.command(name="puzzle")
+    async def puzzle(self, interaction: discord.Interaction):
+        """Solve your daily logo puzzle to win the club. A new one every 24 hours."""
+        now = timezone.now()
+        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        existing = read_puzzle_state(player.extra_data)
+        if existing is not None and now - existing[1] < PUZZLE_COOLDOWN and existing[0]["status"] != "active":
+            ready = int((existing[1] + PUZZLE_COOLDOWN).timestamp())
+            result = "solved" if existing[0]["status"] == "won" else "used up your tries on"
+            await interaction.response.send_message(
+                f"You already {result} today's puzzle. Your next one is ready <t:{ready}:R>.", ephemeral=True
+            )
+            return
+        await interaction.response.defer()
+
+        resumed = False
+        expired = False
+        async with user_lock(interaction.user.id):
+            player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+            existing = read_puzzle_state(player.extra_data)
+            club = data = state = started = None
+            if existing is not None and now - existing[1] < PUZZLE_COOLDOWN and existing[0]["status"] == "active":
+                state, started = dict(existing[0]), existing[1]
+                resumed = True
+                club = await Club.objects.filter(id=state["club_id"], enabled=True).afirst()
+                if club is not None:
+                    data = await asyncio.to_thread(read_image, club)
+            elif existing is not None and existing[0]["status"] == "active":
+                expired = True
+            if club is None:  # a new puzzle: one completely random club
+                resumed = False
+                ids = [club_id async for club_id in Club.objects.filter(enabled=True).values_list("id", flat=True)]
+                order = None
+                for _attempt in range(6):
+                    if not ids:
+                        break
+                    club = await Club.objects.aget(id=random.choice(ids))
+                    try:
+                        data = await asyncio.to_thread(read_image, club)
+                        order = await asyncio.to_thread(make_puzzle, data)
+                        break
+                    except Exception:
+                        log.exception("Could not use %s for the puzzle", club.name)
+                        club = None
+                if club is None or order is None:
+                    await interaction.followup.send("I couldn't set up a puzzle right now. Try again in a moment.")
+                    return
+                started = now
+                state = {"club_id": club.id, "started": now.isoformat(), "tries": 0, "status": "active", "order": order}
+                extra = dict(player.extra_data or {})
+                extra[PUZZLE_KEY] = state
+                player.extra_data = extra
+                await player.asave(update_fields=["extra_data"])
+
+        view = PuzzleView(interaction.user.id, club, data, state, started)
+        image = await asyncio.to_thread(render_puzzle, data, state["order"], PUZZLE_REVEAL[state["tries"]])
+        filename = f"puzzle_{state['tries']}.png"
+        note = "▶️ Picking up where you left off." if resumed else (
+            "⌛ Your last puzzle ran out of time." if expired else ""
+        )
+        embed = puzzle_embed(club, state, started, note)
+        embed.set_image(url=f"attachment://{filename}")
+        view.message = await interaction.followup.send(
+            embed=embed, file=discord.File(io.BytesIO(image), filename=filename), view=view, wait=True
+        )
 
     @app_commands.command(name="pack")
     async def pack(self, interaction: discord.Interaction):
@@ -4269,7 +4954,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         footer += f" • Balance: {player.money}"
         embed.set_footer(text=footer)
         await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename=filename))
-        await fire_quest(interaction.user.id, {"kind": "buy_pack", "n": 1})
+        await fire_quest(interaction.user.id, {"kind": "buy_pack", "n": 1}, interaction)
 
     @app_commands.command(name="pack-legacy")
     async def legacypack(self, interaction: discord.Interaction):
@@ -4321,7 +5006,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         embed.set_image(url=f"attachment://{filename}")
         embed.set_footer(text=f"Spent {LEGACY_PACK_PRICE} {settings.currency_name} • Balance: {player.money}")
         await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename=filename))
-        await fire_quest(interaction.user.id, {"kind": "buy_pack", "n": 1})
+        await fire_quest(interaction.user.id, {"kind": "buy_pack", "n": 1}, interaction)
 
     @app_commands.command(name="leaderboard")
     async def leaderboard(self, interaction: discord.Interaction):
@@ -4393,7 +5078,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             f"Slot {slot} is now **{owned.club.name}**. Use /{CLUB_GROUP} showcase to show it off!", ephemeral=True
         )
         if is_new_favourite:
-            await fire_quest(interaction.user.id, {"kind": "favourite_new"})
+            await fire_quest(interaction.user.id, {"kind": "favourite_new"}, interaction)
 
     @favourite.autocomplete("club")
     async def favourite_autocomplete(self, interaction: discord.Interaction, current: str):
@@ -4467,40 +5152,52 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
     def __init__(self, bot):
         self.bot = bot
 
-    async def start_cooldown(self, interaction: discord.Interaction, mode: str) -> bool:
-        """Check and start the cooldown of one penalty mode. Sends the 'wait' message and returns False if not ready."""
+    async def use_try(self, interaction: discord.Interaction, bucket: str):
+        """Use one try of /penalty bot, long or endless. Sends the 'no tries left' message and returns None if there is none."""
+        label = {"bot": "/penalty bot", "long": "long /penalty bot", "endless": "/penalty endless"}[bucket]
         async with user_lock(interaction.user.id):
             player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-            ready = penalty_wait(player.extra_data, mode)
-            if ready:
-                await interaction.response.send_message(cooldown_text(ready, mode), ephemeral=True)
-                return False
-            player.extra_data = with_penalty_cooldown(player.extra_data, mode)
+            passed = has_pass(player.extra_data)
+            left, limit, refill = penalty_tries(player.extra_data, bucket)
+            if left <= 0:
+                text = f"You've used all **{limit}** of your {label} tries. They refill <t:{int(refill.timestamp())}:R>."
+                if not passed:
+                    text += f"\n🎟️ The Penalty pass in /{CLUB_GROUP} shop gives you more tries."
+                await interaction.response.send_message(text, ephemeral=True)
+                return None
+            player.extra_data = with_penalty_try(player.extra_data, bucket)
             await player.asave(update_fields=["extra_data"])
-        return True
+            line = tries_line(player.extra_data, bucket)
+        return passed, line
 
     @app_commands.command(name="bot")
-    async def vs_bot(self, interaction: discord.Interaction):
+    @app_commands.describe(
+        long=f"Play a long shootout: {PENALTY_LONG_KICKS} kicks, score {PENALTY_LONG_WIN_GOALS} to win a pack of {PENALTY_LONG_PACK} clubs"
+    )
+    async def vs_bot(self, interaction: discord.Interaction, long: bool = False):
         """Take 5 penalties against the bot's keeper. 3 goals wins a club pack."""
-        if not await self.start_cooldown(interaction, "bot"):
+        got = await self.use_try(interaction, "long" if long else "bot")
+        if got is None:
             return
-        view = BotPenaltyView(interaction.user)
+        view = BotPenaltyView(interaction.user, long=long, passed=got[0], tries=got[1])
         await interaction.response.send_message(embed=view.make_embed(), view=view)
         view.message = await interaction.original_response()
 
     @app_commands.command(name="freeplay")
     async def freeplay(self, interaction: discord.Interaction):
         """Practise penalties against the bot for fun. No cooldown, no coins, just a lucky chance at a club."""
-        view = FreeplayView(interaction.user)
+        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        view = FreeplayView(interaction.user, passed=has_pass(player.extra_data))
         await interaction.response.send_message(embed=view.make_embed(), view=view)
         view.message = await interaction.original_response()
 
     @app_commands.command(name="endless")
     async def endless(self, interaction: discord.Interaction):
         """Score penalties until you miss. Every goal pays coins, 10 in a row wins a pack."""
-        if not await self.start_cooldown(interaction, "endless"):
+        got = await self.use_try(interaction, "endless")
+        if got is None:
             return
-        view = EndlessView(interaction.user)
+        view = EndlessView(interaction.user, passed=got[0], tries=got[1])
         await interaction.response.send_message(embed=view.make_embed(), view=view)
         view.message = await interaction.original_response()
 
