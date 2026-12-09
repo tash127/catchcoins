@@ -1,4 +1,7 @@
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 
 class ClubFamily(models.Model):
@@ -149,3 +152,196 @@ class SpotlightClub(models.Model):
 
     def __str__(self):
         return f"{self.club} ({self.price})"
+
+
+
+PASS_REWARD_TYPES = [
+    ("club", "A club"),
+    ("coins", "Coins"),
+    ("item", "A shop item (pack or token)"),
+    ("fragment", "A league logo fragment"),
+    ("frame", "A showcase frame"),
+]
+PASS_VARIANTS = [
+    ("normal", "Normal"),
+    ("shiny", "Shiny"),
+    ("prismatic", "Prismatic"),
+    ("cosmic", "Cosmic"),
+]
+PASS_ITEMS = [
+    ("club_pack", "Club pack"),
+    ("legacy_pack", "Legacy pack"),
+    ("shiny_pack", "Shiny pack"),
+    ("quest_reroll", "Quest reroll"),
+    ("streak_revive", "Streak revive token"),
+    ("penalty_pass", "Penalty pass"),
+]
+PASS_FRAMES = [
+    ("shiny", "Shiny"),
+    ("legacy", "Legacy"),
+    ("prismatic", "Prismatic"),
+    ("cosmic", "Cosmic"),
+    ("questmaster", "Quest Master"),
+    ("hotstreak", "Hot streak"),
+    ("pitch", "Pitch"),
+    ("midnight", "Midnight"),
+    ("rosegold", "Rose gold"),
+    ("hattrick", "Hat-trick"),
+    ("collector_silver", "Collector silver"),
+    ("collector_gold", "Collector gold"),
+    ("puzzlemaster", "Puzzle master"),
+    ("stainedglass", "Stained glass"),
+    ("aurora", "Aurora"),
+    ("lava", "Lava"),
+    ("artdeco", "Art deco"),
+    ("blossom", "Cherry blossom"),
+    ("frost", "Frost"),
+    ("circuit", "Circuit"),
+]
+
+
+class ClubPass(models.Model):
+    name = models.CharField(max_length=100, help_text="Name of the pass, shown at the top of /club pass.")
+    enabled = models.BooleanField(
+        default=False,
+        help_text="Tick to make this pass live. Only ONE pass can be live at a time. XP starts counting the moment it is live. "
+        "When you untick it (or its end date passes), players get the rewards they already unlocked "
+        "the next time they type /club pass.",
+    )
+    ends_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Optional end date and time. Leave empty for a pass that never ends.",
+    )
+    xp_per_tier = models.PositiveIntegerField(
+        default=100,
+        validators=[MinValueValidator(1)],
+        help_text="XP needed for each tier. Every club a player receives gives 1 XP "
+        "(legacy or shiny 2, prismatic or cosmic 3).",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-id"]
+        verbose_name = "club pass"
+        verbose_name_plural = "club passes"
+
+    def __str__(self):
+        return self.name
+
+    def is_live(self) -> bool:
+        return self.enabled and (self.ends_at is None or self.ends_at > timezone.now())
+
+    def clean(self):
+        if self.enabled and ClubPass.objects.filter(enabled=True).exclude(pk=self.pk).exists():
+            raise ValidationError(
+                {"enabled": "Another pass is already live. Untick it first (its players keep their unlocked rewards)."}
+            )
+
+
+class ClubPassTier(models.Model):
+    club_pass = models.ForeignKey(ClubPass, on_delete=models.CASCADE, related_name="tiers")
+    position = models.PositiveIntegerField(
+        default=0,
+        help_text="Order of the tiers (1 is the first). Leave 0 to add this tier at the end.",
+    )
+    reward_type = models.CharField(
+        max_length=10,
+        choices=PASS_REWARD_TYPES,
+        default="coins",
+        help_text="What this tier gives. Fill in only the fields for that type.",
+    )
+    club = models.ForeignKey(
+        "catchcoins.Club",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="pass_tiers",
+        help_text="Club reward: which club (pick the legacy club itself for a legacy one).",
+    )
+    club_variant = models.CharField(
+        max_length=10,
+        choices=PASS_VARIANTS,
+        default="normal",
+        help_text="Club reward: which version the player gets (duplicates are fine).",
+    )
+    coins = models.PositiveIntegerField(default=0, help_text="Coins reward: how many coins.")
+    item = models.CharField(
+        max_length=20,
+        choices=PASS_ITEMS,
+        blank=True,
+        help_text="Item reward: which shop item (it goes into the player's inventory).",
+    )
+    item_quantity = models.PositiveIntegerField(default=1, help_text="Item reward: how many.")
+    fragment_logo = models.ForeignKey(
+        "catchcoins.LeagueLogo",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="pass_tiers",
+        help_text="Fragment reward: which league logo.",
+    )
+    fragment_piece = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(16)],
+        help_text="Fragment reward: which piece, 1 to 16 (left to right, top to bottom). Everyone gets this same piece.",
+    )
+    frame = models.CharField(
+        max_length=20,
+        choices=PASS_FRAMES,
+        blank=True,
+        help_text="Frame reward: which showcase frame the player unlocks.",
+    )
+    image = models.ImageField(
+        upload_to="catchcoins/pass/",
+        blank=True,
+        help_text="Picture shown for coins, items and fragments in the pass picture (clubs and frames draw themselves). "
+        "Leave empty for a simple built-in icon.",
+    )
+    emoji = models.CharField(
+        max_length=16,
+        blank=True,
+        help_text="Emoji shown for this reward in text lists and messages (leave empty for a default).",
+    )
+    compensation_coins = models.PositiveIntegerField(
+        default=0,
+        help_text="Coins given instead when the reward can't be given (for example the player already has that frame, "
+        "fragment, token or the Penalty pass). 0 means nothing.",
+    )
+
+    class Meta:
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return f"{self.club_pass} - tier {self.position}"
+
+    def clean(self):
+        kind = self.reward_type
+        problems = {}
+        if kind == "club" and self.club_id is None:
+            problems["club"] = "Pick a club."
+        if kind == "coins" and not self.coins:
+            problems["coins"] = "Enter how many coins."
+        if kind == "item":
+            if not self.item:
+                problems["item"] = "Pick an item."
+            if not self.item_quantity:
+                problems["item_quantity"] = "Enter how many."
+        if kind == "fragment":
+            if self.fragment_logo_id is None:
+                problems["fragment_logo"] = "Pick a league logo."
+            if not self.fragment_piece:
+                problems["fragment_piece"] = "Enter a piece from 1 to 16."
+        if kind == "frame" and not self.frame:
+            problems["frame"] = "Pick a frame."
+        if problems:
+            raise ValidationError(problems)
+
+    def save(self, *args, **kwargs):
+        if not self.position:
+            last = (
+                ClubPassTier.objects.filter(club_pass_id=self.club_pass_id).order_by("-position").values_list("position", flat=True).first()
+            )
+            self.position = (last or 0) + 1
+        super().save(*args, **kwargs)
