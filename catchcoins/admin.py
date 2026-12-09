@@ -58,7 +58,7 @@ class ClubPassTierInline(admin.StackedInline):
     autocomplete_fields = ("club", "fragment_logo")
     fields = (
         ("position", "reward_type"),
-        ("club", "club_variant"),
+        ("club", "club_variant", "club_quantity"),
         "coins",
         ("item", "item_quantity"),
         ("fragment_logo", "fragment_piece"),
