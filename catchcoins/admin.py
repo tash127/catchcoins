@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Club, ClubCountry, ClubFamily, ClubOwnership, LeagueLogo, SpotlightClub
+from .models import Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, SpotlightClub
 
 
 @admin.register(ClubFamily)
@@ -47,3 +47,32 @@ class SpotlightClubAdmin(admin.ModelAdmin):
     list_editable = ("price", "position", "enabled")
     list_select_related = ("club",)
     autocomplete_fields = ("club",)
+
+
+
+class ClubPassTierInline(admin.StackedInline):
+    model = ClubPassTier
+    extra = 0
+    min_num = 10
+    validate_min = True
+    autocomplete_fields = ("club", "fragment_logo")
+    fields = (
+        ("position", "reward_type"),
+        ("club", "club_variant"),
+        "coins",
+        ("item", "item_quantity"),
+        ("fragment_logo", "fragment_piece"),
+        "frame",
+        ("image", "emoji"),
+        "compensation_coins",
+    )
+
+
+@admin.register(ClubPass)
+class ClubPassAdmin(admin.ModelAdmin):
+    list_display = ("name", "enabled", "ends_at", "xp_per_tier", "tier_count")
+    inlines = (ClubPassTierInline,)
+
+    @admin.display(description="Tiers")
+    def tier_count(self, obj):
+        return obj.tiers.count()
