@@ -265,6 +265,11 @@ class ClubPassTier(models.Model):
         default="normal",
         help_text="Club reward: which version the player gets (duplicates are fine).",
     )
+    club_quantity = models.PositiveIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)],
+        help_text="Club reward: how many copies of that club the player gets (each copy gives club pass XP).",
+    )
     coins = models.PositiveIntegerField(default=0, help_text="Coins reward: how many coins.")
     item = models.CharField(
         max_length=20,
