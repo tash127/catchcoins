@@ -2854,7 +2854,9 @@ def reward_name(tier) -> str:
     if kind == "club":
         name = tier.club.name if tier.club is not None else "a club"
         variant = tier.club_variant
-        return f"{name} ({TIER_NAME[variant]})" if variant in TIER_NAME else name
+        text = f"{name} ({TIER_NAME[variant]})" if variant in TIER_NAME else name
+        quantity = max(1, int(tier.club_quantity or 1))
+        return f"{text} x{quantity}" if quantity > 1 else text
     if kind == "coins":
         return f"{tier.coins} {settings.currency_name or 'coins'}"
     if kind == "item":
@@ -3103,8 +3105,13 @@ async def give_pass_reward(player: Player, stats: dict, tier) -> dict:
             result["note"] = "That club isn't available any more."
         else:
             variant = tier.club_variant if tier.club_variant in TIER_NAME else "normal"
-            result.update(given=True, club=club, variant=variant, new=await record_find(player, club, variant))
-            result["xp"] = club_xp(bool(club.is_legacy), variant)
+            quantity = max(1, int(tier.club_quantity or 1))
+            is_new = False
+            for copy in range(quantity):
+                found_new = await record_find(player, club, variant)
+                is_new = is_new or (copy == 0 and found_new)
+            result.update(given=True, club=club, variant=variant, new=is_new, quantity=quantity)
+            result["xp"] = club_xp(bool(club.is_legacy), variant) * quantity
     elif kind == "coins":
         if tier.coins and settings.currency_name:
             await player.add_money(tier.coins)
@@ -3224,6 +3231,8 @@ async def reward_message(item: dict, theme: dict, old: bool):
         text = f"You got {name}!"
         if result["club"] is not None:
             text += " (New)" if result["new"] else " (Duplicate)"
+            if result.get("quantity", 1) > 1:
+                text += f"\nYou got **{result['quantity']} copies**."
         if tier.reward_type == "frame":
             text += f"\nWear it with /{CLUB_GROUP} frame."
         elif tier.reward_type == "item":
