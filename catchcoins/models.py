@@ -39,6 +39,29 @@ class ClubCountry(models.Model):
         return self.name
 
 
+class LeagueLogo(models.Model):
+    name = models.CharField(
+        max_length=100,
+        help_text="Name of the whole logo, shown on its gallery page and in messages (e.g. Serie A).",
+    )
+    image = models.ImageField(
+        upload_to="catchcoins/logos/",
+        help_text="The league logo. It is cut into 16 fragments (4 x 4) that players find at random.",
+    )
+    family = models.OneToOneField(
+        ClubFamily,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="league_logo",
+        help_text="The family this logo belongs to (its page is the last one of that family in /club gallery). "
+        "Leave empty for the logo of the Other clubs group (use only one).",
+    )
+
+    def __str__(self):
+        return self.name
+
+
 class Club(models.Model):
     name = models.CharField(max_length=100, help_text="The correct club name.")
     image = models.ImageField(
