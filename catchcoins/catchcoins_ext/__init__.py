@@ -8,7 +8,7 @@ import random
 import re
 import time
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from datetime import timezone as dt_timezone
 from typing import Optional
@@ -22,7 +22,7 @@ from django.utils import timezone
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from bd_models.models import BallInstance, Player
-from catchcoins.models import Club, ClubOwnership
+from catchcoins.models import Club, ClubOwnership, LeagueLogo
 from settings.models import settings
 
 CATCH_REWARD = 5  # coins for catching a ball
@@ -61,12 +61,12 @@ COSMIC_STRENGTH = 0.15  # violet/cyan tint on cosmic logos
 RANKUP_COST = 5  # normal copies of a club needed to rank it up into a shiny
 PRISMATIC_COST = 5  # shiny copies of a club needed to rank it up into a prismatic
 
-PACK_PRICE = 150
+PACK_PRICE = 250
 PACK_SIZE = 5
 PACK_LEGACY_WEIGHT = 0.2  # legacy clubs come up this many times as often in packs
 DUPLICATE_REFUND = 0  # coins given back for each club in a pack that you already own
 
-LEGACY_PACK_PRICE = 250  # price of /club pack-legacy (always gives one legacy club)
+LEGACY_PACK_PRICE = 500  # price of /club pack-legacy (always gives one legacy club)
 
 # Hard mode (/guesstheclubhard): one slightly blurry club, exact official name only.
 HARD_COMMAND = "guesstheclubhard"
@@ -105,6 +105,7 @@ QSTATS_KEY = "catchcoins_progress"  # lifetime counters used to unlock frames (b
 FRAME_HOT_STREAK = 20  # endless streak that unlocks the Hot streak frame
 FRAME_PITCH_WINS = 25  # /penalty bot wins that unlock the Pitch frame
 FRAME_MIDNIGHT_STREAK = 30  # daily streak that unlocks the Midnight frame
+FRAME_GLASS_LOGOS = 2  # whole logos you must finish to unlock the Stained glass frame
 FRAME_PUZZLE_WINS = 25  # daily puzzles you must win to unlock the Puzzle master frame
 STATS_KEY = "catchcoins_penalty_stats"  # wins and games for /penalty bot and /penalty friend
 PENALTY_PICK_TIME = 20  # seconds each player has to pick a direction in /penalty friend
@@ -266,6 +267,7 @@ FRAMES = {
     "collector_silver": "Collector silver (own half of all clubs)",
     "collector_gold": "Collector gold (own every club)",
     "puzzlemaster": f"Puzzle master (win {FRAME_PUZZLE_WINS} daily puzzles)",
+    "stainedglass": f"Stained glass (complete {FRAME_GLASS_LOGOS} league logos)",
 }
 # frame -> what you must own. A tier frame needs a copy of that tier; "legacy" needs any legacy club.
 FRAME_UNLOCKS = {
@@ -305,13 +307,22 @@ PUZZLE_MIN_FILL = 0.06  # a square needs at least this share of logo in it befor
 PUZZLE_FIRST_FILL = 0.25  # the very first square shown is picked from squares at least this full (if there are any)
 PUZZLE_SIZE = 720  # width and height of the puzzle picture
 PUZZLE_PAD = 40  # empty space round the logo in the puzzle picture
+
+# League logo fragments: every league logo (added in the admin panel) is cut into 16 fragments that drop at random.
+FRAGMENT_KEY = "catchcoins_fragments"  # saved per player: {logo id: [fragment numbers]}
+FRAGMENT_COUNT = PUZZLE_GRID * PUZZLE_GRID  # fragments per logo
+FRAGMENT_CHANCE = 1 / 50  # chance per counted interaction (a catch, a win, a daily claim, ...) of a new fragment
+FRAGMENT_COMPLETE_COINS = 1000  # coins for finishing a whole logo
+FRAGMENT_SHOP_KEY = "catchcoins_fragment_shop"
+FRAGMENT_SHOP_PRICE = 7500  # price of the Family fragment in /club shop
+FRAGMENT_SHOP_LIMIT = 2  # Family fragments you can buy per week
 PUZZLE_BG = (92, 96, 108)  # background colour of the puzzle picture
 
 QUESTS_KEY = "catchcoins_quests"
 QUEST_REWARDS = {"easy": 100, "medium": 250, "hard": 500}  # coins per finished quest
 QUEST_BONUS = 1000  # extra coins for finishing all of a week's quests
 QUEST_COUNTS = (("easy", 3), ("medium", 2), ("hard", 1))  # quests each player gets every week
-QUEST_REROLL_PRICE = 250  # price of a reroll token in /club shop
+QUEST_REROLL_PRICE = 500  # price of a reroll token in /club shop
 QUEST_REROLL_LIMIT = 2  # rerolls a player can use per week
 QUEST_SPEED = {"easy": 10, "medium": 7, "hard": 5}  # seconds for the "catch a club fast" quests (the quest ids speed5/4/3 are old names, kept so saved quests still work)
 FAMILY_QUEST_GROUPS = ["Italy", "England", "Spain", "Germany", "France", "National", "Other"]  # "Other" = no family
@@ -334,6 +345,13 @@ SHOP_ITEMS = {
         "emoji": "🔄",
         "price": QUEST_REROLL_PRICE,
         "info": f"swap one unfinished quest in /club quests (max {QUEST_REROLL_LIMIT} a week)",
+    },
+    "family_fragment": {
+        "name": "Family fragment",
+        "emoji": "🧩",
+        "price": FRAGMENT_SHOP_PRICE,
+        "info": f"A random league logo fragment you don't have yet (max {FRAGMENT_SHOP_LIMIT} a week)",
+        "limit_week": FRAGMENT_SHOP_LIMIT,
     },
     "penalty_pass": {
         "name": "Penalty pass",
@@ -1084,8 +1102,54 @@ def flame_outline(box, radius: int, base: float, amp: float, seed: float = 0.0):
     return points
 
 
+def glass_path(box, grow: int, radius: int, step: int = 6):
+    """Points along a rounded rectangle round `box`, `grow` pixels outside it."""
+    x0, y0, x1, y1 = box[0] - grow, box[1] - grow, box[2] + grow, box[3] + grow
+    r = radius + grow
+    pts = []
+
+    def arc(cx, cy, a0, a1):
+        n = max(4, int(r * abs(a1 - a0) / step))
+        for k in range(n + 1):
+            a = a0 + (a1 - a0) * k / n
+            pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+
+    pts.append((x0 + r, y0))
+    pts.append((x1 - r, y0))
+    arc(x1 - r, y0 + r, -math.pi / 2, 0)
+    pts.append((x1, y1 - r))
+    arc(x1 - r, y1 - r, 0, math.pi / 2)
+    pts.append((x0 + r, y1))
+    arc(x0 + r, y1 - r, math.pi / 2, math.pi)
+    pts.append((x0, y0 + r))
+    arc(x0 + r, y0 + r, math.pi, 3 * math.pi / 2)
+    return pts
+
+
+def glass_points(paths, count: int, rng, jitter: float, wobble: float):
+    """The same spots along every path (plus a little wobble), so shards line up from one ring to the next."""
+    spots = sorted((index + rng.uniform(-jitter, jitter)) / count for index in range(count))
+    rings = []
+    for pts in paths:
+        lengths = [0.0]
+        for a, b in zip(pts, pts[1:] + pts[:1]):
+            lengths.append(lengths[-1] + math.dist(a, b))
+        total = lengths[-1]
+        ring = []
+        for spot in spots:
+            target = ((spot + rng.uniform(-wobble, wobble) / count) % 1.0) * total
+            k = 0
+            while k < len(lengths) - 2 and lengths[k + 1] < target:
+                k += 1
+            fraction = (target - lengths[k]) / max(1e-6, lengths[k + 1] - lengths[k])
+            a, b = pts[k], pts[(k + 1) % len(pts)]
+            ring.append((a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction))
+        rings.append(ring)
+    return rings
+
+
 def draw_special_frame(canvas, box, style: str, radius: int = 28):
-    """The unlockable frames: Quest Master, Hot streak, Pitch, Midnight, Rose gold, Hat-trick, Puzzle master and Collector."""
+    """The unlockable frames: Quest Master, Hot streak, Pitch, Midnight, Rose gold, Hat-trick, Puzzle master, Stained glass and Collector."""
     x0, y0, x1, y1 = box
     if style == "questmaster":
         gold = ImageOps.colorize(diagonal(canvas.size), black=(150, 100, 14), white=(255, 232, 140))
@@ -1169,6 +1233,31 @@ def draw_special_frame(canvas, box, style: str, radius: int = 28):
             draw_star(pen, cx, cy, 24 if index == 1 else 19, (255, 215, 80))
         for cx, cy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
             draw_star(pen, cx, cy, 14, (255, 215, 80))
+    elif style == "stainedglass":
+        scale, reach = 2, 70
+        rx0, ry0 = max(0, int(x0 - reach)), max(0, int(y0 - reach))
+        rx1, ry1 = min(canvas.size[0], int(x1 + reach)), min(canvas.size[1], int(y1 + reach))
+        layer = Image.new("RGBA", ((rx1 - rx0) * scale, (ry1 - ry0) * scale), (0, 0, 0, 0))
+        pen = ImageDraw.Draw(layer)
+        rng = random.Random(11)
+        count = max(18, int(2 * ((x1 - x0) + (y1 - y0)) / 52))
+        outer, middle, inner = glass_points(
+            [glass_path(box, 30, radius), glass_path(box, 16, radius), glass_path(box, 2, radius)], count, rng, 0.3, 0.25
+        )
+        palette = ((60, 130, 240), (40, 190, 175), (150, 100, 240), (240, 110, 170), (250, 190, 70))
+        for k in range(count):
+            n = (k + 1) % count
+            for quad in ((outer[k], outer[n], middle[n], middle[k]), (middle[k], middle[n], inner[n], inner[k])):
+                colour = rng.choice(palette)
+                pts = [((px - rx0) * scale, (py - ry0) * scale) for px, py in quad]
+                pen.polygon(pts, fill=colour + (225,))
+                pen.polygon([pts[0], pts[1], ((pts[0][0] + pts[2][0]) / 2, (pts[0][1] + pts[2][1]) / 2)], fill=(255, 255, 255, 70))
+                pen.line(pts + [pts[0]], fill=(18, 22, 44, 255), width=3 * scale)
+        glow = layer.filter(ImageFilter.GaussianBlur(10))
+        glow.putalpha(glow.getchannel("A").point(lambda v: int(v * 0.6)))
+        for source in (glow, layer):
+            shrunk = source.resize((rx1 - rx0, ry1 - ry0), Image.LANCZOS)
+            canvas.paste(shrunk, (rx0, ry0), shrunk)
     elif style == "puzzlemaster":
         piece = 44
         palette = ((70, 130, 240), (60, 190, 170), (250, 190, 60), (240, 100, 120))
@@ -1255,6 +1344,11 @@ async def frame_lock_reason(player: Player, key: str) -> str | None:
         return f"reach a {FRAME_MIDNIGHT_STREAK}-day streak with /earn-coins daily"
     if key == "hattrick":
         return None if stats.get("hattrick") else "catch all 3 clubs in a triple round"
+    if key == "stainedglass":
+        done = stats.get("logos_complete")
+        if isinstance(done, list) and len(done) >= FRAME_GLASS_LOGOS:
+            return None
+        return f"complete {FRAME_GLASS_LOGOS} league logos (collect all {FRAGMENT_COUNT} fragments of each)"
     if key == "puzzlemaster":
         if int(stats.get("puzzle_wins", 0) or 0) >= FRAME_PUZZLE_WINS:
             return None
@@ -1372,6 +1466,16 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
     draw.text((pad, 52), title, font=title_font, fill=theme["text"])
     draw.text((width - pad - count_width, 62), count_text, font=count_font, fill=theme["accent"])
     draw.line([(pad, header - 8), (width - pad, header - 8)], fill=theme["line"], width=4)
+
+    if page.get("logo") is not None:  # a league logo page: only the fragments you own, side by side
+        area_w, area_h = width - 2 * pad, height - header - 2 * pad
+        picture = fragment_canvas(images.get("logo"), page["have"], area_w, area_h, 50)
+        mask = Image.new("L", picture.size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle([0, 0, area_w - 1, area_h - 1], radius=22, fill=255)
+        canvas.paste(picture, (pad, header + pad), mask)
+        out = io.BytesIO()
+        canvas.save(out, format="PNG")
+        return out.getvalue()
 
     for position, (club, owned, tier, number, count) in enumerate(page["entries"]):
         col = position % cols
@@ -1580,6 +1684,7 @@ def _build_quest_pool():
     _quest("playbot5", "easy", "botwin", "Play {target} games of /penalty bot", 5, _event("penalty", lambda e, q: e["mode"] == "bot" and e["completed"]))
     _quest("winlong1", "easy", "longwin", "Win a long game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
     _quest("puzzle1", "easy", "puzzle", "Win a daily puzzle with /club puzzle", 1, _event("puzzle", lambda e, q: e["win"]))
+    _quest("frag1", "easy", "fragment", "Find a league logo fragment", 1, _event("fragment"), luck=True, needs="fragments")
     # Old win-a-bot-game quests: no longer handed out, but kept so quests players already have still work.
     _quest("winbot1", "easy", "botwin", "Win a game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]), hidden=True)
     _quest("winfriend1", "easy", "friendwin", "Win a game of /penalty friend", 1, _event("penalty", lambda e, q: e["mode"] == "friend" and e["win"]))
@@ -1625,6 +1730,7 @@ def _build_quest_pool():
     _quest("winbot10m", "medium", "botwin", "Win {target} games of /penalty bot", 10, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]))
     _quest("winlong5", "medium", "longwin", "Win {target} long games of /penalty bot", 5, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
     _quest("puzzle3", "medium", "puzzle", "Win {target} daily puzzles with /club puzzle", 3, _event("puzzle", lambda e, q: e["win"]))
+    _quest("frag2", "medium", "fragment", "Find {target} league logo fragments", 2, _event("fragment"), luck=True, needs="fragments")
     _quest("winbot3", "medium", "botwin", "Win {target} games of /penalty bot", 3, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]), hidden=True)
     _quest("freeplaywin10", "medium", "freeplay", "Win {target} games of /penalty freeplay", 10, _event("penalty", lambda e, q: e["mode"] == "freeplay" and e["win"]))
     _quest("winfriend3", "medium", "friendwin", "Win {target} games of /penalty friend", 3, _event("penalty", lambda e, q: e["mode"] == "friend" and e["win"]))
@@ -1663,6 +1769,7 @@ def _build_quest_pool():
     _quest("winlong15", "hard", "longwin", "Win {target} long games of /penalty bot", 15, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
     _quest("perfect_long", "hard", "longperfect", "Score all 10 kicks in a long /penalty bot game", 1, _event("penalty", lambda e, q: e["perfect_long"]))
     _quest("puzzle5", "hard", "puzzle", "Win {target} daily puzzles with /club puzzle", 5, _event("puzzle", lambda e, q: e["win"]))
+    _quest("frag3", "hard", "fragment", "Find {target} league logo fragments", 3, _event("fragment"), luck=True, needs="fragments")
     _quest("winbot10", "hard", "botwin", "Win {target} games of /penalty bot", 10, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]), hidden=True)
     _quest("winfriend5", "hard", "friendwin", "Win {target} games of /penalty friend", 5, _event("penalty", lambda e, q: e["mode"] == "friend" and e["win"]))
     _quest("endless15", "hard", "endless", "Score {target} in a row in /penalty endless", 15, _streak)
@@ -1767,6 +1874,8 @@ async def quest_eligibility(player: Player) -> set[str]:
                 sizes[name] += 1
                 break
     unowned = len(clubs) - len(owned & {row[0] for row in clubs})
+    have = get_fragments(player.extra_data)
+    fragments_left = sum(FRAGMENT_COUNT - len(have.get(logo.id, [])) for logo in await load_logos())
 
     allowed = set()
     for qid, spec in QUEST_POOL.items():
@@ -1775,6 +1884,8 @@ async def quest_eligibility(player: Player) -> set[str]:
         if spec.get("needs") == "unowned" and unowned < spec["target"] + 5:
             continue
         if spec.get("needs") == "families" and any(size == 0 for size in sizes.values()):
+            continue
+        if spec.get("needs") == "fragments" and fragments_left < spec["target"]:
             continue
         if spec.get("family") and sizes[spec["family"]] < 10:
             continue
@@ -1882,7 +1993,7 @@ def update_stats(stats: dict, ev: dict) -> bool:
 
 TRACKED_FRAMES = (
     "shiny", "legacy", "prismatic", "cosmic", "questmaster", "hotstreak", "pitch", "midnight",
-    "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster",
+    "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass",
 )  # frames that get a "frame unlocked" pop-up
 OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle"}  # events after which you may own new clubs
 POPUP_TIER_COLOR = {"easy": GREEN, "medium": ORANGE, "hard": RED}
@@ -2008,12 +2119,161 @@ async def send_popups(interaction: discord.Interaction, player_data, quests: lis
         log.exception("Could not send a congratulation pop-up")
 
 
-async def fire_quest(user_id: int, ev: dict, interaction: discord.Interaction | None = None):
+def get_fragments(extra_data) -> dict[int, list[int]]:
+    """{logo id: sorted fragment numbers (0 to 15) the player owns}."""
+    raw = (extra_data or {}).get(FRAGMENT_KEY)
+    owned: dict[int, list[int]] = {}
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            try:
+                logo_id = int(key)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(value, list):
+                owned[logo_id] = sorted({n for n in value if isinstance(n, int) and 0 <= n < FRAGMENT_COUNT})
+    return owned
+
+
+async def load_logos() -> list:
+    """Every league logo that has a picture, in the order they were added."""
+    return [logo async for logo in LeagueLogo.objects.select_related("family").order_by("id") if logo.image]
+
+
+def logo_title(logo) -> str:
+    name = (logo.name or "").strip()
+    if name:
+        return name
+    family = getattr(logo, "family", None)
+    return f"{family.name} logo" if family is not None else f"{NO_FAMILY_TITLE} logo"
+
+
+def read_logo_image(logo) -> bytes:
+    with logo.image.open("rb") as f:
+        return f.read()
+
+
+def fragment_event(ev: dict) -> bool:
+    """Does this event get a chance (FRAGMENT_CHANCE) to drop a fragment? Only wins and claims count, never button presses."""
+    kind = ev["kind"]
+    if kind in ("catch", "daily", "daily_pack", "claim"):
+        return True
+    if kind == "puzzle":
+        return bool(ev.get("win"))
+    if kind == "penalty":
+        mode = ev.get("mode")
+        if mode == "endless":  # a run counts as a win once it is long enough to earn the prize pack
+            return int(ev.get("streak", 0) or 0) >= PENALTY_ENDLESS_PACK_STREAK
+        return mode in ("bot", "friend") and bool(ev.get("win"))  # freeplay never counts
+    return False
+
+
+async def grant_fragment(player: Player, stats: dict, rng=random) -> dict | None:
+    """Give the player one random fragment they don't have yet. The caller holds the user lock and saves the player.
+
+    `stats` (the player's progress numbers) is changed in place when a logo is finished. Coins for a finished logo are
+    NOT paid here: the caller pays result["coins"] after saving. Returns None if there is nothing left to give.
+    """
+    logos = await load_logos()
+    owned = get_fragments(player.extra_data)
+    pool = [(logo, n) for logo in logos for n in range(FRAGMENT_COUNT) if n not in owned.get(logo.id, [])]
+    if not pool:
+        return None
+    logo, number = rng.choice(pool)
+    have = sorted(owned.get(logo.id, []) + [number])
+    owned[logo.id] = have
+    data = dict(player.extra_data or {})
+    data[FRAGMENT_KEY] = {str(logo_id): numbers for logo_id, numbers in owned.items()}
+    player.extra_data = data
+    complete = len(have) >= FRAGMENT_COUNT
+    if complete:
+        done = stats.get("logos_complete")
+        done = list(done) if isinstance(done, list) else []
+        if logo.id not in done:
+            done.append(logo.id)
+        stats["logos_complete"] = sorted(done)
+    return {"logo": logo, "number": number, "have": have, "complete": complete, "coins": FRAGMENT_COMPLETE_COINS if complete else 0}
+
+
+def fragment_shop_left(extra_data) -> int:
+    """How many Family fragments the player can still buy this week."""
+    raw = (extra_data or {}).get(FRAGMENT_SHOP_KEY)
+    week, _reset = quest_week()
+    bought = int(raw.get("bought", 0) or 0) if isinstance(raw, dict) and raw.get("week") == week else 0
+    return max(0, FRAGMENT_SHOP_LIMIT - bought)
+
+
+def fragment_summary(extra_data, logos: list) -> str:
+    """One line for /club collection: fragments found and logos finished."""
+    if not logos:
+        return ""
+    owned = get_fragments(extra_data)
+    found = sum(len(owned.get(logo.id, [])) for logo in logos)
+    finished = sum(1 for logo in logos if len(owned.get(logo.id, [])) >= FRAGMENT_COUNT)
+    return f"🧩 **{found}/{FRAGMENT_COUNT * len(logos)}** logo fragments • **{finished}/{len(logos)}** logos finished"
+
+
+def fragment_line(logo, have) -> str:
+    done = len(have) >= FRAGMENT_COUNT
+    return f"🧩 {logo_title(logo)}: {len(have)}/{FRAGMENT_COUNT}" + (" ✅" if done else "")
+
+
+def message_channel(message):
+    return getattr(message, "channel", None) if message is not None else None
+
+
+async def announce_fragment(result: dict, user_id: int, interaction: discord.Interaction | None = None, channel=None):
+    """Tell everyone: the player found a fragment. Public, never raises."""
+    try:
+        logo = result["logo"]
+        have = result["have"]
+        name = logo_title(logo)
+        if result["complete"]:
+            embed = discord.Embed(
+                title="🏆 Logo complete!",
+                description=f"<@{user_id}> finished the **{name}** logo and earned **{coins_text(result['coins'])}**!",
+                color=GOLD,
+            )
+        else:
+            embed = discord.Embed(
+                title="🧩 New fragment unlocked!",
+                description=f"<@{user_id}> unlocked a new **{name}** fragment!",
+                color=GREEN,
+            )
+        embed.add_field(name="Logo progress", value=f"{len(have)}/{FRAGMENT_COUNT} fragments", inline=False)
+        embed.set_footer(text=f"See it in /{CLUB_GROUP} gallery")
+        kwargs = {"embed": embed, "allowed_mentions": discord.AllowedMentions.none()}
+        try:
+            data = await asyncio.to_thread(read_logo_image, logo)
+            image = await asyncio.to_thread(render_fragments, data, have, PUZZLE_SIZE, PUZZLE_SIZE)
+            embed.set_image(url="attachment://fragments.png")
+            kwargs["file"] = discord.File(io.BytesIO(image), filename="fragments.png")
+        except Exception:
+            log.exception("Could not draw the fragment picture")
+        if interaction is not None:
+            try:
+                if interaction.response.is_done():
+                    await interaction.followup.send(**kwargs)
+                else:
+                    await interaction.response.send_message(**kwargs)
+                return
+            except Exception:
+                log.exception("Could not answer with the fragment message")
+                channel = channel or getattr(interaction, "channel", None)
+                if "file" in kwargs:
+                    kwargs["file"] = discord.File(io.BytesIO(image), filename="fragments.png")
+        if channel is not None:
+            await channel.send(**kwargs)
+    except Exception:
+        log.exception("Could not announce a fragment")
+
+
+async def fire_quest(user_id: int, ev: dict, interaction: discord.Interaction | None = None, channel=None):
     """Tell the quest system that something happened. Never raises, so it can't break a game.
 
     With an interaction, the player also gets a private pop-up for each quest they just finished and each frame they just unlocked.
     """
     popup = None
+    found = None
     try:
         async with user_lock(user_id):
             player, _ = await Player.objects.aget_or_create(discord_id=user_id)
@@ -2024,6 +2284,14 @@ async def fire_quest(user_id: int, ev: dict, interaction: discord.Interaction | 
             stats = dict(raw) if isinstance(raw, dict) else {}
             before = repr(stats)
             update_stats(stats, ev)
+            if fragment_event(ev) and random.random() < FRAGMENT_CHANCE:
+                try:
+                    found = await grant_fragment(player, stats)
+                except Exception:
+                    log.exception("Could not give a fragment")
+                if found is not None:
+                    changed = True
+                    apply_quest_event(state, {"kind": "fragment"})
             player.extra_data = {**(player.extra_data or {}), QSTATS_KEY: stats}  # so the frame checks see the new numbers
             frames = []
             try:
@@ -2034,6 +2302,8 @@ async def fire_quest(user_id: int, ev: dict, interaction: discord.Interaction | 
                 changed = True
             if changed:
                 await save_quests(player, state)
+            if found is not None and found["coins"] and settings.currency_name:
+                await player.add_money(found["coins"])
             finished = [q for index, q in enumerate(state["quests"]) if q["progress"] >= q["target"] and not was_done[index]]
             if interaction is not None and (finished or frames):
                 done = sum(1 for q in state["quests"] if q["progress"] >= q["target"])
@@ -2042,6 +2312,8 @@ async def fire_quest(user_id: int, ev: dict, interaction: discord.Interaction | 
         log.exception("Could not update quest progress")
     if popup is not None:
         await send_popups(interaction, *popup)
+    if found is not None:
+        await announce_fragment(found, user_id, interaction, channel)
 
 
 def quest_title(q: dict) -> str:
@@ -2199,6 +2471,9 @@ class Album:
     groups: list
     numbers: dict
     totals: dict  # tier -> copies across all clubs
+    logos: list = field(default_factory=list)  # every league logo
+    group_logos: list = field(default_factory=list)  # the logo of each group (same order as groups), or None
+    fragments: dict = field(default_factory=dict)  # logo id -> fragment numbers the player owns
 
     def tier_of(self, club_id: int) -> str:
         return best_tier(*self.tiers.get(club_id, (0, 0, 0)))
@@ -2264,7 +2539,18 @@ async def load_groups(player: Player) -> Album:
         groups.append((title, members, owned, len(members)))
 
     numbers = {club.id: index + 1 for index, club in enumerate(clubs)}
-    return Album(clubs, owned_ids, counts, tiers, groups, numbers, totals)
+    logos = await load_logos()
+    by_family: dict = {}
+    other = None
+    for logo in logos:
+        if logo.family_id is None:
+            other = other or logo
+        else:
+            by_family.setdefault(logo.family_id, logo)
+    group_logos = [other if key is None else by_family.get(key) for key in keys]
+    return Album(
+        clubs, owned_ids, counts, tiers, groups, numbers, totals, logos, group_logos, get_fragments(player.extra_data)
+    )
 
 
 def paginate(groups):
@@ -2299,10 +2585,16 @@ def paginate(groups):
     return pages, family_pages
 
 
+def fragment_page(logo, album: Album) -> dict:
+    have = album.fragments.get(logo.id, [])
+    return {"title": logo_title(logo), "owned": len(have), "total": FRAGMENT_COUNT, "entries": [], "logo": logo, "have": have}
+
+
 def build_gallery_pages(album: Album):
     pages = []
     family_pages: dict[str, int] = {}
-    for title, members, owned, total in album.groups:
+    group_logos = album.group_logos or [None] * len(album.groups)
+    for (title, members, owned, total), group_logo in zip(album.groups, group_logos):
         entries = [
             (club, club.id in album.owned_ids, album.tier_of(club.id), album.numbers[club.id], album.counts.get(club.id, 0))
             for club in members
@@ -2318,6 +2610,12 @@ def build_gallery_pages(album: Album):
                     "entries": entries[start : start + GALLERY_PER_PAGE],
                 }
             )
+        if group_logo is not None:  # the family's league logo is the last page of the family
+            pages.append(fragment_page(group_logo, album))
+    shown = {id(logo) for logo in group_logos if logo is not None}
+    for logo in album.logos:  # a logo whose family has no clubs (or a second "other" logo) still gets a page at the end
+        if id(logo) not in shown:
+            pages.append(fragment_page(logo, album))
     return pages, family_pages
 
 
@@ -2876,6 +3174,11 @@ class GalleryView(PagedView):
     async def render(self):
         page = self.pages_data[self.page]
         images = {}
+        if page.get("logo") is not None and page["have"]:
+            try:
+                images["logo"] = await asyncio.to_thread(read_logo_image, page["logo"])
+            except Exception:
+                log.exception("Could not load the league logo")
         for club, owned, *_ in page["entries"]:
             if owned:
                 try:
@@ -3028,6 +3331,7 @@ class ShopView(discord.ui.View):
         self.user_id = user_id
         self.money = money
         self.inventory = get_inventory(extra_data)
+        self.fragment_left = fragment_shop_left(extra_data)
         self.selected = "club_pack"
         self.origin: discord.Interaction | None = None
         self.item_select.options = [
@@ -3061,7 +3365,11 @@ class ShopView(discord.ui.View):
         for button, qty in zip(self.buy_buttons, SHOP_BULK):
             button.label = f"Buy x{qty} ({item['price'] * qty})"
             button.disabled = self.money < item["price"] * qty
-            if item.get("once"):  # something you can only have once: a single Buy button
+            if item.get("limit_week"):  # one at a time, and only a few every week
+                left = self.fragment_left
+                button.disabled = qty != 1 or left <= 0 or self.money < item["price"]
+                button.label = ("Sold out this week" if left <= 0 else f"Buy ({item['price']})") if qty == 1 else f"Buy x{qty}"
+            elif item.get("once"):  # something you can only have once: a single Buy button
                 button.disabled = owned or qty != 1 or self.money < item["price"]
                 button.label = "✅ Owned" if owned else (f"Buy ({item['price']})" if qty == 1 else f"Buy x{qty}")
         club_packs = self.inventory.get("club_pack", 0)
@@ -3076,6 +3384,8 @@ class ShopView(discord.ui.View):
         for key, item in SHOP_ITEMS.items():
             pointer = "▶ " if key == self.selected else ""
             owned = " ✅ **Owned**" if item.get("once") and self.inventory.get(key) else ""
+            if item.get("limit_week"):
+                owned = f" ({self.fragment_left}/{item['limit_week']} left this week)"
             line = f"{pointer}{item['emoji']} **{item['name']}**: {item['price']} {settings.currency_name}{owned}\n{item['info']}"
             if key == self.selected and item.get("details"):
                 line += "\n" + "\n".join(f"• {detail}" for detail in item["details"])
@@ -3109,12 +3419,66 @@ class ShopView(discord.ui.View):
         self.sync()
         await interaction.response.edit_message(embed=self.make_embed(), view=self)
 
+    async def buy_fragment(self, interaction: discord.Interaction, qty: int):
+        """The Family fragment: gives a random new logo fragment right away, a few a week."""
+        item = SHOP_ITEMS["family_fragment"]
+        cost = item["price"]
+        error = None
+        found = None
+        async with user_lock(self.user_id):
+            player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            left = fragment_shop_left(player.extra_data)
+            if qty != 1:
+                error = "You can only buy one Family fragment at a time."
+            elif left <= 0:
+                error = f"You've already bought {FRAGMENT_SHOP_LIMIT} Family fragments this week. It resets on Monday."
+            else:
+                try:
+                    await player.remove_money(cost)
+                except ValueError:
+                    error = f"That costs {cost} {settings.currency_name}, and you have {player.money}."
+                else:
+                    try:
+                        raw = (player.extra_data or {}).get(QSTATS_KEY)
+                        stats = dict(raw) if isinstance(raw, dict) else {}
+                        found = await grant_fragment(player, stats)
+                        if found is None:
+                            await player.add_money(cost)
+                            error = "There are no fragments left for you to get, so you were not charged."
+                        else:
+                            week, _reset = quest_week()
+                            data = dict(player.extra_data or {})
+                            data[QSTATS_KEY] = stats
+                            data[FRAGMENT_SHOP_KEY] = {"week": week, "bought": FRAGMENT_SHOP_LIMIT - left + 1}
+                            player.extra_data = data
+                            await player.asave(update_fields=["extra_data"])
+                            if found["coins"]:
+                                await player.add_money(found["coins"])
+                    except Exception:
+                        log.exception("Could not give a bought fragment")
+                        await player.add_money(cost)
+                        found = None
+                        error = "Something went wrong, so you were refunded."
+            self.money = player.money
+            self.inventory = get_inventory(player.extra_data)
+            self.fragment_left = fragment_shop_left(player.extra_data)
+        self.sync()
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+        if error:
+            await interaction.followup.send(error, ephemeral=True)
+            return
+        await announce_fragment(found, self.user_id, interaction)
+        await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost}, interaction)
+
     async def buy(self, interaction: discord.Interaction, qty: int):
         key = self.selected
         item = SHOP_ITEMS[key]
         cost = item["price"] * qty
         if not settings.currency_name:
             await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
+            return
+        if item.get("limit_week"):
+            await self.buy_fragment(interaction, qty)
             return
         error = None
         async with user_lock(self.user_id):
@@ -3333,6 +3697,8 @@ class QuestView(discord.ui.View):
         await interaction.followup.send(text, ephemeral=True)
         if frames:
             await send_popups(interaction, extra, [], frames, 0, 0, True)
+        if extra is not None:  # something was really claimed
+            await fire_quest(self.user_id, {"kind": "claim"}, interaction)
 
     @discord.ui.button(label="Reroll a quest", emoji="🔄", style=discord.ButtonStyle.secondary)
     async def reroll_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3504,6 +3870,7 @@ class BotPenaltyView(ShootView):
                 "bot", self.results, win, self.dirs_scored, self.panenkas, len(self.results) >= self.kicks, long=self.long
             ),
             interaction,
+            message_channel(getattr(self, "message", None)),
         )
 
 
@@ -3650,6 +4017,7 @@ class EndlessView(ShootView):
             self.user.id,
             penalty_event("endless", [], False, self.dirs_scored, self.panenkas, True, streak=self.streak),
             interaction,
+            message_channel(getattr(self, "message", None)),
         )
 
 
@@ -3944,6 +4312,7 @@ class FriendMatch(discord.ui.View):
                     self.panenkas[position], True,
                 ),
                 last if last is not None and last.user.id == person.id else None,
+                message_channel(getattr(self, "message", None)),
             )
 
 
@@ -4038,18 +4407,22 @@ class ChallengeView(discord.ui.View):
 # ---------------------------------------------------------------------------
 
 
-def puzzle_logo(data: bytes) -> Image.Image:
-    """The plain logo (no card background, no tier), trimmed to its edges and scaled to fit the puzzle picture."""
+def fit_logo(data: bytes, width: int, height: int) -> Image.Image:
+    """The plain logo (no card background, no tier), trimmed to its edges and scaled to fit a width x height area."""
     with Image.open(io.BytesIO(data)) as source:
         logo = source.convert("RGBA")
     box = logo.getchannel("A").point(lambda v: 255 if v > 40 else 0).getbbox()
     if box:
         logo = logo.crop(box)
-    inner = PUZZLE_SIZE - 2 * PUZZLE_PAD
-    scale = min(inner / logo.width, inner / logo.height)
+    scale = min(width / logo.width, height / logo.height)
     return logo.resize(
         (max(PUZZLE_GRID, round(logo.width * scale)), max(PUZZLE_GRID, round(logo.height * scale))), Image.LANCZOS
     )
+
+
+def puzzle_logo(data: bytes) -> Image.Image:
+    inner = PUZZLE_SIZE - 2 * PUZZLE_PAD
+    return fit_logo(data, inner, inner)
 
 
 def puzzle_box(size, index: int):
@@ -4103,6 +4476,35 @@ def render_puzzle(data: bytes, order: list[int], count: int, full: bool = False)
             canvas.paste(piece, (ox + box[0], oy + box[1]), piece)
     out = io.BytesIO()
     canvas.save(out, format="PNG")
+    return out.getvalue()
+
+
+def fragment_canvas(data: bytes | None, have, width: int, height: int, pad: int = PUZZLE_PAD) -> Image.Image:
+    """A league logo with only the fragments in `have` showing (no gaps between neighbours). One big ? if there are none."""
+    canvas = Image.new("RGB", (width, height), PUZZLE_BG)
+    shown = False
+    if data is not None and have:
+        try:
+            logo = fit_logo(data, width - 2 * pad, height - 2 * pad)
+            ox, oy = (width - logo.width) // 2, (height - logo.height) // 2
+            for index in sorted(have):
+                box = puzzle_box(logo.size, index)
+                piece = logo.crop(box)
+                canvas.paste(piece, (ox + box[0], oy + box[1]), piece)
+            shown = True
+        except Exception:
+            log.exception("Could not draw the logo fragments")
+    if not shown:
+        font = get_font(int(min(width, height) * 0.55))
+        pen = ImageDraw.Draw(canvas)
+        left, top, right, bottom = pen.textbbox((0, 0), "?", font=font)
+        pen.text(((width - (right - left)) / 2 - left, (height - (bottom - top)) / 2 - top), "?", font=font, fill=(130, 134, 148))
+    return canvas
+
+
+def render_fragments(data: bytes | None, have, width: int, height: int) -> bytes:
+    out = io.BytesIO()
+    fragment_canvas(data, have, width, height).save(out, format="PNG")
     return out.getvalue()
 
 
@@ -4454,10 +4856,14 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             return True
 
         text_groups = []
-        for title, members, owned, total in album.groups:
+        group_logos = album.group_logos or [None] * len(album.groups)
+        for (title, members, owned, total), group_logo in zip(album.groups, group_logos):
             shown = [club for club in members if keep(club)]
             if shown:
-                text_groups.append((title, [make_line(club) for club in shown], owned, total))
+                lines = [make_line(club) for club in shown]
+                if group_logo is not None:
+                    lines.append(fragment_line(group_logo, album.fragments.get(group_logo.id, [])))
+                text_groups.append((title, lines, owned, total))
         if not text_groups:
             await interaction.followup.send("No clubs match that filter yet.")
             return
@@ -4474,6 +4880,9 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             "Club collection" if mode == "all" else f"Club collection - {show.name}",
         )
         view.inventory = inventory_line(player.extra_data)
+        summary = fragment_summary(player.extra_data, album.logos)
+        if summary:
+            view.progress += "\n" + summary
         view.message = await interaction.followup.send(embed=view.make_embed(), view=view, wait=True)
 
     @app_commands.command(name="gallery")
