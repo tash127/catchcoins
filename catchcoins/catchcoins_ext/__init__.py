@@ -125,6 +125,11 @@ LEGACY_MARK = "(⭐)"  # shown in front of legacy clubs
 FEATURED_MARK = "(🔥)"  # shown in front of featured clubs in /club collection
 NO_FAMILY_TITLE = "Other clubs"  # heading for clubs without a family
 
+
+def is_other_name(name) -> bool:
+    """True for a family that is called "Other clubs" (or "Other"): it is treated like clubs without a family."""
+    return (name or "").strip().lower() in ("other clubs", "other")
+
 GALLERY_COLS = 5
 GALLERY_ROWS = 3
 GALLERY_PER_PAGE = GALLERY_COLS * GALLERY_ROWS
@@ -1828,6 +1833,8 @@ def family_group(club) -> str | None:
         name = (club.family.name or "").lower()
     except Exception:
         return None
+    if is_other_name(name):
+        return "Other"
     for group in FAMILY_QUEST_GROUPS:
         if group != "Other" and name.startswith(group.lower()):
             return group
@@ -1865,7 +1872,7 @@ async def quest_eligibility(player: Player) -> set[str]:
     }
     sizes = {name: 0 for name in FAMILY_QUEST_GROUPS}
     for _club_id, family_id, family_name in clubs:
-        if family_id is None:
+        if family_id is None or is_other_name(family_name):
             sizes["Other"] += 1
             continue
         lowered = (family_name or "").lower()
@@ -2527,7 +2534,7 @@ async def load_groups(player: Player) -> Album:
         # Normal clubs first, legacy clubs at the back (order otherwise unchanged). Clubs without a family
         # are first ordered by their country's position number, so same-country clubs sit together.
         # Players never see the country: it only decides the order.
-        if key is None:
+        if key is None or is_other_name(families[key].name):
             members = sorted(grouped[key], key=other_sort_key)
         else:
             members = sorted(grouped[key], key=lambda club: club.is_legacy)
