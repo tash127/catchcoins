@@ -124,3 +124,28 @@ class ClubOwnership(models.Model):
 
     def __str__(self):
         return f"{self.player_id} - {self.club}"
+
+
+class SpotlightClub(models.Model):
+    club = models.OneToOneField(
+        Club,
+        on_delete=models.CASCADE,
+        related_name="spotlight",
+        help_text="The club to put in the SPOTLIGHT CLUBS section of /club shop.",
+    )
+    price = models.PositiveIntegerField(default=1000, help_text="What this club costs in coins.")
+    enabled = models.BooleanField(
+        default=True,
+        help_text="Untick to take it out of the shop without deleting it. Players keep what they bought.",
+    )
+    position = models.PositiveIntegerField(
+        default=0,
+        help_text="Spotlight clubs with lower numbers are shown first (the shop shows at most 15).",
+    )
+
+    class Meta:
+        ordering = ["position", "id"]
+        verbose_name_plural = "spotlight clubs"
+
+    def __str__(self):
+        return f"{self.club} ({self.price})"
