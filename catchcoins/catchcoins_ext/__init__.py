@@ -42,6 +42,7 @@ FEATURED_REWARD = 100  # added when the club is featured
 SHINY_REWARD = 15  # added when the club is shiny 💎
 PRISMATIC_REWARD = 75  # added when the club is prismatic 🌈
 COSMIC_REWARD = 150  # added when the club is cosmic 🌌
+ECLIPSE_REWARD = 500  # added when the club is eclipse 🌑
 GUESS_TIME = 60  # seconds a single round stays open
 TWIN_TIME = 90  # seconds a twin round (2 clubs) stays open
 TWIN_CHANCE = 0.10  # chance that /guesstheclub shows two clubs (0.10 = 10%)
@@ -55,6 +56,7 @@ FEATURED_WEIGHT = 3.0  # featured clubs come up this many times as often in /gue
 SHINY_CHANCE = 1 / 20  # shiny 💎, about 1 in 20
 PRISMATIC_CHANCE = 1 / 100  # prismatic 🌈, about 1 in 100
 COSMIC_CHANCE = 1 / 150  # cosmic 🌌, about 1 in 150 (can't be crafted, only caught)
+ECLIPSE_CHANCE = 1 / 500  # eclipse 🌑, about 1 in 500, the rarest (can't be crafted, only caught)
 SHINY_STRENGTH = 0.25  # how strongly shiny logos are tinted icy blue (0 = none, 1 = full)
 SHINY_RAINBOW = 0.10  # the small rainbow hint left on shiny logos (0 = none)
 PRISMATIC_STRENGTH = 0.30  # rainbow tint on prismatic logos
@@ -121,7 +123,7 @@ PASS_KEY = "catchcoins_pass"  # saved per player: {"xp": {pass id: xp}, "claimed
 CRAFTS_KEY = "catchcoins_crafts"  # saved per player: {club id: times crafted with /club rankup}
 PASS_FRAMES = ("aurora", "lava", "artdeco", "blossom", "frost", "circuit")  # frames that only come from the club pass
 PASS_FRAME_NOTE = "obtainable through club pass"
-PASS_XP = {"normal": 1, "legacy": 2, "shiny": 2, "prismatic": 3, "cosmic": 3}  # club pass XP per club received (no stacking)
+PASS_XP = {"normal": 1, "legacy": 2, "shiny": 2, "prismatic": 3, "cosmic": 3, "eclipse": 4}  # club pass XP per club received (no stacking)
 FRAME_PUZZLE_WINS = 25  # puzzles (normal or hard) you must win to unlock the Puzzle master frame
 FRAME_GLOVES_SAVES = 100  # saves in /penalty goalkeeper that unlock the Golden gloves frame
 STATS_KEY = "catchcoins_penalty_stats"  # wins and games for /penalty bot and /penalty friend
@@ -290,6 +292,7 @@ FRAMES = {
     "legacy": "Legacy (own a ⭐ club)",
     "prismatic": "Prismatic (own a 🌈 club)",
     "cosmic": "Cosmic (own a 🌌 club)",
+    "eclipse": "Eclipse (own a 🌑 club)",
     "questmaster": "Quest Master (finish all of a week's quests)",
     "hotstreak": "Hot streak (score 20 in a row in /penalty endless)",
     "pitch": "Pitch (win 25 games of /penalty bot)",
@@ -314,6 +317,7 @@ FRAME_UNLOCKS = {
     "legacy": "legacy",
     "prismatic": "prismatic_count",
     "cosmic": "cosmic_count",
+    "eclipse": "eclipse_count",
 }
 OWNERSHIP_FRAMES = set(FRAME_UNLOCKS) | {"rosegold", "collector_silver", "collector_gold"}  # lost if progress is reset
 FRAME_COLORS = {  # body, highlight, shadow
@@ -338,7 +342,7 @@ PENALTY_PASS_PRICE = 5000  # price of the Penalty pass in /club shop (bought onc
 PUZZLE_KEY = "catchcoins_puzzle"
 PUZZLE_COOLDOWN = timedelta(hours=6)  # a new puzzle every 6 hours, counted from when you first open it (/club puzzle and /club hardpuzzle each have their own timer)
 PUZZLE_GRID = 4  # the logo is cut into GRID x GRID squares (4 x 4 = 16)
-PUZZLE_REVEAL = (1, 2, 5)  # squares shown on try 1, try 2 and try 3
+PUZZLE_REVEAL = (2, 3, 6)  # squares shown on try 1, try 2 and try 3
 PUZZLE_TRIES = len(PUZZLE_REVEAL)  # tries per puzzle (3)
 PUZZLE_REWARDS = (100, 50, 20)  # coins for winning on try 1, 2 and 3 (you also get the club)
 PUZZLE_LOSS_COINS = 10  # coins you get for losing (no club)
@@ -351,10 +355,11 @@ PUZZLE_PAD = 40  # empty space round the logo in the puzzle picture
 FRAGMENT_KEY = "catchcoins_fragments"  # saved per player: {logo id: [fragment numbers]}
 FRAGMENT_COUNT = PUZZLE_GRID * PUZZLE_GRID  # fragments per logo
 FRAGMENT_CHANCE = 1 / 50  # chance per counted interaction (a catch, a win, a daily claim, ...) of a new fragment
-FRAGMENT_COMPLETE_COINS = 1000  # coins for finishing a whole logo
+FRAGMENT_COMPLETE_COINS = 2500  # coins for finishing a whole logo
+FRAGMENT_COMPLETE_PACKS = 5  # shiny packs (put in the inventory) for finishing a whole logo
 FRAGMENT_SHOP_KEY = "catchcoins_fragment_shop"
-FRAGMENT_SHOP_PRICE = 7500  # price of the Family fragment in /club shop
-FRAGMENT_SHOP_LIMIT = 2  # Family fragments you can buy per week
+FRAGMENT_SHOP_PRICE = 7500  # price of the League fragment in /club shop
+FRAGMENT_SHOP_LIMIT = 2  # League fragments you can buy per week
 PUZZLE_BG = (92, 96, 108)  # background colour of the puzzle picture
 
 # Hard puzzle (/club hardpuzzle): two blurry squares of a logo, one guess, a partial name is enough.
@@ -441,7 +446,7 @@ SHOP_ITEMS = {
         "hold_max": 1,
     },
     "family_fragment": {
-        "name": "Family fragment",
+        "name": "League fragment",
         "emoji": "🧩",
         "price": FRAGMENT_SHOP_PRICE,
         "info": f"A random league logo fragment you don't have yet (max {FRAGMENT_SHOP_LIMIT} a week)",
@@ -476,7 +481,7 @@ SHOP_ITEMS = {
         "name": "Spotlight club token",
         "emoji": "🌟",
         "price": 0,
-        "info": "A free copy of any spotlight club, even one you bought the max of. Only available in the club pass",
+        "info": "A free copy of any spotlight club, even one you bought the max of",
         "unavailable": True,
     },
 }
@@ -497,24 +502,26 @@ ORANGE = discord.Color.orange()
 GOLD = discord.Color.gold()
 
 # The special versions of a club, from most common to rarest. "normal" is a plain club.
-TIER_NAME = {"shiny": "Shiny", "prismatic": "Prismatic", "cosmic": "Cosmic"}
-TIER_EMOJI = {"shiny": "💎", "prismatic": "🌈", "cosmic": "🌌"}
-TIER_REWARD = {"shiny": SHINY_REWARD, "prismatic": PRISMATIC_REWARD, "cosmic": COSMIC_REWARD}
+TIER_NAME = {"shiny": "Shiny", "prismatic": "Prismatic", "cosmic": "Cosmic", "eclipse": "Eclipse"}
+TIER_EMOJI = {"shiny": "💎", "prismatic": "🌈", "cosmic": "🌌", "eclipse": "🌑"}
+TIER_REWARD = {"shiny": SHINY_REWARD, "prismatic": PRISMATIC_REWARD, "cosmic": COSMIC_REWARD, "eclipse": ECLIPSE_REWARD}
 TIER_COLOR = {
     "shiny": discord.Color.from_rgb(125, 214, 245),
     "prismatic": discord.Color.from_rgb(236, 100, 220),
     "cosmic": discord.Color.from_rgb(130, 90, 255),
+    "eclipse": discord.Color.from_rgb(255, 190, 110),
 }
-TIER_OUTLINE = {"shiny": (130, 225, 255), "prismatic": (255, 110, 225), "cosmic": (150, 110, 255)}
-TIER_GLOW = {"shiny": (140, 225, 255), "prismatic": (255, 255, 255), "cosmic": (120, 210, 255)}
-TIER_GLOW_STRENGTH = {"shiny": 0.55, "prismatic": 0.8, "cosmic": 1.2}
+TIER_OUTLINE = {"shiny": (130, 225, 255), "prismatic": (255, 110, 225), "cosmic": (150, 110, 255), "eclipse": (255, 200, 130)}
+TIER_GLOW = {"shiny": (140, 225, 255), "prismatic": (255, 255, 255), "cosmic": (120, 210, 255), "eclipse": (255, 190, 110)}
+TIER_GLOW_STRENGTH = {"shiny": 0.55, "prismatic": 0.8, "cosmic": 1.2, "eclipse": 1.0}
 TIER_SPARKS = {
     "shiny": [(255, 255, 255, 225), (190, 235, 255, 215), (150, 210, 255, 210)],
     "prismatic": [(255, 255, 255, 230), (255, 240, 170, 215), (255, 190, 240, 215)],
     "cosmic": [(255, 255, 255, 230), (200, 230, 255, 220), (220, 190, 255, 215)],
+    "eclipse": [(255, 255, 255, 235), (255, 230, 180, 225), (255, 200, 130, 215)],
 }
-ART_TIERS = ("prismatic", "cosmic")  # tiers that get their own background in the gallery and showcase
-TIER_FIELD = {"shiny": "shiny_count", "prismatic": "prismatic_count", "cosmic": "cosmic_count"}  # database columns
+ART_TIERS = ("prismatic", "cosmic", "eclipse")  # tiers that get their own background in the gallery and showcase
+TIER_FIELD = {"shiny": "shiny_count", "prismatic": "prismatic_count", "cosmic": "cosmic_count", "eclipse": "eclipse_count"}  # database columns
 
 UID = "catchcoins_give_coin"
 
@@ -564,8 +571,11 @@ def accepted_answers(club: Club) -> set[str]:
 
 
 def roll_tier() -> str:
-    """One roll decides whether a spawned club is normal, shiny, prismatic or cosmic."""
+    """One roll decides whether a spawned club is normal, shiny, prismatic, cosmic or eclipse."""
     roll = random.random()
+    if roll < ECLIPSE_CHANCE:
+        return "eclipse"
+    roll -= ECLIPSE_CHANCE
     if roll < COSMIC_CHANCE:
         return "cosmic"
     roll -= COSMIC_CHANCE
@@ -577,7 +587,9 @@ def roll_tier() -> str:
     return "normal"
 
 
-def best_tier(shiny: int, prismatic: int, cosmic: int) -> str:
+def best_tier(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0) -> str:
+    if eclipse > 0:
+        return "eclipse"
     if cosmic > 0:
         return "cosmic"
     if prismatic > 0:
@@ -587,17 +599,19 @@ def best_tier(shiny: int, prismatic: int, cosmic: int) -> str:
     return "normal"
 
 
-def tier_marks(shiny: int, prismatic: int, cosmic: int) -> str:
+def tier_marks(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0) -> str:
     emojis = "".join(
-        TIER_EMOJI[tier] for tier, amount in (("shiny", shiny), ("prismatic", prismatic), ("cosmic", cosmic)) if amount
+        TIER_EMOJI[tier]
+        for tier, amount in (("shiny", shiny), ("prismatic", prismatic), ("cosmic", cosmic), ("eclipse", eclipse))
+        if amount
     )
     return f"({emojis}) " if emojis else ""
 
 
-def tier_counts_text(shiny: int, prismatic: int, cosmic: int) -> str:
+def tier_counts_text(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0) -> str:
     parts = [
         f"x{amount} {TIER_EMOJI[tier]}"
-        for tier, amount in (("shiny", shiny), ("prismatic", prismatic), ("cosmic", cosmic))
+        for tier, amount in (("shiny", shiny), ("prismatic", prismatic), ("cosmic", cosmic), ("eclipse", eclipse))
         if amount
     ]
     return ", ".join(parts)
@@ -741,8 +755,8 @@ def coins_text(amount: int) -> str:
 
 
 def club_xp(is_legacy: bool, tier: str = "normal") -> int:
-    """Club pass XP for receiving one club: normal 1, legacy or shiny 2, prismatic or cosmic 3 (never added together)."""
-    if tier in ("prismatic", "cosmic"):
+    """Club pass XP for receiving one club: normal 1, legacy or shiny 2, prismatic or cosmic 3, eclipse 4 (never added together)."""
+    if tier in ("prismatic", "cosmic", "eclipse"):
         return PASS_XP[tier]
     if tier == "shiny" or is_legacy:
         return PASS_XP["shiny"]
@@ -959,6 +973,9 @@ def apply_tier(logo: Image.Image, tier: str) -> Image.Image:
     elif tier == "prismatic":
         tinted = Image.blend(rgb, prism_stripes((w, h), 1.6, 215, 255), PRISMATIC_STRENGTH)
         glare_level = 170
+    elif tier == "eclipse":
+        tinted = Image.blend(rgb.point(lambda v: int(v * 0.92)), Image.new("RGB", (w, h), (255, 200, 130)), 0.10)
+        glare_level = 100
     else:
         cosmic = ImageOps.colorize(diagonal((w, h)), black=(150, 90, 255), white=(70, 215, 255))
         tinted = Image.blend(rgb, cosmic, COSMIC_STRENGTH)
@@ -1030,6 +1047,450 @@ def draw_flame(draw, cx, cy, r, fill):
     draw.polygon([(cx + px * r, cy + py * r) for px, py in shape], fill=fill)
 
 
+# ---- Eclipse 🌑: the rarest tier (1 in 500). Pure Pillow drawing, no extra libraries. ----
+ECLIPSE_GOLD = (255, 214, 150)
+ECLIPSE_WHITE = (255, 244, 225)
+ECLIPSE_SKY = (3, 3, 6)
+ECLIPSE_DISC = (5, 5, 9)
+
+
+def _layer(size, ss: int = 1) -> Image.Image:
+    return Image.new("RGBA", (int(size[0] * ss), int(size[1] * ss)), (0, 0, 0, 0))
+
+
+def _diamond(draw, x, y, r, fill):
+    draw.polygon([(x, y - r), (x + r, y), (x, y + r), (x - r, y)], fill=fill)
+
+
+def eclipse_corona(size, cx, cy, radius, seed: int = 3) -> Image.Image:
+    """A black sky with a golden corona around a dark disc, stars, embers and light rays (RGBA)."""
+    w, h = size
+    k = radius / 212.0
+    img = Image.new("RGB", size, ECLIPSE_SKY)
+
+    def glow(extra, blur, colour, strength):
+        mask = Image.new("L", size, 0)
+        r = radius + extra * k
+        ImageDraw.Draw(mask).ellipse([cx - r, cy - r, cx + r, cy + r], fill=255)
+        mask = mask.filter(ImageFilter.GaussianBlur(max(0.6, blur * k))).point(lambda v: int(v * strength))
+        img.paste(colour, (0, 0), mask)
+
+    glow(70, 80, (170, 80, 28), 0.85)
+    glow(22, 40, (255, 120, 40), 0.9)
+    glow(6, 16, (255, 175, 85), 1.0)
+    glow(2, 6, (255, 226, 170), 0.95)
+    glow(0, 2.5, (255, 252, 240), 1.0)
+    # soft dark edges
+    shade = ImageOps.invert(Image.radial_gradient("L")).resize(size, Image.Resampling.BICUBIC)
+    shade = shade.point(lambda v: 185 + v * 70 // 255)
+    img = ImageChops.multiply(img, Image.merge("RGB", (shade, shade, shade)))
+    img = img.convert("RGBA")
+
+    rng = random.Random(seed)
+    # long streamers
+    streamers = _layer(size)
+    sd = ImageDraw.Draw(streamers)
+    for _ in range(24):
+        a = rng.uniform(0, math.tau)
+        half = rng.uniform(0.02, 0.06)
+        length = rng.uniform(0.3, 1.1) * radius
+        pts = [
+            (cx + radius * math.cos(a - half), cy + radius * math.sin(a - half)),
+            (cx + (radius + length) * math.cos(a), cy + (radius + length) * math.sin(a)),
+            (cx + radius * math.cos(a + half), cy + radius * math.sin(a + half)),
+        ]
+        sd.polygon(pts, fill=(255, 205, 140, rng.randint(22, 46)))
+    img.alpha_composite(streamers.filter(ImageFilter.GaussianBlur(max(1.0, 3 * k))))
+    # thin rays that fade out
+    rays = _layer(size)
+    rd = ImageDraw.Draw(rays)
+    for _ in range(34):
+        a = rng.uniform(0, math.tau)
+        length = rng.uniform(90, 330) * k
+        peak = rng.uniform(0.7, 1.0)
+        steps = 24
+        for step in range(steps):
+            t = step / steps
+            ra, rb = radius + 6 * k + length * t, radius + 6 * k + length * (t + 1 / steps)
+            rd.line(
+                [(cx + ra * math.cos(a), cy + ra * math.sin(a)), (cx + rb * math.cos(a), cy + rb * math.sin(a))],
+                fill=(255, 222, 170, int(230 * (1 - t) ** 1.3 * peak)),
+                width=1,
+            )
+    img.alpha_composite(rays.filter(ImageFilter.GaussianBlur(0.5)))
+    # stars and embers
+    dots = _layer(size)
+    dd = ImageDraw.Draw(dots)
+    for _ in range(max(40, int(150 * w * h / 540000))):
+        x, y = rng.uniform(0, w), rng.uniform(0, h)
+        r = rng.choice([0.6, 0.8, 0.8, 1.2]) * max(1.0, k * 1.3)
+        dd.ellipse([x - r, y - r, x + r, y + r], fill=(255, 245, 230, rng.choice([60, 90, 130, 200])))
+    img.alpha_composite(dots)
+    embers = _layer(size)
+    ed = ImageDraw.Draw(embers)
+    for _ in range(max(20, int(70 * w * h / 540000))):
+        x, y = rng.gauss(cx, 260 * k), rng.gauss(cy + 20 * k, 190 * k)
+        r = rng.choice([1.5, 2, 2.5, 3.5]) * max(0.7, k)
+        ed.ellipse([x - r, y - r, x + r, y + r], fill=(255, rng.randint(190, 240), rng.randint(110, 170), rng.choice([110, 170, 230])))
+    img.alpha_composite(embers.filter(ImageFilter.GaussianBlur(max(1.0, 4 * k))))
+    img.alpha_composite(embers)
+    return img
+
+
+def eclipse_disc(img: Image.Image, cx, cy, radius):
+    """The black moon disc, drawn smooth by supersampling."""
+    ss = 3
+    mask = Image.new("L", (img.width * ss, img.height * ss), 0)
+    ImageDraw.Draw(mask).ellipse(
+        [(cx - radius) * ss, (cy - radius) * ss, (cx + radius) * ss, (cy + radius) * ss], fill=255
+    )
+    mask = mask.resize(img.size, Image.Resampling.LANCZOS)
+    img.paste(ECLIPSE_DISC + (255,), (0, 0), mask)
+
+
+def eclipse_ticks(size, cx, cy, radius, ss: int = 2) -> Image.Image:
+    """A fine dial of tick marks and two thin rings around the disc."""
+    k = radius / 212.0
+    layer = _layer(size, ss)
+    d = ImageDraw.Draw(layer)
+    for i in range(180):
+        a = math.radians(i * 2)
+        major, mid = i % 15 == 0, i % 5 == 0
+        r0 = (radius + 10 * k) * ss
+        r1 = r0 + (16 if major else 10 if mid else 5) * k * ss
+        alpha = 255 if major else 220 if mid else 160
+        d.line(
+            [(cx * ss + r0 * math.cos(a), cy * ss + r0 * math.sin(a)), (cx * ss + r1 * math.cos(a), cy * ss + r1 * math.sin(a))],
+            fill=ECLIPSE_GOLD + (alpha,),
+            width=max(1, int(round((3 if major else 2) * k * ss * 0.75))),
+        )
+    for rr, alpha, wd in ((radius + 7 * k, 200, 2), (radius + 34 * k, 120, 1)):
+        d.ellipse(
+            [(cx - rr) * ss, (cy - rr) * ss, (cx + rr) * ss, (cy + rr) * ss],
+            outline=ECLIPSE_WHITE + (alpha,),
+            width=max(1, int(round(wd * k * ss))),
+        )
+    return layer.resize(size, Image.Resampling.LANCZOS)
+
+
+def eclipse_wings(size, cx, cy, radius, ss: int = 2) -> Image.Image:
+    """Gold lines with diamond ends on each side, and a column of moon phases on each wing."""
+    w, h = size
+    k = radius / 212.0
+    layer = _layer(size, ss)
+    d = ImageDraw.Draw(layer)
+    for sgn in (-1, 1):
+        x0 = cx + sgn * (radius + 44 * k)
+        x1 = cx + sgn * (w / 2 - 58 * k)
+        steps = 60
+        for step in range(steps):
+            t = step / steps
+            xa, xb = x0 + (x1 - x0) * t, x0 + (x1 - x0) * (t + 1 / steps)
+            alpha = int(230 * (1 - t) ** 0.6)
+            d.line([(xa * ss, cy * ss), (xb * ss, cy * ss)], fill=ECLIPSE_GOLD + (alpha,), width=max(1, int(3 * k * ss)))
+            for off in (-7, 7):
+                d.line(
+                    [(xa * ss, (cy + off * k) * ss), (xb * ss, (cy + off * k) * ss)],
+                    fill=ECLIPSE_WHITE + (int(alpha * 0.45),),
+                    width=max(1, int(k * ss)),
+                )
+        _diamond(d, x0 * ss, cy * ss, 7 * k * ss, ECLIPSE_WHITE + (255,))
+        _diamond(d, x0 * ss, cy * ss, 4 * k * ss, (10, 8, 14, 255))
+        _diamond(d, x1 * ss, cy * ss, 5 * k * ss, ECLIPSE_GOLD + (110,))
+    # moon phases (the lit side faces outwards on each wing)
+    pieces = []
+    for sgn in (-1, 1):
+        xc = cx + sgn * (((radius + 44 * k) + (w / 2 - 58 * k)) / 2)
+        for i, phase in enumerate((0.12, 0.35, 0.55, 0.8)):
+            y = cy + (i - 1.5) * 52 * k
+            r = 15 * k * ss
+            px, py = xc * ss, y * ss
+            d.ellipse([px - r - 3 * k * ss, py - r - 3 * k * ss, px + r + 3 * k * ss, py + r + 3 * k * ss], outline=ECLIPSE_GOLD + (200,), width=max(1, int(k * ss)))
+            d.ellipse([px - r, py - r, px + r, py + r], fill=(8, 7, 12, 255))
+            side = int(2 * r + 4)
+            c = r + 2
+            lit = Image.new("L", (side, side), 0)
+            ld = ImageDraw.Draw(lit)
+            ld.pieslice([c - r, c - r, c + r, c + r], -90, 90, fill=255)
+            kk = abs(2 * phase - 1) * r
+            ld.ellipse([c - kk, c - r, c + kk, c + r], fill=0 if phase < 0.5 else 255)
+            if sgn < 0:
+                lit = ImageOps.mirror(lit)
+            circle = Image.new("L", (side, side), 0)
+            ImageDraw.Draw(circle).ellipse([c - r, c - r, c + r, c + r], fill=255)
+            lit = ImageChops.multiply(lit, circle)
+            pieces.append((lit, (int(px - c), int(py - c))))
+    for lit, pos in pieces:
+        layer.paste((255, 236, 196, 255), pos, lit)
+    return layer.resize(size, Image.Resampling.LANCZOS)
+
+
+def eclipse_ghosts(size, fx, fy, cx, cy, k) -> Image.Image:
+    """Faint lens-flare circles trailing from the flare through the middle."""
+    layer = _layer(size, 2)
+    d = ImageDraw.Draw(layer)
+    vx, vy = cx - fx, cy - fy
+    for t, r, alpha, col in (
+        (0.55, 26, 50, (255, 200, 120)),
+        (1.35, 44, 34, (255, 170, 90)),
+        (1.7, 16, 60, (255, 230, 190)),
+        (2.0, 60, 22, (255, 190, 110)),
+        (2.35, 22, 48, (255, 215, 160)),
+    ):
+        x, y, rr = (fx + vx * t) * 2, (fy + vy * t) * 2, r * k * 2
+        d.ellipse([x - rr, y - rr, x + rr, y + rr], fill=col + (alpha // 2,), outline=col + (alpha,), width=2)
+    return layer.resize(size, Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(0.8))
+
+
+def eclipse_flare(img: Image.Image, fx, fy, size, colour=ECLIPSE_WHITE):
+    """A bright diamond-ring flare: a hot core with four light streaks."""
+    layer = _layer(img.size)
+    d = ImageDraw.Draw(layer)
+    steps = 40
+    reach = (size * 2.2, size * 1.1)
+    thick = max(1, int(size * 0.045))
+    for step in range(steps):
+        t = step / steps
+        alpha = int(235 * (1 - t) ** 1.6)
+        for sgn in (-1, 1):
+            d.line(
+                [(fx + sgn * reach[0] * t, fy), (fx + sgn * reach[0] * (t + 1 / steps), fy)],
+                fill=colour + (alpha,),
+                width=thick,
+            )
+            d.line(
+                [(fx, fy + sgn * reach[1] * t), (fx, fy + sgn * reach[1] * (t + 1 / steps))],
+                fill=colour + (alpha,),
+                width=thick,
+            )
+    img.alpha_composite(layer.filter(ImageFilter.GaussianBlur(0.8)))
+    for r, blur, strength in ((size * 0.6, size * 0.3, 140), (size * 0.18, size * 0.08, 255)):
+        mask = Image.new("L", img.size, 0)
+        ImageDraw.Draw(mask).ellipse([fx - r, fy - r, fx + r, fy + r], fill=strength)
+        mask = mask.filter(ImageFilter.GaussianBlur(max(0.5, blur)))
+        img.paste(colour + (255,), (0, 0), mask)
+
+
+def eclipse_fit_logo(source: Image.Image, radius: float, finish: bool = True) -> Image.Image:
+    """Scale a club logo so its overall size matches the disc. A round logo fills the disc; other shapes may
+    poke slightly past it. Optionally darken it a little and add a thin gold rim light."""
+    src = source.convert("RGBA")
+    box = src.getchannel("A").point(lambda v: 255 if v > 16 else 0).getbbox()
+    if box is None:
+        return src
+    src = src.crop(box)
+    alpha = src.getchannel("A")
+    small = ImageOps.contain(alpha, (96, 96))
+    factor = src.width / small.width
+    sw, sh = small.size
+    far = area = 0
+    for index, value in enumerate(small.tobytes()):
+        if value > 128:
+            area += 1
+            far = max(far, (index % sw + 0.5 - sw / 2) ** 2 + (index // sw + 0.5 - sh / 2) ** 2)
+    if not area:
+        return src
+    far = math.sqrt(far) * factor
+    equal = math.sqrt(area / math.pi) * factor
+    scale = min(radius * 0.99 / equal, radius * 1.12 / far)
+    logo = src.resize((max(1, int(src.width * scale)), max(1, int(src.height * scale))), Image.Resampling.LANCZOS)
+    if not finish:
+        return logo
+    a = logo.getchannel("A")
+    edge = ImageChops.subtract(a, a.filter(ImageFilter.GaussianBlur(max(2.0, radius / 35))))
+    edge = edge.point(lambda v: min(255, int(255 * ((v / 255) ** 0.8) * 2.2)))
+    rgb = logo.convert("RGB").point(lambda v: int(v * 0.88))
+    rgb.paste(Image.new("RGB", rgb.size, (255, 225, 170)), (0, 0), edge)
+    out = rgb.convert("RGBA")
+    out.putalpha(a)
+    return out
+
+
+def eclipse_frame_border(img: Image.Image, radius: int = 36):
+    """The card's own frame: a glowing gold edge, a black band, a thin gold line and gold corner brackets."""
+    w, h = img.size
+    k = h / 600.0
+    glow = _layer(img.size)
+    ImageDraw.Draw(glow).rounded_rectangle(
+        [6 * k, 6 * k, w - 7 * k, h - 7 * k], radius=radius, outline=(255, 190, 110, 255), width=max(2, int(14 * k))
+    )
+    img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(10 * k)))
+    ss = 2
+    layer = _layer(img.size, ss)
+    d = ImageDraw.Draw(layer)
+    band = max(2, int(10 * k))
+    d.rounded_rectangle([0, 0, w * ss - 1, h * ss - 1], radius=radius * ss, outline=(6, 6, 9, 255), width=band * ss)
+    d.rounded_rectangle(
+        [band * ss, band * ss, (w - 1 - band) * ss, (h - 1 - band) * ss],
+        radius=max(2, radius - 8) * ss,
+        outline=ECLIPSE_GOLD + (255,),
+        width=max(1, int(2 * k * ss)),
+    )
+    inset = 26 * k
+    for sx in (0, 1):
+        for sy in (0, 1):
+            x = inset if sx == 0 else w - inset
+            y = inset if sy == 0 else h - inset
+            dx, dy = (1 if sx == 0 else -1), (1 if sy == 0 else -1)
+            d.line(
+                [(x * ss, (y + dy * 60 * k) * ss), (x * ss, y * ss), ((x + dx * 60 * k) * ss, y * ss)],
+                fill=ECLIPSE_GOLD + (235,),
+                width=max(1, int(3 * k * ss)),
+            )
+            d.line(
+                [((x + dx * 9 * k) * ss, (y + dy * 50 * k) * ss), ((x + dx * 9 * k) * ss, (y + dy * 9 * k) * ss), ((x + dx * 50 * k) * ss, (y + dy * 9 * k) * ss)],
+                fill=ECLIPSE_WHITE + (120,),
+                width=ss,
+            )
+            _diamond(d, x * ss, y * ss, 9 * k * ss, ECLIPSE_WHITE + (255,))
+            _diamond(d, x * ss, y * ss, 5 * k * ss, (10, 8, 14, 255))
+            _diamond(d, (x + dx * 66 * k) * ss, y * ss, 4 * k * ss, ECLIPSE_GOLD + (255,))
+            _diamond(d, x * ss, (y + dy * 66 * k) * ss, 4 * k * ss, ECLIPSE_GOLD + (255,))
+    img.alpha_composite(layer.resize(img.size, Image.Resampling.LANCZOS))
+
+
+def eclipse_tile(data: bytes, size, radius: int = 36) -> Image.Image:
+    """The full Eclipse card for a spawn: corona, black disc, dial, moon phases (wide cards only), the club and a flare."""
+    w, h = size
+    k = h / 600.0
+    wide = w >= h * 1.3
+    r_disc = min(212 * k, w * 0.36)
+    cx, cy = w / 2, h / 2
+    img = eclipse_corona(size, cx, cy, r_disc)
+    eclipse_disc(img, cx, cy, r_disc)
+    img.alpha_composite(eclipse_ticks(size, cx, cy, r_disc))
+    if wide:
+        img.alpha_composite(eclipse_wings(size, cx, cy, r_disc))
+    try:
+        with Image.open(io.BytesIO(data)) as source:
+            logo = eclipse_fit_logo(source, r_disc)
+        img.alpha_composite(logo, (int(cx - logo.width / 2), int(cy - logo.height / 2)))
+    except Exception:
+        log.exception("Could not draw an eclipse club image")
+    a = math.radians(-40)
+    fx, fy = cx + r_disc * math.cos(a), cy + r_disc * math.sin(a)
+    img.alpha_composite(eclipse_ghosts(size, fx, fy, cx, cy, k))
+    eclipse_flare(img, fx, fy, 130 * k)
+    eclipse_frame_border(img, radius)
+    return img
+
+
+def eclipse_background(size, logo_radius: float | None = None, cy: float | None = None) -> Image.Image:
+    """Just the Eclipse backdrop (no club) for gallery and showcase slots."""
+    w, h = size
+    cx = w / 2
+    cy = h / 2 if cy is None else cy
+    r_disc = (logo_radius if logo_radius else min(w, h) * 0.36) * 0.97
+    img = eclipse_corona(size, cx, cy, r_disc, seed=5)
+    eclipse_disc(img, cx, cy, r_disc)
+    img.alpha_composite(eclipse_ticks(size, cx, cy, r_disc))
+    return img
+
+
+def _frame_edge_points(x0, y0, x1, y1, r, step):
+    """Points (x, y, outward normal) every `step` px around a rounded rectangle."""
+    pieces = [
+        ("line", (x0 + r, y0), (x1 - r, y0), (0, -1)),
+        ("arc", (x1 - r, y0 + r), -90, 0),
+        ("line", (x1, y0 + r), (x1, y1 - r), (1, 0)),
+        ("arc", (x1 - r, y1 - r), 0, 90),
+        ("line", (x1 - r, y1), (x0 + r, y1), (0, 1)),
+        ("arc", (x0 + r, y1 - r), 90, 180),
+        ("line", (x0, y1 - r), (x0, y0 + r), (-1, 0)),
+        ("arc", (x0 + r, y0 + r), 180, 270),
+    ]
+    out, carry = [], 0.0
+    for piece in pieces:
+        if piece[0] == "line":
+            (ax, ay), (bx, by), normal = piece[1], piece[2], piece[3]
+            length = math.hypot(bx - ax, by - ay)
+            t = carry
+            while t < length:
+                out.append((ax + (bx - ax) * t / length, ay + (by - ay) * t / length, normal[0], normal[1]))
+                t += step
+            carry = t - length
+        else:
+            (ccx, ccy), a0, a1 = piece[1], piece[2], piece[3]
+            length = r * math.radians(a1 - a0)
+            t = carry
+            while t < length:
+                a = math.radians(a0) + t / r
+                out.append((ccx + r * math.cos(a), ccy + r * math.sin(a), math.cos(a), math.sin(a)))
+                t += step
+            carry = t - length
+    return out
+
+
+def draw_eclipse_frame(canvas, box, radius: int = 28):
+    """Eclipse showcase frame: a black dial band with tick marks, a glowing gold edge, an eclipse medallion on top,
+    gold diamonds on the corners and a diamond-ring flare."""
+    x0, y0, x1, y1 = (int(v) for v in box)
+    pad, ss = 44, 3
+    rx, ry = x0 - pad, y0 - pad
+    lw, lh = (x1 - x0) + 2 * pad, (y1 - y0) + 2 * pad
+    local = canvas.crop((rx, ry, rx + lw, ry + lh)).convert("RGBA")
+    bx0, by0, bx1, by1 = pad, pad, pad + (x1 - x0), pad + (y1 - y0)
+
+    glow = _layer((lw, lh))
+    gd = ImageDraw.Draw(glow)
+    for grow, width, colour in (
+        (20, 14, (255, 130, 40, 200)),
+        (14, 10, (255, 170, 80, 230)),
+        (10, 6, (255, 215, 150, 255)),
+        (-4, 8, (255, 170, 80, 150)),
+    ):
+        gd.rounded_rectangle(
+            [bx0 - grow, by0 - grow, bx1 + grow, by1 + grow], radius=radius + grow, outline=colour, width=width
+        )
+    local.alpha_composite(glow.filter(ImageFilter.GaussianBlur(8)))
+
+    layer = _layer((lw, lh), ss)
+    d = ImageDraw.Draw(layer)
+
+    def ring(grow, width, fill):
+        d.rounded_rectangle(
+            [(bx0 - grow) * ss, (by0 - grow) * ss, (bx1 + grow) * ss, (by1 + grow) * ss],
+            radius=(radius + grow) * ss,
+            outline=fill,
+            width=max(1, int(width * ss)),
+        )
+
+    ring(13, 13, (5, 5, 9, 255))
+    ring(1, 2, ECLIPSE_GOLD + (255,))
+    ring(13, 1.5, ECLIPSE_WHITE + (255,))
+    ring(11, 1, ECLIPSE_GOLD + (150,))
+    for px, py, nx, ny in _frame_edge_points(bx0 - 1, by0 - 1, bx1 + 1, by1 + 1, radius + 1, 9):
+        major = int((px + py) / 9) % 5 == 0
+        length = 6 if major else 3
+        sx, sy = px + nx * 3.5, py + ny * 3.5
+        d.line(
+            [(sx * ss, sy * ss), ((sx + nx * length) * ss, (sy + ny * length) * ss)],
+            fill=ECLIPSE_GOLD + ((255 if major else 170),),
+            width=ss * (2 if major else 1),
+        )
+    for cx_, cy_, sx_, sy_ in ((bx0, by0, -1, -1), (bx1, by0, 1, -1), (bx0, by1, -1, 1), (bx1, by1, 1, 1)):
+        reach = (radius + 7) * 0.7071
+        px, py = cx_ - sx_ * radius + sx_ * reach, cy_ - sy_ * radius + sy_ * reach
+        _diamond(d, px * ss, py * ss, 8 * ss, ECLIPSE_WHITE + (255,))
+        _diamond(d, px * ss, py * ss, 4.5 * ss, (8, 6, 12, 255))
+        _diamond(d, px * ss, py * ss, 2 * ss, ECLIPSE_GOLD + (255,))
+    mx, my = (bx0 + bx1) / 2, by0 - 6
+    for rr, colour in ((17, ECLIPSE_GOLD + (255,)), (14, (6, 5, 10, 255)), (12, ECLIPSE_WHITE + (255,)), (10.5, (6, 5, 10, 255))):
+        d.ellipse([(mx - rr) * ss, (my - rr) * ss, (mx + rr) * ss, (my + rr) * ss], fill=colour)
+    for i in range(16):
+        a = i * math.pi / 8
+        r0, r1 = 19, (26 if i % 2 == 0 else 23)
+        d.line(
+            [((mx + r0 * math.cos(a)) * ss, (my + r0 * math.sin(a)) * ss), ((mx + r1 * math.cos(a)) * ss, (my + r1 * math.sin(a)) * ss)],
+            fill=ECLIPSE_GOLD + (255,),
+            width=ss,
+        )
+    local.alpha_composite(layer.resize((lw, lh), Image.Resampling.LANCZOS))
+    reach = (radius + 7) * 0.7071
+    eclipse_flare(local, (bx1 - radius) + reach, (by0 + radius) - reach, 38)
+    canvas.paste(local.convert(canvas.mode), (rx, ry))
+
+
 def make_background(size, kind: str) -> Image.Image:
     w, h = size
     if kind == "shiny":
@@ -1041,15 +1502,20 @@ def make_background(size, kind: str) -> Image.Image:
         return Image.blend(Image.new("RGB", size, (26, 26, 40)), prism_stripes(size), 0.9).convert("RGBA")
     if kind == "cosmic":
         return cosmic_background(size)
+    if kind == "eclipse":
+        return eclipse_background(size).convert("RGBA")
     top, bottom = KIND_COLORS.get(kind, KIND_COLORS["normal"])
     gradient = Image.linear_gradient("L").resize((w, h))
     return ImageOps.colorize(gradient, black=top, white=bottom).convert("RGBA")
 
 
 @functools.lru_cache(maxsize=16)
-def slot_art(tier: str, w: int, h: int, radius: int) -> Image.Image:
+def slot_art(tier: str, w: int, h: int, radius: int, logo_box=None, logo_cy=None) -> Image.Image:
     """A rounded tier background for gallery slots and showcase slots (cached, never change it)."""
-    art = make_background((w, h), tier)
+    if tier == "eclipse":
+        art = eclipse_background((w, h), min(logo_box) / 2 if logo_box else None, logo_cy).convert("RGBA")
+    else:
+        art = make_background((w, h), tier)
     mask = Image.new("L", (w, h), 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
     art.putalpha(mask)
@@ -1058,6 +1524,14 @@ def slot_art(tier: str, w: int, h: int, radius: int) -> Image.Image:
 
 def make_tile(data: bytes, size, kind: str, tier: str, radius: int = 28, blur: float = 0) -> Image.Image:
     w, h = size
+    if tier == "eclipse":
+        tile = eclipse_tile(data, size, radius)  # the rarest tier has its own full card
+        if blur:
+            tile = tile.filter(ImageFilter.GaussianBlur(blur))
+        mask = Image.new("L", size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
+        tile.putalpha(mask)
+        return tile
     tile = make_background(size, kind)
     try:
         with Image.open(io.BytesIO(data)) as source:
@@ -1167,6 +1641,8 @@ def draw_frame(canvas, box, style: str, radius: int = 28):
         frame_ring(canvas, box, 12, 18, (150, 120, 255), radius, blur=8)
         frame_ring(canvas, box, 12, 12, gradient, radius)
         frame_ring(canvas, box, 1, 2, (235, 245, 255), radius)
+    elif style == "eclipse":
+        draw_eclipse_frame(canvas, box, radius)
     else:
         draw_special_frame(canvas, box, style, radius)
 
@@ -1721,7 +2197,7 @@ async def frame_lock_reason(player: Player, key: str) -> str | None:
         else:
             unlocked = await ClubOwnership.objects.filter(player=player, **{f"{field}__gt": 0}).aexists()
             tier = field.removesuffix("_count")
-            need = f"own a {TIER_NAME[tier]} {TIER_EMOJI[tier]} club"
+            need = f"own {'an' if tier == 'eclipse' else 'a'} {TIER_NAME[tier]} {TIER_EMOJI[tier]} club"
         return None if unlocked else need
     if key == "questmaster":
         return None if stats.get("quest_master") else f"finish all of a week's quests in /{CLUB_GROUP} quests-weekly"
@@ -1821,7 +2297,7 @@ def build_showcase(slots, theme, frame: str = "none") -> bytes:
         draw.rounded_rectangle([x, y, x + tile, y + tile], radius=28, fill=theme["slot"])
 
         if tier in ART_TIERS:
-            art = slot_art(tier, tile + 1, tile + 1, 28)
+            art = slot_art(tier, tile + 1, tile + 1, 28, (tile - 40, tile - 40))
             canvas.paste(art, (x, y), art)
 
         if data:
@@ -1899,7 +2375,7 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
 
         on_art = owned and tier in ART_TIERS
         if on_art:
-            art = slot_art(tier, sw + 1, sh + 1, 22)
+            art = slot_art(tier, sw + 1, sh + 1, 22, (sw - 40, sh - 100), 36 + (sh - 100) // 2)
             canvas.paste(art, (x, y), art)
             draw.rounded_rectangle(box, radius=22, outline=outline, width=line_width)
 
@@ -2471,7 +2947,7 @@ def update_stats(stats: dict, ev: dict) -> bool:
 
 
 TRACKED_FRAMES = (
-    "shiny", "legacy", "prismatic", "cosmic", "questmaster", "hotstreak", "pitch", "midnight",
+    "shiny", "legacy", "prismatic", "cosmic", "eclipse", "questmaster", "hotstreak", "pitch", "midnight",
     "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass", "goldengloves",
 )  # frames that get a "frame unlocked" pop-up
 OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle", "pack_open", "spotlight", "pass_claim", "xp"}  # events after which you may own new clubs
@@ -2699,19 +3175,31 @@ async def grant_fragment(player: Player, stats: dict, rng=random) -> dict | None
     owned[logo.id] = have
     data = dict(player.extra_data or {})
     data[FRAGMENT_KEY] = {str(logo_id): numbers for logo_id, numbers in owned.items()}
-    player.extra_data = data
     complete = len(have) >= FRAGMENT_COUNT
+    packs = 0
     if complete:
         done = stats.get("logos_complete")
         done = list(done) if isinstance(done, list) else []
         if logo.id not in done:
             done.append(logo.id)
         stats["logos_complete"] = sorted(done)
-    return {"logo": logo, "number": number, "have": have, "complete": complete, "coins": FRAGMENT_COMPLETE_COINS if complete else 0}
+        packs = FRAGMENT_COMPLETE_PACKS
+        inventory = get_inventory(data)
+        inventory["shiny_pack"] = inventory.get("shiny_pack", 0) + packs
+        data[INVENTORY_KEY] = inventory
+    player.extra_data = data
+    return {
+        "logo": logo,
+        "number": number,
+        "have": have,
+        "complete": complete,
+        "coins": FRAGMENT_COMPLETE_COINS if complete else 0,
+        "packs": packs,
+    }
 
 
 def fragment_shop_left(extra_data) -> int:
-    """How many Family fragments the player can still buy this week."""
+    """How many League fragments the player can still buy this week."""
     raw = (extra_data or {}).get(FRAGMENT_SHOP_KEY)
     week, _reset = quest_week()
     bought = int(raw.get("bought", 0) or 0) if isinstance(raw, dict) and raw.get("week") == week else 0
@@ -2737,6 +3225,34 @@ def message_channel(message):
     return getattr(message, "channel", None) if message is not None else None
 
 
+def fragment_reward_text(result: dict) -> str:
+    """What finishing a league logo gives, e.g. '5 shiny packs and 2500 coins'."""
+    parts = []
+    if result.get("packs"):
+        parts.append(f"**{result['packs']} shiny packs** 💎")
+    if result.get("coins") and settings.currency_name:
+        parts.append(f"**{coins_text(result['coins'])}**")
+    return " and ".join(parts) if parts else "a completed logo"
+
+
+async def send_logo_reward_message(result: dict, interaction: discord.Interaction):
+    """The private message a player gets when they finish a league logo. Never raises."""
+    try:
+        embed = discord.Embed(
+            title="🏆 You finished a league logo!",
+            description=(
+                f"You collected all {FRAGMENT_COUNT} fragments of **{logo_title(result['logo'])}**.\n"
+                f"Your reward: {fragment_reward_text(result)}."
+            ),
+            color=GOLD,
+        )
+        if result.get("packs"):
+            embed.set_footer(text=f"Open your shiny packs in /{CLUB_GROUP} inventory")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+    except Exception:
+        log.exception("Could not send the logo reward message")
+
+
 async def announce_fragment(result: dict, user_id: int, interaction: discord.Interaction | None = None, channel=None):
     """Tell everyone: the player found a fragment. Public, never raises."""
     try:
@@ -2746,9 +3262,11 @@ async def announce_fragment(result: dict, user_id: int, interaction: discord.Int
         if result["complete"]:
             embed = discord.Embed(
                 title="🏆 Logo complete!",
-                description=f"<@{user_id}> finished the **{name}** logo and earned **{coins_text(result['coins'])}**!",
+                description=f"<@{user_id}> finished the **{name}** logo!",
                 color=GOLD,
             )
+            if interaction is None:  # no way to send a private message, so say what they got here
+                embed.description += f"\nThey earned {fragment_reward_text(result)}."
         else:
             embed = discord.Embed(
                 title="🧩 New fragment unlocked!",
@@ -2771,6 +3289,8 @@ async def announce_fragment(result: dict, user_id: int, interaction: discord.Int
                     await interaction.followup.send(**kwargs)
                 else:
                     await interaction.response.send_message(**kwargs)
+                if result["complete"]:
+                    await send_logo_reward_message(result, interaction)
                 return
             except Exception:
                 log.exception("Could not answer with the fragment message")
@@ -3458,10 +3978,16 @@ async def give_pass_reward(player: Player, stats: dict, tier) -> dict:
                 if logo.id not in done:
                     done.append(logo.id)
                 stats["logos_complete"] = sorted(done)
+                inventory = get_inventory(data)
+                inventory["shiny_pack"] = inventory.get("shiny_pack", 0) + FRAGMENT_COMPLETE_PACKS
+                data[INVENTORY_KEY] = inventory
+                player.extra_data = data
+                reward = f"+{FRAGMENT_COMPLETE_PACKS} shiny packs 💎"
                 if settings.currency_name:
                     await player.add_money(FRAGMENT_COMPLETE_COINS)
                     result["coins"] += FRAGMENT_COMPLETE_COINS
-                result["extra"] += f"\n🏆 Logo complete! +{coins_text(FRAGMENT_COMPLETE_COINS)}"
+                    reward += f" and +{coins_text(FRAGMENT_COMPLETE_COINS)}"
+                result["extra"] += f"\n🏆 Logo complete! {reward}"
     elif kind == "frame":
         key = tier.frame
         if key not in FRAMES or key == "none":
@@ -3709,7 +4235,7 @@ class Album:
     clubs: list
     owned_ids: set
     counts: dict  # club id -> total copies
-    tiers: dict  # club id -> (shiny, prismatic, cosmic) copies
+    tiers: dict  # club id -> (shiny, prismatic, cosmic, eclipse) copies
     groups: list
     numbers: dict
     totals: dict  # tier -> copies across all clubs
@@ -3718,7 +4244,7 @@ class Album:
     fragments: dict = field(default_factory=dict)  # logo id -> fragment numbers the player owns
 
     def tier_of(self, club_id: int) -> str:
-        return best_tier(*self.tiers.get(club_id, (0, 0, 0)))
+        return best_tier(*self.tiers.get(club_id, (0, 0, 0, 0)))
 
 
 def other_sort_key(club: Club):
@@ -3736,17 +4262,18 @@ async def load_groups(player: Player) -> Album:
     rows = [
         row
         async for row in ClubOwnership.objects.filter(player=player).values_list(
-            "club_id", "count", "shiny_count", "prismatic_count", "cosmic_count"
+            "club_id", "count", "shiny_count", "prismatic_count", "cosmic_count", "eclipse_count"
         )
     ]
     counts = {row[0]: row[1] for row in rows}
-    tiers = {row[0]: (row[2], row[3], row[4]) for row in rows}
-    totals = {"shiny": 0, "prismatic": 0, "cosmic": 0}
-    for club_id, (shiny, prismatic, cosmic) in tiers.items():
+    tiers = {row[0]: (row[2], row[3], row[4], row[5]) for row in rows}
+    totals = {"shiny": 0, "prismatic": 0, "cosmic": 0, "eclipse": 0}
+    for club_id, (shiny, prismatic, cosmic, eclipse) in tiers.items():
         if club_id in club_ids:
             totals["shiny"] += shiny
             totals["prismatic"] += prismatic
             totals["cosmic"] += cosmic
+            totals["eclipse"] += eclipse
     owned_ids = set(counts)
 
     grouped: dict[int | None, list[Club]] = {}
@@ -3870,6 +4397,8 @@ def progress_text(owned: int, total: int, legacy_owned: int, legacy_total: int, 
             text += f" · 🌈={totals['prismatic']}"
         if totals["cosmic"]:
             text += f" · 🌌={totals['cosmic']}"
+        if totals.get("eclipse"):
+            text += f" · 🌑={totals['eclipse']}"
     if legacy_total:
         legacy_percent = round(legacy_owned / legacy_total * 100, 1)
         text += f"\nLegacy completion: {legacy_percent}%"
@@ -4471,7 +5000,7 @@ class RankupView(discord.ui.View):
                 )
             else:
                 changed = await rows.filter(
-                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + RANKUP_COST
+                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + RANKUP_COST
                 ).aupdate(count=F("count") - (RANKUP_COST - 1), shiny_count=F("shiny_count") + 1)
 
         if not changed:
@@ -4498,7 +5027,7 @@ class RankupView(discord.ui.View):
             log.exception("Could not count a craft")
         marks = f"{LEGACY_MARK} " if club.is_legacy else ""
         used = f"{PRISMATIC_COST} shiny copies" if tier == "prismatic" else f"{RANKUP_COST} normal copies"
-        extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count)
+        extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count)
         embed = discord.Embed(
             title="Rank up!",
             description=(
@@ -5020,7 +5549,7 @@ class ShopView(discord.ui.View):
         await fire_quest(self.user_id, {"kind": "pack_open"}, interaction)  # so frames that need clubs are checked
 
     async def buy_fragment(self, interaction: discord.Interaction, qty: int):
-        """The Family fragment: gives a random new logo fragment right away, a few a week."""
+        """The League fragment: gives a random new logo fragment right away, a few a week."""
         item = SHOP_ITEMS["family_fragment"]
         cost = item["price"]
         error = None
@@ -5029,9 +5558,9 @@ class ShopView(discord.ui.View):
             player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
             left = fragment_shop_left(player.extra_data)
             if qty != 1:
-                error = "You can only buy one Family fragment at a time."
+                error = "You can only buy one League fragment at a time."
             elif left <= 0:
-                error = f"You've already bought {FRAGMENT_SHOP_LIMIT} Family fragments this week. It resets on Monday."
+                error = f"You've already bought {FRAGMENT_SHOP_LIMIT} League fragments this week. It resets on Monday."
             else:
                 try:
                     await player.remove_money(cost)
@@ -6478,7 +7007,7 @@ def puzzle_embed(club: Club, state: dict, started: datetime, note: str = "", is_
             title="Club puzzle: failed", description=f"{text}\n\nNext puzzle <t:{ready}:R>", color=RED
         )
     else:
-        shown = PUZZLE_REVEAL[tries]
+        shown = min(PUZZLE_REVEAL[tries], len(state["order"]))  # a puzzle started before an update may have fewer squares
         lines = []
         if note:
             lines.append(note + "\n")
@@ -7298,7 +7827,7 @@ async def top_clubs_embed(user_id: int) -> discord.Embed:
     for index, row in enumerate(rows):
         marker = BOARD_MEDALS[index] if index < 3 else f"**{index + 1}.**"
         star = f"{LEGACY_MARK} " if row.club.is_legacy else ""
-        extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count)
+        extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count)
         extras = f" ({extras})" if extras else ""
         lines.append(f"{marker} {star}{row.club.name} - x{row.count}{extras}")
     embed = discord.Embed(title="🏆 Your top 10 most caught clubs", description="\n".join(lines), color=GOLD)
@@ -7443,11 +7972,12 @@ class InventoryView(discord.ui.View):
 CLUB_BOARD_PAGES = (
     ("total", "Total clubs", "🏆", "Every copy of every club"),
     ("kinds", "Different clubs", "🗂️", "How many different clubs each player has"),
-    ("normal", "Normal clubs", "⚽", "Copies that aren't shiny, prismatic or cosmic"),
+    ("normal", "Normal clubs", "⚽", "Copies that aren't shiny, prismatic, cosmic or eclipse"),
     ("legacy", "Legacy clubs", "⭐", "Copies of legacy clubs"),
     ("shiny", "Shiny clubs", "💎", "Shiny copies"),
     ("prismatic", "Prismatic clubs", "🌈", "Prismatic copies"),
     ("cosmic", "Cosmic clubs", "🌌", "Cosmic copies"),
+    ("eclipse", "Eclipse clubs", "🌑", "Eclipse copies"),
 )
 CLUB_BOARD_CACHE_SECONDS = 60
 _club_board_cache: dict = {"at": 0.0, "boards": None}
@@ -7457,14 +7987,16 @@ def club_board_values(row: dict) -> dict[str, int]:
     """One player's number for every leaderboard page, from their summed ownership rows."""
     total = board_int(row.get("total"))
     shiny, prismatic, cosmic = board_int(row.get("shiny")), board_int(row.get("prismatic")), board_int(row.get("cosmic"))
+    eclipse = board_int(row.get("eclipse"))
     return {
         "total": total,
         "kinds": board_int(row.get("kinds")),
-        "normal": max(0, total - shiny - prismatic - cosmic),
+        "normal": max(0, total - shiny - prismatic - cosmic - eclipse),
         "legacy": board_int(row.get("legacy")),
         "shiny": shiny,
         "prismatic": prismatic,
         "cosmic": cosmic,
+        "eclipse": eclipse,
     }
 
 
@@ -7497,6 +8029,7 @@ async def load_club_boards() -> dict[str, list[tuple[int, int]]]:
             shiny=Sum("shiny_count"),
             prismatic=Sum("prismatic_count"),
             cosmic=Sum("cosmic_count"),
+            eclipse=Sum("eclipse_count"),
             legacy=Sum("count", filter=Q(club__is_legacy=True)),
         )
     )
@@ -7582,7 +8115,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             app_commands.Choice(name="Missing clubs", value="missing"),
             app_commands.Choice(name="Found clubs", value="owned"),
             app_commands.Choice(name="Duplicates (2 or more copies)", value="duplicates"),
-            app_commands.Choice(name="Shiny, prismatic and cosmic", value="special"),
+            app_commands.Choice(name="Shiny, prismatic, cosmic and eclipse", value="special"),
         ]
     )
     async def collection(self, interaction: discord.Interaction, show: Optional[app_commands.Choice[str]] = None):
@@ -7607,7 +8140,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                 marks += f"{FEATURED_MARK} "
             if club.id not in album.owned_ids:
                 return f"{marks}{MISSING_MARK} {club.name}"
-            marks += tier_marks(*album.tiers.get(club.id, (0, 0, 0)))
+            marks += tier_marks(*album.tiers.get(club.id, (0, 0, 0, 0)))
             copies = album.counts.get(club.id, 0)
             suffix = f" x{copies}" if copies > 1 else ""
             return f"{marks}{OWNED_MARK} {club.name}{suffix}"
@@ -7621,7 +8154,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             if mode == "duplicates":
                 return album.counts.get(club.id, 0) >= 2
             if mode == "special":
-                return sum(album.tiers.get(club.id, (0, 0, 0))) > 0
+                return sum(album.tiers.get(club.id, (0, 0, 0, 0))) > 0
             return True
 
         text_groups = []
@@ -7705,24 +8238,49 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         await fire_quest(interaction.user.id, {"kind": "theme"}, interaction)
 
     @app_commands.command(name="frame")
-    @app_commands.describe(style="The frame around your showcase pictures")
-    @app_commands.choices(style=[app_commands.Choice(name=label, value=key) for key, label in FRAMES.items()])
-    async def frame(self, interaction: discord.Interaction, style: app_commands.Choice[str]):
+    @app_commands.describe(style="The frame around your showcase pictures (start typing to search)")
+    async def frame(self, interaction: discord.Interaction, style: str):
         """Choose a frame for your showcase."""
+        wanted = style.strip().lower()
+        key = style if style in FRAMES else next(
+            (k for k, label in FRAMES.items() if wanted in (k, label.split(" (")[0].lower())), None
+        )
+        if key is None:
+            await interaction.response.send_message(
+                "I don't know that frame. Start typing and pick one from the list.", ephemeral=True
+            )
+            return
         async with user_lock(interaction.user.id):
             player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-            reason = await frame_lock_reason(player, style.value)
+            reason = await frame_lock_reason(player, key)
             if reason:
                 await interaction.response.send_message(f"That frame unlocks when you {reason}.", ephemeral=True)
                 return
             data = dict(player.extra_data or {})
-            data[FRAME_KEY] = style.value
+            data[FRAME_KEY] = key
             player.extra_data = data
             await player.asave(update_fields=["extra_data"])
         await interaction.response.send_message(
-            f"Frame set to **{FRAMES[style.value].split(' (')[0]}**. Try /{CLUB_GROUP} showcase!", ephemeral=True
+            f"Frame set to **{FRAMES[key].split(' (')[0]}**. Try /{CLUB_GROUP} showcase!", ephemeral=True
         )
         await fire_quest(interaction.user.id, {"kind": "frame"}, interaction)
+
+    @frame.autocomplete("style")
+    async def frame_autocomplete(self, interaction: discord.Interaction, current: str):
+        """Discord shows at most 25 choices, so the list is searchable. With nothing typed, pass-only frames you haven't earned are hidden."""
+        text = current.strip().lower()
+        hidden: set[str] = set()
+        if not text:
+            player = await Player.objects.filter(discord_id=interaction.user.id).afirst()
+            raw = ((player.extra_data or {}).get(QSTATS_KEY) if player else None)
+            granted = raw.get("pass_frames") if isinstance(raw, dict) else None
+            hidden = {key for key in PASS_FRAMES if not (isinstance(granted, list) and key in granted)}
+        choices = []
+        for key, label in FRAMES.items():
+            if key in hidden or (text and text not in label.lower() and text not in key):
+                continue
+            choices.append(app_commands.Choice(name=label[:100], value=key))
+        return choices[:25]
 
     @app_commands.command(name="title")
     @app_commands.describe(text="Your album title (leave empty to go back to the default)")
@@ -7772,7 +8330,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                 rows = rows.filter(shiny_count__gte=PRISMATIC_COST)
             else:
                 rows = rows.filter(
-                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + RANKUP_COST
+                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + RANKUP_COST
                 )
             owned = await rows.select_related("club").afirst()
         if owned is None:
@@ -7790,7 +8348,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                 "copies and gives you a prismatic 🌈 version."
             )
         else:
-            normal = owned.count - owned.shiny_count - owned.prismatic_count - owned.cosmic_count
+            normal = owned.count - owned.shiny_count - owned.prismatic_count - owned.cosmic_count - owned.eclipse_count
             text = (
                 f"Rank up **{owned.club.name}**? This uses {RANKUP_COST} of your {normal} normal copies "
                 "and gives you a shiny 💎 version."
@@ -7803,7 +8361,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         if player is None:
             return []
         owned = ClubOwnership.objects.filter(player=player, club__enabled=True).filter(
-            Q(count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + RANKUP_COST)
+            Q(count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + RANKUP_COST)
             | Q(shiny_count__gte=PRISMATIC_COST)
         )
         if current:
@@ -7811,7 +8369,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         rows = [row async for row in owned.select_related("club").order_by("club__name")[:25]]
         choices = []
         for row in rows:
-            normal = row.count - row.shiny_count - row.prismatic_count - row.cosmic_count
+            normal = row.count - row.shiny_count - row.prismatic_count - row.cosmic_count - row.eclipse_count
             if normal >= RANKUP_COST:
                 choices.append(
                     app_commands.Choice(
@@ -7880,20 +8438,21 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         shiny = row.shiny_count if row else 0
         prismatic = row.prismatic_count if row else 0
         cosmic = row.cosmic_count if row else 0
-        normal = max(0, count - shiny - prismatic - cosmic)
+        eclipse = row.eclipse_count if row else 0
+        normal = max(0, count - shiny - prismatic - cosmic - eclipse)
 
         # A tier is only ticked if you hold a copy of that exact tier right now.
-        copies = {"normal": normal, "shiny": shiny, "prismatic": prismatic, "cosmic": cosmic}
+        copies = {"normal": normal, "shiny": shiny, "prismatic": prismatic, "cosmic": cosmic, "eclipse": eclipse}
         have = {tier: amount > 0 for tier, amount in copies.items()}
-        labels = {"normal": "⚪ Normal", "shiny": "💎 Shiny", "prismatic": "🌈 Prismatic", "cosmic": "🌌 Cosmic"}
+        labels = {"normal": "⚪ Normal", "shiny": "💎 Shiny", "prismatic": "🌈 Prismatic", "cosmic": "🌌 Cosmic", "eclipse": "🌑 Eclipse"}
         checklist = []
-        for tier in ("normal", "shiny", "prismatic", "cosmic"):
+        for tier in ("normal", "shiny", "prismatic", "cosmic", "eclipse"):
             line = f"{'✅' if have[tier] else '❌'} {labels[tier]}"
             if copies[tier]:
                 line += f" x{copies[tier]}"
             checklist.append(line)
 
-        top = best_tier(shiny, prismatic, cosmic)
+        top = best_tier(shiny, prismatic, cosmic, eclipse)
         found = await ClubOwnership.objects.filter(club=target).acount()
         collectors = await ClubOwnership.objects.values("player_id").distinct().acount()
         percent = round(found / collectors * 100, 1) if collectors else 0
@@ -7906,7 +8465,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         details = [f"Family: **{target.family.name}**" if target.family else "Family: none"]
         if row:
             details.append(f"Your copies: **x{count}**")
-            rarest = {"normal": "⚪ Normal", "shiny": "💎 Shiny", "prismatic": "🌈 Prismatic", "cosmic": "🌌 Cosmic"}[top]
+            rarest = labels[top]
             details.append(f"Rarest version: **{rarest}**")
             crafted = (player.extra_data or {}).get(CRAFTS_KEY)
             crafted = int(crafted.get(str(club_id), 0) or 0) if isinstance(crafted, dict) else 0
@@ -8191,7 +8750,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
     @app_commands.command(name="leaderboard")
     async def leaderboard(self, interaction: discord.Interaction):
-        """See who has the most clubs: total, different, normal, legacy, shiny, prismatic and cosmic."""
+        """See who has the most clubs: total, different, normal, legacy, shiny, prismatic, cosmic and eclipse."""
         await interaction.response.defer()
         boards = await load_club_boards()
         view = ClubBoardView(interaction.user.id, boards)
@@ -8319,7 +8878,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             return
 
         found = {
-            row.club_id: (row.club, best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count))
+            row.club_id: (row.club, best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count))
             async for row in ClubOwnership.objects.filter(
                 player=player, club_id__in=ids, club__enabled=True
             ).select_related("club")
@@ -8749,7 +9308,7 @@ class ClubGame(commands.Cog):
             "Each club has its own buttons. A wrong guess only locks you out of that club."
         )
         embed = discord.Embed(title="Twin round! Guess the clubs" if count == 2 else "Triple round! Guess the clubs")
-        order = ["normal", "shiny", "prismatic", "cosmic"]
+        order = ["normal", "shiny", "prismatic", "cosmic", "eclipse"]
         top = max(tiers, key=order.index)
         if top != "normal":
             embed.color = TIER_COLOR[top]
