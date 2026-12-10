@@ -121,6 +121,9 @@ class ClubOwnership(models.Model):
     cosmic_count = models.PositiveIntegerField(
         default=0, help_text="How many of this club's copies are the cosmic variant."
     )
+    eclipse_count = models.PositiveIntegerField(
+        default=0, help_text="How many of this club's copies are the eclipse variant."
+    )
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["player", "club"], name="catchcoins_unique_player_club")]
@@ -167,6 +170,7 @@ PASS_VARIANTS = [
     ("shiny", "Shiny"),
     ("prismatic", "Prismatic"),
     ("cosmic", "Cosmic"),
+    ("eclipse", "Eclipse"),
 ]
 PASS_ITEMS = [
     ("club_pack", "Club pack"),
@@ -184,6 +188,7 @@ PASS_FRAMES = [
     ("legacy", "Legacy"),
     ("prismatic", "Prismatic"),
     ("cosmic", "Cosmic"),
+    ("eclipse", "Eclipse"),
     ("questmaster", "Quest Master"),
     ("hotstreak", "Hot streak"),
     ("pitch", "Pitch"),
@@ -221,7 +226,7 @@ class ClubPass(models.Model):
         default=100,
         validators=[MinValueValidator(1)],
         help_text="XP needed for each tier. Every club a player receives gives 1 XP "
-        "(legacy or shiny 2, prismatic or cosmic 3).",
+        "(legacy or shiny 2, prismatic or cosmic 3, eclipse 4).",
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
