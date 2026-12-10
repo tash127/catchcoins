@@ -174,6 +174,9 @@ PASS_ITEMS = [
     ("shiny_pack", "Shiny pack"),
     ("quest_reroll", "Quest reroll"),
     ("streak_revive", "Streak revive token"),
+    ("spotlight_token", "Spotlight club token"),
+    ("lottery_ticket", "Lottery ticket"),
+    ("gold_ticket", "Gold lottery ticket"),
     ("penalty_pass", "Penalty pass"),
 ]
 PASS_FRAMES = [
@@ -191,6 +194,7 @@ PASS_FRAMES = [
     ("collector_gold", "Collector gold"),
     ("puzzlemaster", "Puzzle master"),
     ("stainedglass", "Stained glass"),
+    ("goldengloves", "Golden gloves"),
     ("aurora", "Aurora"),
     ("lava", "Lava"),
     ("artdeco", "Art deco"),
