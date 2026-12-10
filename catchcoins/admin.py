@@ -35,7 +35,7 @@ class ClubAdmin(admin.ModelAdmin):
 
 @admin.register(ClubOwnership)
 class ClubOwnershipAdmin(admin.ModelAdmin):
-    list_display = ("player", "club", "count", "shiny_count", "prismatic_count", "cosmic_count", "obtained_at")
+    list_display = ("player", "club", "count", "shiny_count", "prismatic_count", "cosmic_count", "eclipse_count", "obtained_at")
     list_select_related = ("player", "club")
     raw_id_fields = ("player",)
     search_fields = ("club__name",)
