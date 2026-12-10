@@ -88,7 +88,7 @@ PENALTY_LONG_PACK = 5  # clubs in the pack for winning a long /penalty bot game
 PENALTY_PASS_LONG_WIN_GOALS = 6  # Penalty pass: goals needed to win a long /penalty bot game (instead of PENALTY_LONG_WIN_GOALS)
 PENALTY_WINDOW = timedelta(minutes=20)  # tries in /penalty bot, long and endless refill this long after the first one is used
 PENALTY_WINDOW_KEY = "catchcoins_penalty_window"
-PENALTY_TRIES = {"bot": (2, 3), "long": (1, 2), "endless": (1, 2)}  # tries per window: (normal, with the Penalty pass)
+PENALTY_TRIES = {"bot": (2, 3), "long": (1, 2), "endless": (1, 2), "keeper": (1, 2)}  # tries per window: (normal, with the Penalty pass)
 FREEPLAY_PACK_CHANCE = 1 / 50  # /penalty freeplay: chance per goal of a lucky one-club pack
 FREEPLAY_PACK_SIZE = 1  # clubs in that lucky pack
 PENALTY_BOT_COINS = 5  # coins per goal in /penalty bot (win or lose)
@@ -97,7 +97,7 @@ PENALTY_ENDLESS_COINS = 10  # coins per goal in /penalty endless
 PENALTY_ENDLESS_PACK = 3  # clubs in the pack for a long enough /penalty endless run
 PENALTY_ENDLESS_PACK_STREAK = 10  # goals in a row needed for that pack
 PENALTY_FRIEND_PACK = 3  # clubs in the pack for winning /penalty friend
-PENALTY_PASS_COINS = 5  # Penalty pass: extra coins for every win in /penalty bot, friend and endless
+PENALTY_PASS_COINS = 5  # Penalty pass: extra coins for every win in /penalty bot, friend, endless and goalkeeper
 PENALTY_PASS_PANENKA = 1 / 18  # Penalty pass: Panenka chance per kick (instead of PANENKA_CHANCE)
 FREEPLAY_PACK_CHANCE_PASS = 1 / 30  # Penalty pass: lucky club chance per goal in /penalty freeplay
 PENALTY_MIN_BET = 100  # the smallest bet in /penalty friend (each player puts in the same amount)
@@ -109,20 +109,35 @@ FRAME_MIDNIGHT_STREAK = 30  # daily streak that unlocks the Midnight frame
 SHINY_PACK_PRICE = 500  # price of a shiny pack in /club shop (one guaranteed shiny club, may be a duplicate)
 SPOTLIGHT_KEY = "catchcoins_spotlight"  # saved per player: {club id: copies bought}
 SPOTLIGHT_LIMIT = 2  # copies of each spotlight club one player can buy
-SPOTLIGHT_MAX = 15  # most spotlight clubs shown in the shop (the menu holds 25 choices)
+SPOTLIGHT_MAX = 15  # most spotlight clubs shown in the shop (the menu holds 25 choices; the other items take some, so it is lowered below SHOP_ITEMS)
 STREAK_REVIVE_PRICE = 500  # price of the Streak revive token in /club shop (you can hold 1 at a time)
 FRAME_GLASS_LOGOS = 2  # whole logos you must finish to unlock the Stained glass frame
+XP_BOOST_KEY = "catchcoins_xp_boost"  # saved per player: when their club pass XP boost ends
+XP_BOOST_PRICE = 2500  # price of the XP boost in /club shop (used the moment it is bought)
+XP_BOOST_HOURS = 24  # how long a boost lasts
+XP_BOOST_FACTOR = 2  # club pass XP is multiplied by this while a boost runs
 PASS_KEY = "catchcoins_pass"  # saved per player: {"xp": {pass id: xp}, "claimed": {pass id: [tier ids]}}
 CRAFTS_KEY = "catchcoins_crafts"  # saved per player: {club id: times crafted with /club rankup}
 PASS_FRAMES = ("aurora", "lava", "artdeco", "blossom", "frost", "circuit")  # frames that only come from the club pass
 PASS_FRAME_NOTE = "obtainable through club pass"
 PASS_XP = {"normal": 1, "legacy": 2, "shiny": 2, "prismatic": 3, "cosmic": 3}  # club pass XP per club received (no stacking)
-FRAME_PUZZLE_WINS = 25  # daily puzzles you must win to unlock the Puzzle master frame
+FRAME_PUZZLE_WINS = 25  # puzzles (normal or hard) you must win to unlock the Puzzle master frame
+FRAME_GLOVES_SAVES = 100  # saves in /penalty goalkeeper that unlock the Golden gloves frame
 STATS_KEY = "catchcoins_penalty_stats"  # wins and games for /penalty bot and /penalty friend
 PENALTY_PICK_TIME = 20  # seconds each player has to pick a direction in /penalty friend
 PENALTY_IDLE_TIME = 60  # seconds before a solo shootout is abandoned
 PENALTY_REQUEST_TIME = 60  # seconds a friend challenge stays open
 DIRECTIONS = ("left", "middle", "right")
+# /penalty goalkeeper: you dive, the bot shoots. 6 zones (top row, then bottom row, each left to right).
+KEEPER_SHOTS = 5  # shots you face
+KEEPER_WIN_SAVES = 2  # saves needed to win
+KEEPER_SAVE_COINS = 5  # coins for every save (win or lose)
+KEEPER_PACK = 3  # clubs in the prize pack for a win
+KEEPER_CLEAN_PACK = 5  # clubs in the prize pack for a clean sheet (saving every shot)
+KEEPER_CLEAN_COINS = 250  # extra coins for a clean sheet
+KEEPER_HINT_ACCURACY = 0.75  # the run-up hint points at the right side of the goal this often
+KEEPER_NEAR_CHANCE = 0.20  # diving to a zone next to the ball gives this chance of a fingertip save
+LEADERBOARD_MIN_GAMES = 10  # games you need before you can appear in the win rate leaderboard
 DIRECTION_EMOJI = {"left": "⬅️", "middle": "⬆️", "right": "➡️"}
 PANENKA_CHANCE = 1 / 20  # chance per kick that the shooter sees a secret Panenka button (always a goal)
 
@@ -282,8 +297,9 @@ FRAMES = {
     "hattrick": "Hat-trick (catch all 3 clubs in a triple round)",
     "collector_silver": "Collector silver (own half of all clubs)",
     "collector_gold": "Collector gold (own every club)",
-    "puzzlemaster": f"Puzzle master (win {FRAME_PUZZLE_WINS} daily puzzles)",
+    "puzzlemaster": f"Puzzle master (win {FRAME_PUZZLE_WINS} puzzles)",
     "stainedglass": f"Stained glass (complete {FRAME_GLASS_LOGOS} league logos)",
+    "goldengloves": f"Golden gloves (make {FRAME_GLOVES_SAVES} saves in /penalty goalkeeper)",
     "aurora": f"Aurora ({PASS_FRAME_NOTE})",
     "lava": f"Lava ({PASS_FRAME_NOTE})",
     "artdeco": f"Art deco ({PASS_FRAME_NOTE})",
@@ -319,7 +335,7 @@ SHOP_BULK = (1, 5, 10)  # the "Buy x1 / x5 / x10" buttons in /club shop
 PENALTY_PASS_PRICE = 4500  # price of the Penalty pass in /club shop (bought once, kept for good)
 
 PUZZLE_KEY = "catchcoins_puzzle"
-PUZZLE_COOLDOWN = timedelta(hours=24)  # a new puzzle every 24 hours, counted from when you first open it (like /club pack-daily)
+PUZZLE_COOLDOWN = timedelta(hours=6)  # a new puzzle every 6 hours, counted from when you first open it (/club puzzle and /club hardpuzzle each have their own timer)
 PUZZLE_GRID = 4  # the logo is cut into GRID x GRID squares (4 x 4 = 16)
 PUZZLE_REVEAL = (1, 2, 5)  # squares shown on try 1, try 2 and try 3
 PUZZLE_TRIES = len(PUZZLE_REVEAL)  # tries per puzzle (3)
@@ -339,6 +355,27 @@ FRAGMENT_SHOP_KEY = "catchcoins_fragment_shop"
 FRAGMENT_SHOP_PRICE = 7500  # price of the Family fragment in /club shop
 FRAGMENT_SHOP_LIMIT = 2  # Family fragments you can buy per week
 PUZZLE_BG = (92, 96, 108)  # background colour of the puzzle picture
+
+# Hard puzzle (/club hardpuzzle): two blurry squares of a logo, one guess, a partial name is enough.
+HARDPUZZLE_KEY = "catchcoins_hardpuzzle"
+HARDPUZZLE_SQUARES = 2  # squares of the logo that are shown
+HARDPUZZLE_BLUR = 3  # how much the picture is blurred (0 = not at all)
+HARDPUZZLE_COINS = 225  # coins for a win (you also get the club and its club pass XP). A loss pays nothing
+HARDPUZZLE_GENERIC = {  # words that never count as a guess on their own (they are in too many club names)
+    "fc", "cf", "ac", "as", "sc", "afc", "ssc", "ss", "us", "ud", "cd", "sd", "sv", "vfb", "vfl", "fk", "bk", "sk", "kv", "rc", "rcd",
+    "real", "city", "united", "town", "club", "sporting", "athletic", "atletico", "olympique", "borussia", "dynamo", "dinamo",
+    "rapid", "royal", "red", "bayer", "manchester", "london", "de", "da", "do", "di", "del", "la", "le", "the", "of", "and", "sport",
+    "association", "football", "calcio", "futbol", "ssd",
+}
+
+# Lottery (/club lottery): pick a box, one of them holds a random club.
+LOTTERY_KEY = "catchcoins_lottery"  # saved per player: {"day": UK date, "plain": plays today, "gold": gold plays today}
+LOTTERY_PRICE = 90  # coins for one play of the normal lottery (a Lottery ticket pays for a play too)
+LOTTERY_BOXES = 3  # boxes in the normal lottery: 1 club, the rest empty
+LOTTERY_DAILY = 3  # normal lottery plays a day (coins and tickets together)
+GOLD_TICKET_PRICE = 200  # price of a Gold lottery ticket in /club shop
+GOLD_BOXES = 5  # boxes in the gold lottery: every box has a club and one of them is always shiny (or better)
+GOLD_DAILY = 3  # gold lottery plays a day
 
 QUESTS_KEY = "catchcoins_quests"
 QUEST_REWARDS = {"easy": 100, "medium": 250, "hard": 500}  # coins per finished quest
@@ -366,7 +403,19 @@ SHOP_ITEMS = {
         "name": "Shiny pack",
         "emoji": "💎",
         "price": SHINY_PACK_PRICE,
-        "info": "1 random club, guaranteed shiny (can be one you already have)",
+        "info": "1 random shiny club",
+    },
+    "lottery_ticket": {
+        "name": "Lottery ticket",
+        "emoji": "🎫",
+        "price": LOTTERY_PRICE,
+        "info": f"A free play in /club lottery: {LOTTERY_BOXES} boxes, 1 club (max {LOTTERY_DAILY} plays a day)",
+    },
+    "gold_ticket": {
+        "name": "Gold lottery ticket",
+        "emoji": "🥇",
+        "price": GOLD_TICKET_PRICE,
+        "info": f"Gold play in /club lottery: {GOLD_BOXES} boxes, all clubs, one always shiny (max {GOLD_DAILY} a day)",
     },
     "quest_reroll": {
         "name": "Quest reroll",
@@ -388,6 +437,13 @@ SHOP_ITEMS = {
         "info": f"A random league logo fragment you don't have yet (max {FRAGMENT_SHOP_LIMIT} a week)",
         "limit_week": FRAGMENT_SHOP_LIMIT,
     },
+    "xp_boost": {
+        "name": "XP boost",
+        "emoji": "⚡",
+        "price": XP_BOOST_PRICE,
+        "info": f"Doubles your club pass XP for {XP_BOOST_HOURS} hours, starting right away",
+        "instant": True,
+    },
     "penalty_pass": {
         "name": "Penalty pass",
         "emoji": "🎟️",
@@ -399,12 +455,22 @@ SHOP_ITEMS = {
             "2 long /penalty bot games every 20 minutes (instead of 1)",
             "2 /penalty endless tries every 20 minutes (instead of 1)",
             f"Long /penalty bot games: score {PENALTY_PASS_LONG_WIN_GOALS} to win (instead of {PENALTY_LONG_WIN_GOALS})",
-            f"+{PENALTY_PASS_COINS} coins for every win in /penalty bot, friend and endless",
+            "2 /penalty goalkeeper tries every 20 minutes (instead of 1)",
+            f"+{PENALTY_PASS_COINS} coins for every win in /penalty bot, friend, endless and goalkeeper",
             "Panenka chance of 1 in 18 (instead of 1 in 20)",
             "Lucky club in /penalty freeplay: 1 in 30 per goal (instead of 1 in 50)",
         ],
     },
+    "spotlight_token": {
+        "name": "Spotlight club token",
+        "emoji": "🌟",
+        "price": 0,
+        "info": "A free copy of any spotlight club, even one you bought the max of. Not for sale right now",
+        "unavailable": True,
+    },
 }
+
+SPOTLIGHT_MAX = min(SPOTLIGHT_MAX, 25 - len(SHOP_ITEMS))  # the shop menu holds 25 choices; every other item takes one
 
 CLUB_GROUP = "club"  # the /club command group
 GUESS_COMMAND = "guesstheclub"
@@ -1394,8 +1460,43 @@ def draw_pass_frame(canvas, box, style: str, radius: int = 28):
         glow_paste(canvas, layer, 3, 0.8)
 
 
+def draw_glove(canvas, cx, cy, size, body, edge, cuff, angle: float = 0.0):
+    """A goalkeeper glove (fingers up) centred at cx, cy, turned `angle` degrees anticlockwise."""
+    s = int(size)
+    layer = Image.new("RGBA", (s * 2, s * 2), (0, 0, 0, 0))
+    pen = ImageDraw.Draw(layer)
+    c = s
+    line = max(2, s // 14)
+    # four fingers, then the palm on top so they join up
+    for offset, height in ((-0.30, 0.50), (-0.10, 0.62), (0.10, 0.58), (0.30, 0.46)):
+        x = c + offset * s
+        pen.rounded_rectangle([x - 0.095 * s, c - height * s, x + 0.095 * s, c - 0.05 * s], radius=int(0.09 * s), fill=body, outline=edge, width=line)
+    # thumb pointing out to the side
+    pen.rounded_rectangle([c - 0.62 * s, c - 0.16 * s, c - 0.30 * s, c + 0.08 * s], radius=int(0.11 * s), fill=body, outline=edge, width=line)
+    pen.rounded_rectangle([c - 0.42 * s, c - 0.10 * s, c + 0.42 * s, c + 0.46 * s], radius=int(0.14 * s), fill=body, outline=edge, width=line)
+    # finger seams and the strap
+    for offset in (-0.20, 0.0, 0.20):
+        pen.line([(c + offset * s, c - 0.06 * s), (c + offset * s, c + 0.10 * s)], fill=edge, width=max(1, line // 2))
+    pen.rounded_rectangle([c - 0.40 * s, c + 0.34 * s, c + 0.40 * s, c + 0.66 * s], radius=int(0.06 * s), fill=cuff, outline=edge, width=line)
+    pen.line([(c - 0.40 * s, c + 0.50 * s), (c + 0.40 * s, c + 0.50 * s)], fill=(255, 255, 255, 230), width=max(1, line // 2))
+    if angle:
+        layer = layer.rotate(angle, resample=Image.BICUBIC, center=(c, c))
+    canvas.paste(layer, (int(cx - c), int(cy - c)), layer)
+
+
+def net_image(size, line=(235, 240, 250), base=(18, 52, 40), step: int = 14) -> Image.Image:
+    """A goal net: a diamond mesh of thin white lines over dark green."""
+    image = Image.new("RGB", size, base)
+    pen = ImageDraw.Draw(image)
+    w, h = size
+    for k in range(-h, w + h, step):
+        pen.line([(k, 0), (k + h, h)], fill=line, width=1)
+        pen.line([(k, h), (k + h, 0)], fill=line, width=1)
+    return image
+
+
 def draw_special_frame(canvas, box, style: str, radius: int = 28):
-    """The unlockable frames: Quest Master, Hot streak, Pitch, Midnight, Rose gold, Hat-trick, Puzzle master, Stained glass and Collector."""
+    """The unlockable frames: Quest Master, Hot streak, Pitch, Midnight, Rose gold, Hat-trick, Puzzle master, Stained glass, Golden gloves and Collector."""
     x0, y0, x1, y1 = box
     if style == "questmaster":
         gold = ImageOps.colorize(diagonal(canvas.size), black=(150, 100, 14), white=(255, 232, 140))
@@ -1535,6 +1636,19 @@ def draw_special_frame(canvas, box, style: str, radius: int = 28):
                     pen.ellipse([cx + sign * 6 - 10, cy - 10, cx + sign * 6 + 10, cy + 10], fill=colour, outline=(20, 24, 50), width=2)
                 else:
                     pen.ellipse([cx + sign * 14 - 8, cy - 8, cx + sign * 14 + 8, cy + 8], fill=(20, 24, 50))
+    elif style == "goldengloves":
+        gold = ImageOps.colorize(diagonal(canvas.size), black=(150, 100, 14), white=(255, 232, 140))
+        frame_ring(canvas, box, 24, 30, (255, 200, 60), radius, blur=14)
+        frame_ring(canvas, box, 24, 24, gold, radius)
+        frame_ring(canvas, box, 19, 13, net_image(canvas.size), radius)
+        frame_ring(canvas, box, 24, 2, (96, 66, 8), radius)
+        frame_ring(canvas, box, 6, 2, (255, 244, 190), radius)
+        frame_ring(canvas, box, 1, 2, (96, 66, 8), radius)
+        pen = ImageDraw.Draw(canvas)
+        for cx, cy, angle in ((x0 - 2, y0 - 2, 40), (x1 + 2, y0 - 2, -40), (x0 - 2, y1 + 2, 140), (x1 + 2, y1 + 2, -140)):
+            draw_glove(canvas, cx, cy, 54, (255, 214, 80), (96, 66, 8), (200, 140, 30), angle)
+        for cx in ((x0 + x1) / 2 - 44, (x0 + x1) / 2, (x0 + x1) / 2 + 44):
+            draw_star(pen, cx, y0 - 14, 12 if cx == (x0 + x1) / 2 else 9, (255, 226, 110))
     elif style in PASS_FRAMES:
         draw_pass_frame(canvas, box, style, radius)
     elif style in ("collector_silver", "collector_gold"):
@@ -1602,10 +1716,15 @@ async def frame_lock_reason(player: Player, key: str) -> str | None:
         if isinstance(done, list) and len(done) >= FRAME_GLASS_LOGOS:
             return None
         return f"complete {FRAME_GLASS_LOGOS} league logos (collect all {FRAGMENT_COUNT} fragments of each)"
+    if key == "goldengloves":
+        saves = int(stats.get("keeper_saves", 0) or 0)
+        if saves >= FRAME_GLOVES_SAVES:
+            return None
+        return f"make {FRAME_GLOVES_SAVES} saves in /penalty goalkeeper ({min(saves, FRAME_GLOVES_SAVES)}/{FRAME_GLOVES_SAVES})"
     if key == "puzzlemaster":
         if int(stats.get("puzzle_wins", 0) or 0) >= FRAME_PUZZLE_WINS:
             return None
-        return f"win {FRAME_PUZZLE_WINS} daily puzzles with /{CLUB_GROUP} puzzle"
+        return f"win {FRAME_PUZZLE_WINS} puzzles with /{CLUB_GROUP} puzzle or /{CLUB_GROUP} hardpuzzle"
     if key in OWNERSHIP_FRAMES:
         rows = [(row[0], row[1]) async for row in Club.objects.filter(enabled=True).values_list("id", "family_id")]
         owned = {
@@ -1912,6 +2031,10 @@ def _new_family(ev, q) -> int:
     return 1
 
 
+def _keeper_win(ev, q) -> int:
+    return 1 if ev["kind"] == "penalty" and ev["mode"] == "keeper" and ev["win"] else 0
+
+
 def _streak(ev, q) -> int:
     if ev["kind"] != "penalty" or ev["mode"] != "endless":
         return 0
@@ -1936,7 +2059,7 @@ def _build_quest_pool():
     _quest("buy2", "easy", "buy", "Buy {target} club packs", 2, _event("buy_pack", amount=lambda e, q: e["n"]))
     _quest("playbot5", "easy", "botwin", "Play {target} games of /penalty bot", 5, _event("penalty", lambda e, q: e["mode"] == "bot" and e["completed"]))
     _quest("winlong1", "easy", "longwin", "Win a long game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
-    _quest("puzzle1", "easy", "puzzle", "Win a daily puzzle with /club puzzle", 1, _event("puzzle", lambda e, q: e["win"]))
+    _quest("puzzle1", "easy", "puzzle", "Win a puzzle with /club puzzle", 1, _event("puzzle", lambda e, q: e["win"]))
     _quest("frag1", "easy", "fragment", "Find a league logo fragment", 1, _event("fragment"), luck=True, needs="fragments")
     # Old win-a-bot-game quests: no longer handed out, but kept so quests players already have still work.
     _quest("winbot1", "easy", "botwin", "Win a game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]), hidden=True)
@@ -1965,6 +2088,11 @@ def _build_quest_pool():
     _quest("spend250", "easy", "spend", "Spend {target} coins in /club shop", 250, _event("shop_spend", amount=lambda e, q: e["amount"]))
     _quest("goals20", "easy", "goals", "Score {target} goals across all penalty modes", 20, _event("penalty", amount=lambda e, q: e["goals"]))
     _quest("panenka_e", "easy", "panenka", "Score a Panenka in any penalty mode", 1, _event("penalty", amount=lambda e, q: e["panenkas"]))
+    _quest("gkwin1", "easy", "keeperwin", "Win a game of /penalty goalkeeper", 1, _keeper_win)
+    _quest("gksaves2", "easy", "keepersaves", "Make {target} saves in /penalty goalkeeper", 2, _event("penalty", lambda e, q: e["mode"] == "keeper", amount=lambda e, q: e["saves"]))
+    _quest("fingertip1", "easy", "keepersaves", "Make a fingertip save in /penalty goalkeeper", 1, _event("penalty", lambda e, q: e["mode"] == "keeper", amount=lambda e, q: e["fingertips"]), luck=True)
+    _quest("buyticket1", "easy", "lottery", "Buy a lottery ticket", 1, _event("buy_ticket", lambda e, q: not e["gold"], amount=lambda e, q: e["n"]))
+    _quest("buygold1", "easy", "lottery", "Buy a gold lottery ticket", 1, _event("buy_ticket", lambda e, q: e["gold"], amount=lambda e, q: e["n"]))
 
     # ---- medium
     _quest("catch50", "medium", "catch", "Catch {target} clubs", 50, _event("catch"))
@@ -1982,7 +2110,7 @@ def _build_quest_pool():
     _quest("prismatic1", "medium", "prismatic", "Catch a prismatic club", 1, _event("catch", lambda e, q: e["tier"] == "prismatic"), luck=True)
     _quest("winbot10m", "medium", "botwin", "Win {target} games of /penalty bot", 10, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]))
     _quest("winlong5", "medium", "longwin", "Win {target} long games of /penalty bot", 5, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
-    _quest("puzzle3", "medium", "puzzle", "Win {target} daily puzzles with /club puzzle", 3, _event("puzzle", lambda e, q: e["win"]))
+    _quest("puzzle3", "medium", "puzzle", "Win {target} puzzles with /club puzzle", 3, _event("puzzle", lambda e, q: e["win"]))
     _quest("frag2", "medium", "fragment", "Find {target} league logo fragments", 2, _event("fragment"), luck=True, needs="fragments")
     _quest("winbot3", "medium", "botwin", "Win {target} games of /penalty bot", 3, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]), hidden=True)
     _quest("freeplaywin10", "medium", "freeplay", "Win {target} games of /penalty freeplay", 10, _event("penalty", lambda e, q: e["mode"] == "freeplay" and e["win"]))
@@ -1998,6 +2126,9 @@ def _build_quest_pool():
     _quest("shiny_legacy", "medium", "shiny", "Catch a shiny legacy club", 1, _event("catch", lambda e, q: e["tier"] == "shiny" and e["legacy"]), luck=True)
     _quest("directions", "medium", "directions", "Score left, middle and right in one penalty game", 1, _event("penalty", dirs))
     _quest("dailypack5", "medium", "dailypack", "Claim /club pack-daily {target} times", 5, _event("daily_pack"))
+    _quest("gkwin3", "medium", "keeperwin", "Win {target} games of /penalty goalkeeper", 3, _keeper_win)
+    _quest("hardpuzzle1", "medium", "hardpuzzle", "Win a hard puzzle with /club hardpuzzle", 1, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
+    _quest("buyticket5", "medium", "lottery", "Buy {target} lottery tickets", 5, _event("buy_ticket", lambda e, q: not e["gold"], amount=lambda e, q: e["n"]))
 
     # ---- hard
     _quest("rankup_prismatic", "hard", "rankup", "Rank up a club to prismatic", 1, _event("rankup", lambda e, q: e["tier"] == "prismatic"))
@@ -2021,7 +2152,7 @@ def _build_quest_pool():
     _quest("winbot25", "hard", "botwin", "Win {target} games of /penalty bot", 25, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]))
     _quest("winlong15", "hard", "longwin", "Win {target} long games of /penalty bot", 15, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
     _quest("perfect_long", "hard", "longperfect", "Score all 10 kicks in a long /penalty bot game", 1, _event("penalty", lambda e, q: e["perfect_long"]))
-    _quest("puzzle5", "hard", "puzzle", "Win {target} daily puzzles with /club puzzle", 5, _event("puzzle", lambda e, q: e["win"]))
+    _quest("puzzle5", "hard", "puzzle", "Win {target} puzzles with /club puzzle", 5, _event("puzzle", lambda e, q: e["win"]))
     _quest("frag3", "hard", "fragment", "Find {target} league logo fragments", 3, _event("fragment"), luck=True, needs="fragments")
     _quest("winbot10", "hard", "botwin", "Win {target} games of /penalty bot", 10, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]), hidden=True)
     _quest("winfriend5", "hard", "friendwin", "Win {target} games of /penalty friend", 5, _event("penalty", lambda e, q: e["mode"] == "friend" and e["win"]))
@@ -2034,6 +2165,8 @@ def _build_quest_pool():
     _quest("new25", "hard", "new", "Catch {target} clubs you don't own yet", 25, _event("catch", lambda e, q: e["new"]), needs="unowned")
     _quest("speed3", "hard", "speed", "Catch a club in under {seconds} seconds", 1, _fast("hard"), seconds=QUEST_SPEED["hard"])
     _quest("rankup5", "hard", "rankup", "Rank up {target} clubs to shiny", 5, _event("rankup", lambda e, q: e["tier"] == "shiny"))
+    _quest("gkwin5", "hard", "keeperwin", "Win {target} games of /penalty goalkeeper", 5, _keeper_win)
+    _quest("hardpuzzle5", "hard", "hardpuzzle", "Win {target} hard puzzles with /club hardpuzzle", 5, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
     _quest("pass1", "hard", "pass", "Clear {target} tier in club pass", 1, _event("pass_tier", amount=lambda e, q: e["n"]), needs="pass")
     _quest("pass2", "hard", "pass", "Clear {target} tiers in club pass", 2, _event("pass_tier", amount=lambda e, q: e["n"]), needs="pass")
 
@@ -2264,7 +2397,7 @@ def update_stats(stats: dict, ev: dict) -> bool:
 
 TRACKED_FRAMES = (
     "shiny", "legacy", "prismatic", "cosmic", "questmaster", "hotstreak", "pitch", "midnight",
-    "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass",
+    "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass", "goldengloves",
 )  # frames that get a "frame unlocked" pop-up
 OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle", "pack_open", "spotlight", "pass_claim", "xp"}  # events after which you may own new clubs
 POPUP_TIER_COLOR = {"easy": GREEN, "medium": ORANGE, "hard": RED}
@@ -2442,7 +2575,7 @@ def fragment_event(ev: dict) -> bool:
         mode = ev.get("mode")
         if mode == "endless":  # a run counts as a win once it is long enough to earn the prize pack
             return int(ev.get("streak", 0) or 0) >= PENALTY_ENDLESS_PACK_STREAK
-        return mode in ("bot", "friend") and bool(ev.get("win"))  # freeplay never counts
+        return mode in ("bot", "friend", "keeper") and bool(ev.get("win"))  # freeplay never counts
     return False
 
 
@@ -2753,6 +2886,18 @@ def penalty_event(
     }
 
 
+def keeper_event(saved, fingertips: int, win: bool, completed: bool) -> dict:
+    """The quest event for a /penalty goalkeeper game. `saved` has one True/False for every shot you faced."""
+    saves = sum(1 for result in saved if result)
+    event = penalty_event("keeper", [], win, [], 0, completed)
+    event.update(
+        saves=saves,
+        fingertips=fingertips,
+        clean=bool(saved) and len(saved) >= KEEPER_SHOTS and saves == len(saved),
+    )
+    return event
+
+
 # ---------------------------------------------------------------------------
 # Club pass
 # ---------------------------------------------------------------------------
@@ -2810,6 +2955,18 @@ def pass_progress(club_pass, tiers: list, data: dict) -> dict:
     return {"xp": xp, "per": per, "total": total, "cap": cap, "reached": reached, "claimed": claimed, "ready": ready}
 
 
+def xp_boost_end(extra_data):
+    """When the player's XP boost ends, or None if no boost is running."""
+    raw = (extra_data or {}).get(XP_BOOST_KEY)
+    try:
+        end = datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        return None
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=dt_timezone.utc)
+    return end if end > timezone.now() else None
+
+
 async def add_pass_xp(player: Player, xp: int):
     """Add club pass XP to the live pass. The caller holds the user lock and saves the player.
 
@@ -2821,6 +2978,8 @@ async def add_pass_xp(player: Player, xp: int):
     total = await ClubPassTier.objects.filter(club_pass_id=club_pass.id).acount()
     if not total:
         return False, 0, None
+    if xp_boost_end(player.extra_data) is not None:
+        xp *= XP_BOOST_FACTOR
     data = get_pass_data(player.extra_data)
     per = max(1, int(club_pass.xp_per_tier or 1))
     key = str(club_pass.id)
@@ -2917,13 +3076,14 @@ def draw_reward_icon(canvas, box, tier, theme):
     elif kind == "item":
         colour = {
             "club_pack": (70, 120, 220), "legacy_pack": (214, 160, 40), "shiny_pack": (90, 190, 240),
-            "quest_reroll": (60, 170, 110), "streak_revive": (230, 100, 30), "penalty_pass": (200, 50, 70),
+            "quest_reroll": (60, 170, 110), "streak_revive": (230, 100, 30), "penalty_pass": (200, 50, 70), "spotlight_token": (226, 150, 30),
+            "lottery_ticket": (60, 150, 200), "gold_ticket": (214, 160, 30),
         }.get(tier.item, theme["accent"])
         w, h = size * 0.42, size * 0.54
         left, top = cx - w / 2, cy - h / 2 - size * 0.05
         pen.rounded_rectangle([left, top, left + w, top + h], radius=18, fill=colour, outline=(255, 255, 255), width=4)
         mx, my = cx, top + h / 2
-        if tier.item in ("club_pack", "legacy_pack"):
+        if tier.item in ("club_pack", "legacy_pack", "spotlight_token", "lottery_ticket", "gold_ticket"):
             draw_star(pen, mx, my, w * 0.3, (255, 240, 170))
         elif tier.item == "shiny_pack":
             draw_diamond(pen, mx, my, w * 0.3, (235, 250, 255))
@@ -3027,7 +3187,7 @@ def scaled_pass_square(tier, data, theme, frame, outer: int) -> Image.Image:
     return square.resize((outer, outer), Image.LANCZOS)
 
 
-def pass_embed(club_pass, state: dict, note: str = "") -> discord.Embed:
+def pass_embed(club_pass, state: dict, note: str = "", boost=None) -> discord.Embed:
     reached, total, per = state["reached"], state["total"], state["per"]
     into = state["xp"] - reached * per
     if reached >= total:
@@ -3038,21 +3198,13 @@ def pass_embed(club_pass, state: dict, note: str = "") -> discord.Embed:
     if state["ready"]:
         count = len(state["ready"])
         lines.append(f"🎁 **{count} reward{'s' if count != 1 else ''} ready to claim!**")
+    if boost is not None:
+        lines.append(f"⚡ **XP boost** ends <t:{int(boost.timestamp())}:R>")
     if club_pass.ends_at is not None:
         lines.append(f"⏳ Ends <t:{int(club_pass.ends_at.timestamp())}:R>")
     if note:
         lines.append(note)
-    embed = discord.Embed(title=f"🎟️ {club_pass.name}", description="\n".join(lines), color=GOLD)
-    embed.add_field(
-        name="How to earn XP",
-        value=(
-            "Every club you catch or win gives XP: normal **1** - ⭐ legacy or 💎 shiny **2** - 🌈 prismatic or 🌌 cosmic **3**.\n"
-            "Clubs from stored or bought packs don't count."
-        ),
-        inline=False,
-    )
-    embed.set_footer(text=f"See every reward with /{CLUB_GROUP} passview")
-    return embed
+    return discord.Embed(title=f"🎟️ {club_pass.name}", description="\n".join(lines), color=GOLD)
 
 
 async def pass_overview(user_id: int):
@@ -3072,6 +3224,7 @@ async def pass_overview(user_id: int):
         "state": state,
         "theme": get_theme(player.extra_data),
         "frame": frame if frame in FRAMES else "none",
+        "boost": xp_boost_end(player.extra_data),
     }
 
 
@@ -3081,7 +3234,7 @@ async def render_pass_menu(overview: dict, note: str = ""):
     entries = []
     for index, tier, role in pass_entries(overview["tiers"], state):
         entries.append((index, tier, role, await reward_data(tier)))
-    embed = pass_embed(overview["pass"], state, note)
+    embed = pass_embed(overview["pass"], state, note, overview.get("boost"))
     file = None
     try:
         image = await asyncio.to_thread(build_pass_image, entries, overview["theme"], overview["frame"], state["per"])
@@ -3123,7 +3276,7 @@ async def give_pass_reward(player: Player, stats: dict, tier) -> dict:
         quantity = max(1, int(tier.item_quantity or 1))
         data = dict(player.extra_data or {})
         inventory = get_inventory(data)
-        if spec is None or spec.get("limit_week") or spec.get("spotlight"):
+        if spec is None or spec.get("limit_week") or spec.get("spotlight") or spec.get("instant"):
             result["note"] = "That item isn't available."
         elif spec.get("once") and inventory.get(tier.item):
             result["note"] = f"You already own the {spec['name']}."
@@ -3236,7 +3389,8 @@ async def reward_message(item: dict, theme: dict, old: bool):
         if tier.reward_type == "frame":
             text += f"\nWear it with /{CLUB_GROUP} frame."
         elif tier.reward_type == "item":
-            text += f"\nIt's in your inventory. Use it from /{CLUB_GROUP} shop."
+            where = "lottery" if tier.item in ("lottery_ticket", "gold_ticket") else "shop"
+            text += f"\nIt's in your inventory. Use it from /{CLUB_GROUP} {where}."
     else:
         text = f"{name}\n{result['note'] or 'This reward could not be given.'}"
     if result["extra"]:
@@ -3350,7 +3504,7 @@ class PassView(discord.ui.View):
 
 
 async def build_pass_list(user_id: int):
-    """(page count, function that makes one page) for /club passview, or None when no pass is live."""
+    """(page count, function that makes one page) for the All rewards button, or None when no pass is live."""
     overview = await pass_overview(user_id)
     if overview is None:
         return None
@@ -4317,6 +4471,7 @@ class ShopView(discord.ui.View):
         self.inventory = get_inventory(extra_data)
         self.fragment_left = fragment_shop_left(extra_data)
         self.spot_bought = get_spotlight_bought(extra_data)
+        self.boost_until = xp_boost_end(extra_data)
         self.selected = "club_pack"
         self.origin: discord.Interaction | None = None
         self.items = dict(SHOP_ITEMS)
@@ -4330,7 +4485,7 @@ class ShopView(discord.ui.View):
             }
         self.item_select.options = [
             discord.SelectOption(
-                label=f"{item['name']} ({item['price']} {settings.currency_name})"[:100],
+                label=(f"{item['name']} (Unavailable)" if item.get("unavailable") else f"{item['name']} ({item['price']} {settings.currency_name})")[:100],
                 value=key,
                 emoji=item["emoji"],
                 description=item["info"][:100],
@@ -4359,7 +4514,14 @@ class ShopView(discord.ui.View):
         for button, qty in zip(self.buy_buttons, SHOP_BULK):
             button.label = f"Buy x{qty} ({item['price'] * qty})"
             button.disabled = self.money < item["price"] * qty
-            if item.get("spotlight"):  # a few copies per club
+            if item.get("unavailable"):  # can't be bought (for example the Spotlight club token)
+                button.disabled = True
+                button.label = "Unavailable" if qty == 1 else f"Buy x{qty}"
+            elif item.get("instant"):  # used the moment it is bought (the XP boost): one at a time, not while one runs
+                active = self.boost_until is not None and self.boost_until > timezone.now()
+                button.disabled = qty != 1 or active or self.money < item["price"]
+                button.label = ("⚡ Boost active" if active else f"Buy ({item['price']})") if qty == 1 else f"Buy x{qty}"
+            elif item.get("spotlight"):  # a few copies per club
                 left = SPOTLIGHT_LIMIT - self.spot_bought.get(item["spotlight"].club_id, 0)
                 button.disabled = qty > left or self.money < item["price"] * qty
                 if left <= 0:
@@ -4384,6 +4546,9 @@ class ShopView(discord.ui.View):
         self.open_legacy.disabled = legacy_packs <= 0
         self.open_shiny.label = f"Open a shiny pack ({shiny_packs})"
         self.open_shiny.disabled = shiny_packs <= 0
+        tokens = self.inventory.get("spotlight_token", 0)
+        self.use_token.label = f"Use spotlight token ({tokens})"
+        self.use_token.disabled = tokens <= 0 or not item.get("spotlight")
 
     def make_embed(self) -> discord.Embed:
         lines = []
@@ -4397,6 +4562,12 @@ class ShopView(discord.ui.View):
                 )
                 continue
             owned = " ✅ **Owned**" if item.get("once") and self.inventory.get(key) else ""
+            if item.get("unavailable"):
+                have = self.inventory.get(key, 0)
+                lines.append(f"{pointer}{item['emoji']} **{item['name']}**: Unavailable" + (f" (you have {have})" if have else "") + f"\n{item['info']}")
+                continue
+            if item.get("instant") and self.boost_until is not None and self.boost_until > timezone.now():
+                owned = f" ⚡ **Active** until <t:{int(self.boost_until.timestamp())}:R>"
             if item.get("hold_max") and self.inventory.get(key, 0) >= item["hold_max"]:
                 owned = " ✅ **You have one**"
             if item.get("limit_week"):
@@ -4517,6 +4688,106 @@ class ShopView(discord.ui.View):
         await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost}, interaction)
         await fire_quest(self.user_id, {"kind": "spotlight"}, interaction)
 
+    async def buy_boost(self, interaction: discord.Interaction, qty: int):
+        """The XP boost: starts the moment it is bought and doubles club pass XP for XP_BOOST_HOURS hours."""
+        cost = SHOP_ITEMS["xp_boost"]["price"]
+        error = None
+        end = None
+        async with user_lock(self.user_id):
+            player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            running = xp_boost_end(player.extra_data)
+            if qty != 1:
+                error = "You can only buy one XP boost at a time."
+            elif running is not None:
+                error = f"Your XP boost is already running. It ends <t:{int(running.timestamp())}:R>."
+            elif await active_pass() is None:
+                error = "There's no club pass right now, so a boost would be wasted. You weren't charged."
+            else:
+                try:
+                    await player.remove_money(cost)
+                except ValueError:
+                    error = f"That costs {cost} {settings.currency_name}, and you have {player.money}."
+                else:
+                    try:
+                        end = timezone.now() + timedelta(hours=XP_BOOST_HOURS)
+                        data = dict(player.extra_data or {})
+                        data[XP_BOOST_KEY] = end.isoformat()
+                        player.extra_data = data
+                        await player.asave(update_fields=["extra_data"])
+                    except Exception:
+                        log.exception("Could not start an XP boost")
+                        await player.add_money(cost)
+                        end = None
+                        error = "Something went wrong, so you were refunded."
+            self.money = player.money
+            self.inventory = get_inventory(player.extra_data)
+            self.boost_until = xp_boost_end(player.extra_data)
+        self.sync()
+        await interaction.response.edit_message(**await self.payload())
+        if error:
+            await interaction.followup.send(error, ephemeral=True)
+            return
+        embed = discord.Embed(
+            title="⚡ XP boost activated!",
+            description=f"{interaction.user.mention} doubled their club pass XP until <t:{int(end.timestamp())}:R>!",
+            color=GOLD,
+        )
+        embed.set_footer(text=f"Spent {cost} {settings.currency_name}")
+        await interaction.followup.send(embed=embed)
+        await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost}, interaction)
+
+    async def redeem_token(self, interaction: discord.Interaction):
+        """Use a Spotlight club token: a free copy of the selected spotlight club. It ignores the buying limit."""
+        spot = self.items[self.selected].get("spotlight")
+        if spot is None:
+            await interaction.response.send_message("Pick a spotlight club in the menu first.", ephemeral=True)
+            return
+        error = None
+        club = None
+        data = None
+        is_new = False
+        async with user_lock(self.user_id):
+            player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            fresh = await SpotlightClub.objects.select_related("club").filter(
+                pk=spot.pk, enabled=True, club__enabled=True
+            ).afirst()
+            inventory = get_inventory(player.extra_data)
+            if fresh is None:
+                error = "That club isn't in the spotlight any more."
+            elif not inventory.get("spotlight_token"):
+                error = "You don't have a Spotlight club token."
+            else:
+                try:
+                    club = fresh.club
+                    data = await asyncio.to_thread(read_image, club)
+                    is_new = await record_find(player, club)
+                    inventory["spotlight_token"] -= 1
+                    extra = dict(player.extra_data or {})
+                    extra[INVENTORY_KEY] = inventory
+                    player.extra_data = extra
+                    await player.asave(update_fields=["extra_data"])
+                except Exception:
+                    log.exception("Could not use a spotlight token")
+                    club = None
+                    error = "Something went wrong, so your token wasn't used."
+            self.money = player.money
+            self.inventory = get_inventory(player.extra_data)
+        self.sync()
+        await interaction.response.edit_message(**await self.payload())
+        if error:
+            await interaction.followup.send(error, ephemeral=True)
+            return
+        embed = discord.Embed(
+            title="🌟 Spotlight token used!",
+            description=f"{interaction.user.mention} got **{club.name}** {'(New)' if is_new else '(Duplicate)'}",
+            color=GOLD,
+        )
+        filename = "club" + (os.path.splitext(club.image.name)[1] or ".png")
+        embed.set_image(url=f"attachment://{filename}")
+        embed.set_footer(text="From a Spotlight club token - it doesn't use up your buying limit")
+        await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename=filename))
+        await fire_quest(self.user_id, {"kind": "pack_open"}, interaction)  # so frames that need clubs are checked
+
     async def buy_fragment(self, interaction: discord.Interaction, qty: int):
         """The Family fragment: gives a random new logo fragment right away, a few a week."""
         item = SHOP_ITEMS["family_fragment"]
@@ -4575,8 +4846,14 @@ class ShopView(discord.ui.View):
         if not settings.currency_name:
             await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
             return
+        if item.get("unavailable"):
+            await interaction.response.send_message(f"The {item['name']} can't be bought right now.", ephemeral=True)
+            return
         if item.get("spotlight"):
             await self.buy_spotlight(interaction, qty)
+            return
+        if item.get("instant"):
+            await self.buy_boost(interaction, qty)
             return
         if item.get("limit_week"):
             await self.buy_fragment(interaction, qty)
@@ -4626,6 +4903,8 @@ class ShopView(discord.ui.View):
         await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost}, interaction)
         if key in ("club_pack", "legacy_pack", "shiny_pack"):
             await fire_quest(self.user_id, {"kind": "buy_pack", "n": qty}, interaction)
+        elif key in ("lottery_ticket", "gold_ticket"):
+            await fire_quest(self.user_id, {"kind": "buy_ticket", "gold": key == "gold_ticket", "n": qty}, interaction)
 
     async def open_stored(self, interaction: discord.Interaction, key: str):
         async with user_lock(self.user_id):
@@ -4710,6 +4989,10 @@ class ShopView(discord.ui.View):
     @discord.ui.button(label="Open a shiny pack", emoji="💎", style=discord.ButtonStyle.primary, row=2)
     async def open_shiny(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.open_stored(interaction, "shiny_pack")
+
+    @discord.ui.button(label="Use spotlight token", emoji="🌟", style=discord.ButtonStyle.primary, row=2)
+    async def use_token(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.redeem_token(interaction)
 
 
 class RerollView(discord.ui.View):
@@ -5149,6 +5432,257 @@ class EndlessView(ShootView):
         await fire_quest(
             self.user.id,
             dict(penalty_event("endless", [], False, self.dirs_scored, self.panenkas, True, streak=self.streak), xp=pack_xp),
+            interaction,
+            message_channel(getattr(self, "message", None)),
+        )
+
+
+# ---------------------------------------------------------------------------
+# /penalty goalkeeper
+# ---------------------------------------------------------------------------
+
+KEEPER_ZONES = ("top left", "top middle", "top right", "bottom left", "bottom middle", "bottom right")  # row by row
+KEEPER_ARROWS = ("↖️", "⬆️", "↗️", "↙️", "⬇️", "↘️")
+KEEPER_RUNUP = (  # what the commentator says about the run-up: the left, middle or right of the goal
+    (
+        "He keeps glancing at the **left** post...",
+        "His eyes are fixed on the **left** side of the goal.",
+        "He's lining it up towards the **left**.",
+    ),
+    (
+        "He looks like he's going **down the middle**.",
+        "He's staring straight at the **centre** of the goal.",
+        "His run-up is dead straight, aiming **through the middle**.",
+    ),
+    (
+        "He keeps glancing at the **right** post...",
+        "His eyes are fixed on the **right** side of the goal.",
+        "He's lining it up towards the **right**.",
+    ),
+)
+KEEPER_SAVE_LINES = (
+    "🧤 **SAVE!** You read it perfectly. He put it **{ball}** and you were there!",
+    "🧤 **WHAT A SAVE!** Down to your **{dive}** and you pushed it away!",
+    "🧤 **Stopped!** He went **{ball}** and you guessed right.",
+)
+KEEPER_FINGER_LINES = (
+    "🧤 **Fingertip save!** You dived **{dive}**, he put it **{ball}** and you just got a glove to it!",
+    "🧤 **Just got there!** Stretching to your **{dive}**, you tipped his **{ball}** shot away with your fingertips!",
+    "🧤 **Unbelievable reach!** Fingertips on it as it flew **{ball}**!",
+)
+KEEPER_NEAR_LINES = (
+    "⚽ **GOAL!** You dived **{dive}** and just missed it as it went **{ball}**. So close!",
+    "⚽ **GOAL!** Your glove brushed it but it crept in **{ball}**. Agonising!",
+)
+KEEPER_GOAL_LINES = (
+    "⚽ **GOAL!** You dived **{dive}** but he put it **{ball}**.",
+    "⚽ **GOAL!** Wrong way: you went **{dive}** and it flew **{ball}**.",
+    "⚽ **GOAL!** He sent you the wrong way. It went **{ball}**.",
+)
+
+
+def keeper_near(a: int, b: int) -> bool:
+    """Are two of the 6 zones next to each other? (Same row and one column apart, or the same column. Corners don't count.)"""
+    if a == b:
+        return False
+    row_a, col_a = divmod(a, 3)
+    row_b, col_b = divmod(b, 3)
+    return (row_a == row_b and abs(col_a - col_b) == 1) or (col_a == col_b and row_a != row_b)
+
+
+def keeper_hint_side(target: int) -> int:
+    """Which side of the goal (0 left, 1 middle, 2 right) the run-up hint points at. It is right KEEPER_HINT_ACCURACY of the time."""
+    side = target % 3
+    if random.random() < KEEPER_HINT_ACCURACY:
+        return side
+    return random.choice([other for other in range(3) if other != side])
+
+
+def keeper_totals(extra_data) -> tuple[int, int]:
+    """(saves, games) a player has made in /penalty goalkeeper."""
+    raw = (extra_data or {}).get(QSTATS_KEY)
+    if not isinstance(raw, dict):
+        return 0, 0
+    try:
+        return max(0, int(raw.get("keeper_saves", 0) or 0)), max(0, int(raw.get("keeper_games", 0) or 0))
+    except (TypeError, ValueError):
+        return 0, 0
+
+
+class KeeperView(discord.ui.View):
+    """/penalty goalkeeper: the bot takes 5 penalties, you pick a zone to dive to."""
+
+    def __init__(self, user, passed: bool = False, tries: str = ""):
+        super().__init__(timeout=PENALTY_IDLE_TIME)
+        self.user = user
+        self.passed = passed  # owns the Penalty pass
+        self.tries = tries  # the "tries left" line
+        self.finished = False
+        self.message = None
+        self.last = ""
+        self.hint_line = ""
+        self.hint_used = False
+        self.saved: list[bool] = []
+        self.fingertips = 0
+        self.target = random.randrange(len(KEEPER_ZONES))  # where the next shot is going
+        for zone in range(len(KEEPER_ZONES)):
+            button = discord.ui.Button(
+                label=KEEPER_ZONES[zone].capitalize(), emoji=KEEPER_ARROWS[zone], style=discord.ButtonStyle.primary, row=zone // 3
+            )
+            button.callback = self.make_callback(zone)
+            self.add_item(button)
+        self.hint_button = discord.ui.Button(label="Read the run-up (1 left)", emoji="👀", style=discord.ButtonStyle.secondary, row=2)
+        self.hint_button.callback = self.hint_pressed
+        self.add_item(self.hint_button)
+
+    def make_callback(self, zone: int):
+        async def callback(interaction: discord.Interaction):
+            await self.dive(interaction, zone)
+
+        return callback
+
+    def make_embed(self) -> discord.Embed:
+        saves = sum(self.saved)
+        conceded = [not result for result in self.saved]
+        text = f"{shot_row(conceded, KEEPER_SHOTS)}\nSaves: **{saves}** (you need {KEEPER_WIN_SAVES} to win)\n"
+        if self.last:
+            text += f"\n{self.last}\n"
+        if self.hint_line:
+            text += f"\n{self.hint_line}\n"
+        text += f"\nShot {len(self.saved) + 1}/{KEEPER_SHOTS}: pick where to dive!"
+        if self.tries:
+            text += f"\n\n{self.tries}"
+        embed = discord.Embed(title="Penalty goalkeeper", description=text)
+        embed.set_footer(
+            text=f"{KEEPER_WIN_SAVES} or more saves wins a pack of {KEEPER_PACK} clubs • {KEEPER_SAVE_COINS} coins per save • "
+            f"save all {KEEPER_SHOTS} for a clean sheet"
+        )
+        return embed
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user.id:
+            await interaction.response.send_message("This isn't your penalty. Run the command yourself!", ephemeral=True)
+            return False
+        return True
+
+    async def hint_pressed(self, interaction: discord.Interaction):
+        if self.finished:
+            await interaction.response.send_message("This game is already over.", ephemeral=True)
+            return
+        if self.hint_used:
+            await interaction.response.send_message("You already read the run-up this game.", ephemeral=True)
+            return
+        self.hint_used = True
+        self.hint_line = "👀 " + random.choice(KEEPER_RUNUP[keeper_hint_side(self.target)])
+        self.hint_button.disabled = True
+        self.hint_button.label = "Run-up read (0 left)"
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+    async def dive(self, interaction: discord.Interaction, zone: int):
+        if self.finished:
+            await interaction.response.send_message("This game is already over.", ephemeral=True)
+            return
+        ball = self.target
+        names = {"dive": KEEPER_ZONES[zone], "ball": KEEPER_ZONES[ball]}
+        near = keeper_near(zone, ball)
+        if zone == ball:
+            saved = True
+            self.last = random.choice(KEEPER_SAVE_LINES).format(**names)
+        elif near and random.random() < KEEPER_NEAR_CHANCE:
+            saved = True
+            self.fingertips += 1
+            self.last = random.choice(KEEPER_FINGER_LINES).format(**names)
+        else:
+            saved = False
+            self.last = random.choice(KEEPER_NEAR_LINES if near else KEEPER_GOAL_LINES).format(**names)
+        self.saved.append(saved)
+        self.hint_line = ""
+        if len(self.saved) >= KEEPER_SHOTS:
+            await self.finish(interaction)
+            return
+        self.target = random.randrange(len(KEEPER_ZONES))
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+    async def on_timeout(self):
+        if not self.finished:
+            await self.finish(None, timed_out=True)
+
+    async def show_final(self, interaction: discord.Interaction | None, embed: discord.Embed):
+        if interaction is not None:
+            await interaction.response.edit_message(embed=embed, view=None)
+        elif self.message is not None:
+            try:
+                await self.message.edit(embed=embed, view=None)
+            except discord.HTTPException:
+                pass
+
+    async def finish(self, interaction: discord.Interaction | None = None, timed_out: bool = False):
+        self.finished = True
+        self.stop()
+        saves = sum(self.saved)
+        completed = len(self.saved) >= KEEPER_SHOTS
+        win = saves >= KEEPER_WIN_SAVES and not timed_out
+        clean = completed and saves == KEEPER_SHOTS and not timed_out
+        coins = saves * KEEPER_SAVE_COINS
+        bonus = PENALTY_PASS_COINS if win and self.passed else 0
+        clean_coins = KEEPER_CLEAN_COINS if clean else 0
+        pack_size = KEEPER_CLEAN_PACK if clean else KEEPER_PACK
+        async with user_lock(self.user.id):
+            player, _ = await Player.objects.aget_or_create(discord_id=self.user.id)
+            data = with_penalty_result(player.extra_data, win)
+            raw = data.get(QSTATS_KEY)
+            stats = dict(raw) if isinstance(raw, dict) else {}
+            stats["keeper_saves"] = int(stats.get("keeper_saves", 0) or 0) + saves
+            stats["keeper_games"] = int(stats.get("keeper_games", 0) or 0) + 1
+            data[QSTATS_KEY] = stats
+            player.extra_data = data
+            await player.asave(update_fields=["extra_data"])
+            if settings.currency_name and coins + bonus + clean_coins:
+                await player.add_money(coins + bonus + clean_coins)
+
+        text = f"{shot_row([not result for result in self.saved], KEEPER_SHOTS)}\nFinal saves: **{saves}/{KEEPER_SHOTS}**\n"
+        if self.last:
+            text += f"\n{self.last}\n"
+        if timed_out:
+            text += "\n⏱️ You took too long, so the game was called off."
+        elif clean:
+            text += f"\n✨ **CLEAN SHEET!** You saved every shot. That earns a pack of {KEEPER_CLEAN_PACK} clubs instead!"
+        elif win:
+            text += f"\n🏆 **You win!** {KEEPER_WIN_SAVES} or more saves earns a pack of {KEEPER_PACK} clubs."
+        else:
+            text += f"\nNot enough saves this time. You need {KEEPER_WIN_SAVES} to win."
+        if settings.currency_name and coins:
+            text += f"\n+{coins_text(coins)} for your saves."
+        if settings.currency_name and clean_coins:
+            text += f"\n✨ +{coins_text(clean_coins)} clean sheet bonus."
+        if settings.currency_name and bonus:
+            text += f"\n🎟️ +{coins_text(bonus)} Penalty pass win bonus."
+        if self.fingertips:
+            text += f"\n🧤 Fingertip saves: **{self.fingertips}**"
+        if self.tries:
+            text += f"\n\n{self.tries}"
+        embed = discord.Embed(title="Penalty goalkeeper over", description=text, color=GREEN if win else RED)
+        await self.show_final(interaction, embed)
+
+        pack_xp = 0
+        if win:
+            try:
+                lines, featured, image = await grant_pack(player, pack_size)
+                pack_xp = getattr(lines, "xp", 0)
+                if lines:
+                    pack, file = pack_embed(
+                        "Goalkeeper prize pack opened!", lines, featured, image,
+                        "Free for your clean sheet" if clean else "Free for winning",
+                    )
+                    if interaction is not None:
+                        await interaction.followup.send(content=self.user.mention, embed=pack, file=file)
+                    elif self.message is not None:
+                        await self.message.channel.send(content=self.user.mention, embed=pack, file=file)
+            except Exception:
+                log.exception("Could not open the goalkeeper prize pack")
+        await fire_quest(
+            self.user.id,
+            dict(keeper_event(self.saved, self.fingertips, win, completed), xp=pack_xp),
             interaction,
             message_channel(getattr(self, "message", None)),
         )
@@ -5599,7 +6133,7 @@ def puzzle_order(fills: list[float]) -> list[int]:
     return [first] + rest[: wanted - 1]
 
 
-def render_puzzle(data: bytes, order: list[int], count: int, full: bool = False) -> bytes:
+def render_puzzle(data: bytes, order: list[int], count: int, full: bool = False, blur: float = 0) -> bytes:
     """The puzzle picture: the first `count` squares of the logo on a plain background, everything else empty."""
     logo = puzzle_logo(data)
     canvas = Image.new("RGB", (PUZZLE_SIZE, PUZZLE_SIZE), PUZZLE_BG)
@@ -5612,6 +6146,8 @@ def render_puzzle(data: bytes, order: list[int], count: int, full: bool = False)
             box = puzzle_box(logo.size, index)
             piece = logo.crop(box)
             canvas.paste(piece, (ox + box[0], oy + box[1]), piece)
+    if blur and not full:
+        canvas = canvas.filter(ImageFilter.GaussianBlur(blur))
     out = io.BytesIO()
     canvas.save(out, format="PNG")
     return out.getvalue()
@@ -5650,9 +6186,9 @@ def make_puzzle(data: bytes) -> list[int]:
     return puzzle_order(puzzle_fills(puzzle_logo(data)))
 
 
-def read_puzzle_state(extra_data):
-    """(state dict, when it was started) for the player's current puzzle, or None."""
-    raw = (extra_data or {}).get(PUZZLE_KEY)
+def read_puzzle_state(extra_data, key: str = PUZZLE_KEY):
+    """(state dict, when it was started) for the player's current puzzle (or hard puzzle with HARDPUZZLE_KEY), or None."""
+    raw = (extra_data or {}).get(key)
     if not isinstance(raw, dict):
         return None
     try:
@@ -5676,13 +6212,13 @@ def puzzle_embed(club: Club, state: dict, started: datetime, note: str = "", is_
             f", plus **{coins_text(PUZZLE_REWARDS[state['won_try'] - 1])}**." if settings.currency_name else "."
         ))
         lines.append(f"\nNext puzzle <t:{ready}:R>")
-        embed = discord.Embed(title="Daily club puzzle: solved!", description="\n".join(lines), color=GREEN)
+        embed = discord.Embed(title="Club puzzle: solved!", description="\n".join(lines), color=GREEN)
     elif status == "lost":
         text = f"❌ Out of tries! It was **{club.name}**."
         if settings.currency_name and PUZZLE_LOSS_COINS:
             text += f"\nYou get **{coins_text(PUZZLE_LOSS_COINS)}** for playing, but not the club."
         embed = discord.Embed(
-            title="Daily club puzzle: failed", description=f"{text}\n\nNext puzzle <t:{ready}:R>", color=RED
+            title="Club puzzle: failed", description=f"{text}\n\nNext puzzle <t:{ready}:R>", color=RED
         )
     else:
         shown = PUZZLE_REVEAL[tries]
@@ -5697,7 +6233,7 @@ def puzzle_embed(club: Club, state: dict, started: datetime, note: str = "", is_
             lines.append("Win now: the club")
         lines.append("-# Skipping a turn uses up a try. A wrong guess uses one too.")
         lines.append(f"-# New puzzle <t:{ready}:R>")
-        embed = discord.Embed(title="Daily club puzzle", description="\n".join(lines), color=discord.Color.blurple())
+        embed = discord.Embed(title="Club puzzle", description="\n".join(lines), color=discord.Color.blurple())
     return embed
 
 
@@ -5718,7 +6254,7 @@ class PuzzleModal(discord.ui.Modal, title="Which club is this?"):
 
 
 class PuzzleView(discord.ui.View):
-    """One player's daily puzzle. The progress lives in the player's saved data, so it survives restarts."""
+    """One player's puzzle. The progress lives in the player's saved data, so it survives restarts."""
 
     def __init__(self, user_id: int, club: Club, data: bytes, state: dict, started: datetime):
         super().__init__(timeout=600)
@@ -5827,6 +6363,504 @@ class PuzzleView(discord.ui.View):
                 {"kind": "puzzle", "win": True, "try": self.state["won_try"], "xp": club_xp(bool(self.club.is_legacy))},
                 interaction,
             )
+
+
+def edit_distance(a: str, b: str, limit: int) -> int:
+    """How many single-letter slips turn a into b. Gives up early (returning limit + 1) once it is clear it is more than `limit`."""
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    previous = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        current = [i]
+        for j, cb in enumerate(b, 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (ca != cb)))
+        if min(current) > limit:
+            return limit + 1
+        previous = current
+    return previous[-1]
+
+
+def hardpuzzle_names(club: Club):
+    """(whole names, single words) a hard puzzle guess can match: the name and alternative names, and their distinctive words."""
+    whole = accepted_answers(club)
+    words = set()
+    for source in [club.name] + re.split(r"[,\n]", club.alternative_names or ""):
+        for word in re.split(r"[^\w]+", source):
+            token = normalise(word)
+            if len(token) >= 3 and token not in HARDPUZZLE_GENERIC and not token.isdigit():
+                words.add(token)
+    return whole, words
+
+
+def hardpuzzle_correct(guess: str, club: Club) -> bool:
+    """Is this guess good enough for /club hardpuzzle? A full or alternative name, one distinctive word of the name
+    (never a word like FC, Real, City or United on its own), or a close spelling of a longer name."""
+    answer = normalise(guess or "")
+    if len(answer) < 3:
+        return False
+    whole, words = hardpuzzle_names(club)
+    if answer in whole or answer in words:
+        return True
+    for target in whole | words:
+        if len(target) < 6:
+            continue
+        allowed = 2 if len(target) >= 11 else 1
+        if edit_distance(answer, target, allowed) <= allowed:
+            return True
+    return False
+
+
+def hardpuzzle_embed(club: Club, state: dict, started: datetime, note: str = "", is_new: bool = False) -> discord.Embed:
+    ready = int((started + PUZZLE_COOLDOWN).timestamp())
+    status = state["status"]
+    if status == "won":
+        text = f"🎉 Correct! It was **{club.name}**.\n{'(New) ' if is_new else ''}The club is yours"
+        text += f", plus **{coins_text(HARDPUZZLE_COINS)}**." if settings.currency_name else "."
+        embed = discord.Embed(title="Hard puzzle: solved!", description=f"{text}\n\nNext hard puzzle <t:{ready}:R>", color=GREEN)
+    elif status == "lost":
+        text = f"❌ Not quite. It was **{club.name}**.\nNo club and no coins this time."
+        embed = discord.Embed(title="Hard puzzle: failed", description=f"{text}\n\nNext hard puzzle <t:{ready}:R>", color=RED)
+    else:
+        lines = []
+        if note:
+            lines.append(note + "\n")
+        lines.append("Which club is this logo?")
+        lines.append(f"\n**One guess only** • {HARDPUZZLE_SQUARES} of {PUZZLE_GRID * PUZZLE_GRID} squares shown, slightly blurred")
+        win = "the club + club pass XP"
+        if settings.currency_name:
+            win += f" + **{coins_text(HARDPUZZLE_COINS)}**"
+        lines.append(f"Win: {win}")
+        lines.append("-# A part of the name is enough, like one word of it.")
+        lines.append(f"-# New hard puzzle <t:{ready}:R>")
+        embed = discord.Embed(title="Hard puzzle", description="\n".join(lines), color=discord.Color.dark_red())
+    return embed
+
+
+class HardPuzzleModal(discord.ui.Modal, title="Which club is this?"):
+    answer = discord.ui.TextInput(label="Club name (one word is fine)", placeholder="You only get one guess", max_length=100)
+
+    def __init__(self, puzzle: "HardPuzzleView"):
+        super().__init__()
+        self.puzzle = puzzle
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await self.puzzle.turn(interaction, self.answer.value)
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception):
+        log.exception("Error in the hard puzzle guess", exc_info=error)
+        if not interaction.response.is_done():
+            await interaction.response.send_message("Something went wrong.", ephemeral=True)
+
+
+class HardPuzzleView(discord.ui.View):
+    """One player's hard puzzle: a single guess. The progress lives in the player's saved data, so it survives restarts."""
+
+    def __init__(self, user_id: int, club: Club, data: bytes, state: dict, started: datetime):
+        super().__init__(timeout=600)
+        self.user_id = user_id
+        self.club = club
+        self.data = data
+        self.state = state
+        self.started = started
+        self.message = None
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your puzzle. Run /club hardpuzzle yourself!", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        for child in self.children:
+            child.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
+
+    @discord.ui.button(label="Guess", emoji="🧩", style=discord.ButtonStyle.danger)
+    async def guess_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(HardPuzzleModal(self))
+
+    async def turn(self, interaction: discord.Interaction, guess: str):
+        await interaction.response.defer()
+        won = False
+        is_new = False
+        stale = False
+        async with user_lock(self.user_id):
+            player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            current = read_puzzle_state(player.extra_data, HARDPUZZLE_KEY)
+            if (
+                current is None
+                or current[0]["status"] != "active"
+                or current[0]["club_id"] != self.state["club_id"]
+                or current[1] != self.started
+            ):
+                stale = True
+            else:
+                state = dict(current[0])
+                state["tries"] = 1
+                won = hardpuzzle_correct(guess, self.club)
+                state["status"] = "won" if won else "lost"
+                if won:
+                    try:
+                        is_new = await record_find(player, self.club)
+                    except Exception:
+                        log.exception("Could not save the hard puzzle club")
+                    if settings.currency_name:
+                        await player.add_money(HARDPUZZLE_COINS)
+                data = dict(player.extra_data or {})
+                data[HARDPUZZLE_KEY] = state
+                player.extra_data = data
+                await player.asave(update_fields=["extra_data"])
+                self.state = state
+        if stale:
+            for child in self.children:
+                child.disabled = True
+            self.stop()
+            try:
+                await interaction.edit_original_response(view=self)
+            except discord.HTTPException:
+                pass
+            await interaction.followup.send("That puzzle is out of date. Run /club hardpuzzle again.", ephemeral=True)
+            return
+        image = await asyncio.to_thread(render_puzzle, self.data, self.state["order"], HARDPUZZLE_SQUARES, True)
+        filename = "hardpuzzle_done.png"
+        embed = hardpuzzle_embed(self.club, self.state, self.started, "", is_new)
+        embed.set_image(url=f"attachment://{filename}")
+        self.stop()
+        await interaction.edit_original_response(
+            embed=embed, attachments=[discord.File(io.BytesIO(image), filename=filename)], view=None
+        )
+        if won:
+            await fire_quest(
+                self.user_id,
+                {"kind": "puzzle", "win": True, "hard": True, "try": 1, "xp": club_xp(bool(self.club.is_legacy))},
+                interaction,
+            )
+
+
+# ---------------------------------------------------------------------------
+# Lottery
+# ---------------------------------------------------------------------------
+
+def lottery_day(extra_data) -> dict:
+    """How many lottery plays the player has used today (UK time): {"day", "plain", "gold"}."""
+    raw = (extra_data or {}).get(LOTTERY_KEY)
+    state = {"day": uk_today(), "plain": 0, "gold": 0}
+    if isinstance(raw, dict) and raw.get("day") == state["day"]:
+        for key in ("plain", "gold"):
+            try:
+                state[key] = max(0, int(raw.get(key, 0) or 0))
+            except (TypeError, ValueError):
+                pass
+    return state
+
+
+def lottery_left(extra_data) -> tuple[int, int]:
+    """(normal plays left today, gold plays left today)."""
+    state = lottery_day(extra_data)
+    return max(0, LOTTERY_DAILY - state["plain"]), max(0, GOLD_DAILY - state["gold"])
+
+
+def lottery_reset() -> datetime:
+    """When today's plays come back: the next UK midnight."""
+    now = timezone.now()
+    following = (now + uk_offset(now)).date() + timedelta(days=1)
+    probe = datetime(following.year, following.month, following.day, 12, tzinfo=dt_timezone.utc)
+    return datetime(following.year, following.month, following.day, tzinfo=dt_timezone.utc) - uk_offset(probe)
+
+
+async def roll_lottery(gold: bool):
+    """Fill the boxes. Returns one entry per box: (club, tier), or None for an empty box (None if there are no clubs).
+
+    Clubs are picked and given a tier the same way as in /guesstheclub. In the gold lottery every box has a club and
+    one box is made at least shiny, so it can never be a plain club.
+    """
+    if gold:
+        picks = list(await pick_clubs(GOLD_BOXES))
+        if len(picks) < GOLD_BOXES:
+            return None
+        random.shuffle(picks)
+        lucky = random.randrange(len(picks))
+        club, tier = picks[lucky]
+        if tier == "normal":
+            picks[lucky] = (club, "shiny")
+        return picks
+    picks = await pick_clubs(1)
+    if not picks:
+        return None
+    boxes = [None] * LOTTERY_BOXES
+    boxes[random.randrange(LOTTERY_BOXES)] = picks[0]
+    return boxes
+
+
+def lottery_box_text(club: Club, tier: str) -> str:
+    return f"**{club.name}**" + (f" {TIER_EMOJI[tier]}" if tier in TIER_EMOJI else "")
+
+
+class LotteryMenuView(discord.ui.View):
+    """/club lottery: choose how to pay (coins, a Lottery ticket or a Gold lottery ticket), then pick a box."""
+
+    def __init__(self, user_id: int, money: int, extra_data):
+        super().__init__(timeout=300)
+        self.user_id = user_id
+        self.message = None
+        self.money = money
+        self.inventory = get_inventory(extra_data)
+        self.plain_left, self.gold_left = lottery_left(extra_data)
+        self.sync()
+
+    def sync(self):
+        tickets = self.inventory.get("lottery_ticket", 0)
+        golds = self.inventory.get("gold_ticket", 0)
+        self.coin_button.label = f"Play ({LOTTERY_PRICE} {settings.currency_name})"[:80]
+        self.coin_button.disabled = self.plain_left <= 0 or self.money < LOTTERY_PRICE
+        self.ticket_button.label = f"Use a ticket ({tickets})"
+        self.ticket_button.disabled = tickets <= 0 or self.plain_left <= 0
+        self.gold_button.label = f"Use a gold ticket ({golds})"
+        self.gold_button.disabled = golds <= 0 or self.gold_left <= 0
+
+    def make_embed(self) -> discord.Embed:
+        reset = int(lottery_reset().timestamp())
+        lines = [
+            f"Pick one of **{LOTTERY_BOXES}** boxes. One has a random club, the others are empty.",
+            f"Costs **{LOTTERY_PRICE} {settings.currency_name}**, or use a 🎫 Lottery ticket.",
+            "",
+            f"🥇 **Gold lottery:** use a Gold lottery ticket. **{GOLD_BOXES}** boxes, every box has a club "
+            "and one of them is always shiny or better!",
+            "",
+            f"Plays left today: **{self.plain_left}/{LOTTERY_DAILY}** normal • **{self.gold_left}/{GOLD_DAILY}** gold "
+            f"(back <t:{reset}:R>)",
+            f"💰 Balance: **{self.money} {settings.currency_name}**",
+        ]
+        inventory = inventory_line({INVENTORY_KEY: self.inventory})
+        if inventory:
+            lines.append(inventory)
+        embed = discord.Embed(title="🎰 Club lottery", description="\n".join(lines), color=GOLD)
+        embed.set_footer(text=f"Tickets are sold in /{CLUB_GROUP} shop. The club you open goes straight into your collection.")
+        return embed
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your lottery. Run /club lottery yourself!", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        for child in self.children:
+            child.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
+
+    async def start(self, interaction: discord.Interaction, mode: str):
+        boxes = LotteryBoxView(interaction.user, mode)
+        await interaction.response.edit_message(embed=boxes.make_embed(), view=boxes)
+        boxes.message = interaction.message
+
+    @discord.ui.button(label="Play", emoji="🎰", style=discord.ButtonStyle.success, row=0)
+    async def coin_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.start(interaction, "coins")
+
+    @discord.ui.button(label="Use a ticket", emoji="🎫", style=discord.ButtonStyle.primary, row=0)
+    async def ticket_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.start(interaction, "ticket")
+
+    @discord.ui.button(label="Use a gold ticket", emoji="🥇", style=discord.ButtonStyle.primary, row=0)
+    async def gold_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.start(interaction, "gold")
+
+
+class LotteryBoxView(discord.ui.View):
+    """The boxes. You are only charged when you open one."""
+
+    def __init__(self, user, mode: str):
+        super().__init__(timeout=120)
+        self.user = user
+        self.mode = mode  # "coins", "ticket" or "gold"
+        self.gold = mode == "gold"
+        self.count = GOLD_BOXES if self.gold else LOTTERY_BOXES
+        self.message = None
+        self.done = False
+        for index in range(self.count):
+            button = discord.ui.Button(label=f"Box {index + 1}", emoji="📦", style=discord.ButtonStyle.primary, row=0)
+            button.callback = self.make_callback(index)
+            self.add_item(button)
+
+    def make_callback(self, index: int):
+        async def callback(interaction: discord.Interaction):
+            await self.pick(interaction, index)
+
+        return callback
+
+    def pay_text(self) -> str:
+        if self.mode == "gold":
+            return "a 🥇 Gold lottery ticket"
+        if self.mode == "ticket":
+            return "a 🎫 Lottery ticket"
+        return f"{LOTTERY_PRICE} {settings.currency_name}"
+
+    def make_embed(self) -> discord.Embed:
+        if self.gold:
+            text = f"Pick a box! Every box has a club and one of them is always shiny or better.\nPaying with {self.pay_text()}."
+            title = "🥇 Gold lottery"
+        else:
+            text = f"Pick a box! One has a club, the other {self.count - 1} are empty.\nPaying with {self.pay_text()}."
+            title = "🎰 Club lottery"
+        text += "\nYou're only charged when you open a box."
+        return discord.Embed(title=title, description=text, color=GOLD)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user.id:
+            await interaction.response.send_message("This isn't your lottery. Run /club lottery yourself!", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        if self.done:
+            return
+        for child in self.children:
+            child.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
+
+    @discord.ui.button(label="Back", emoji="↩️", style=discord.ButtonStyle.secondary, row=1)
+    async def back_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.done = True
+        self.stop()
+        player, _ = await Player.objects.aget_or_create(discord_id=self.user.id)
+        menu = LotteryMenuView(self.user.id, player.money, player.extra_data)
+        await interaction.response.edit_message(embed=menu.make_embed(), view=menu)
+        menu.message = interaction.message
+
+    async def pick(self, interaction: discord.Interaction, index: int):
+        if self.done:
+            await interaction.response.send_message("You already opened a box.", ephemeral=True)
+            return
+        error = None
+        boxes = None
+        data = None
+        is_new = False
+        async with user_lock(self.user.id):
+            player, _ = await Player.objects.aget_or_create(discord_id=self.user.id)
+            extra = dict(player.extra_data or {})
+            state = lottery_day(extra)
+            inventory = get_inventory(extra)
+            plain_left, gold_left = lottery_left(extra)
+            key = "gold_ticket" if self.mode == "gold" else "lottery_ticket"
+            if self.gold and gold_left <= 0:
+                error = f"You've used all {GOLD_DAILY} gold plays today. They're back <t:{int(lottery_reset().timestamp())}:R>."
+            elif not self.gold and plain_left <= 0:
+                error = f"You've used all {LOTTERY_DAILY} plays today. They're back <t:{int(lottery_reset().timestamp())}:R>."
+            elif self.mode != "coins" and not inventory.get(key):
+                error = "You don't have one of those tickets."
+            elif self.mode == "coins" and player.money < LOTTERY_PRICE:
+                error = f"That costs {LOTTERY_PRICE} {settings.currency_name}, and you have {player.money}."
+            if error is None:
+                boxes = await roll_lottery(self.gold)
+                if boxes is None:
+                    error = "There aren't enough clubs for the lottery yet."
+            if error is None:
+                paid = saved = False
+                try:
+                    if self.mode == "coins":
+                        await player.remove_money(LOTTERY_PRICE)
+                        paid = True
+                    else:
+                        inventory[key] -= 1
+                    state["gold" if self.gold else "plain"] += 1
+                    extra[LOTTERY_KEY] = state
+                    extra[INVENTORY_KEY] = inventory
+                    player.extra_data = extra
+                    await player.asave(update_fields=["extra_data"])
+                    saved = True
+                    picked = boxes[index]
+                    if picked is not None:
+                        club, tier = picked
+                        data = await asyncio.to_thread(read_image, club)
+                        is_new = await record_find(player, club, tier)
+                except Exception:
+                    log.exception("The lottery failed")
+                    boxes = None
+                    error = "Something went wrong, so you weren't charged."
+                    try:
+                        if paid:
+                            await player.add_money(LOTTERY_PRICE)
+                        if saved:
+                            fresh = dict(player.extra_data or {})
+                            fresh_inventory = get_inventory(fresh)
+                            if self.mode != "coins":
+                                fresh_inventory[key] = fresh_inventory.get(key, 0) + 1
+                            fresh_state = lottery_day(fresh)
+                            counter = "gold" if self.gold else "plain"
+                            fresh_state[counter] = max(0, fresh_state[counter] - 1)
+                            fresh[LOTTERY_KEY] = fresh_state
+                            fresh[INVENTORY_KEY] = fresh_inventory
+                            player.extra_data = fresh
+                            await player.asave(update_fields=["extra_data"])
+                    except Exception:
+                        log.exception("Could not refund a lottery play")
+        if error is not None:
+            await interaction.response.send_message(error, ephemeral=True)
+            return
+
+        self.done = True
+        self.stop()
+        picked = boxes[index]
+        lines = []
+        for number, box in enumerate(boxes):
+            mark = " ◀ your pick" if number == index else ""
+            content = "empty" if box is None else lottery_box_text(*box)
+            lines.append(f"{'📦' if box is None else '🎁'} Box {number + 1}: {content}{mark}")
+        title = "🥇 Gold lottery" if self.gold else "🎰 Club lottery"
+        if picked is None:
+            summary = discord.Embed(title=title, description="\n".join(lines) + "\n\n📦 Your box was empty. Better luck next time!", color=RED)
+        else:
+            club, tier = picked
+            summary = discord.Embed(
+                title=title,
+                description="\n".join(lines) + f"\n\n🎉 You got {lottery_box_text(club, tier)} {'(New)' if is_new else '(Duplicate)'}!",
+                color=TIER_COLOR.get(tier, GREEN),
+            )
+        await interaction.response.edit_message(embed=summary, view=None)
+
+        if picked is None:
+            others = next((box for box in boxes if box is not None), None)
+            text = f"{self.user.mention} opened box {index + 1} of the lottery... and it was **empty**!"
+            if others is not None:
+                text += f"\nThe club was in box {boxes.index(others) + 1}: {lottery_box_text(*others)}."
+            await interaction.followup.send(text, allowed_mentions=discord.AllowedMentions(users=[self.user]))
+        else:
+            club, tier = picked
+            try:
+                image = await asyncio.to_thread(build_spawn_image, data, club_kind(club, tier), tier)
+                filename = "club.png"
+                result = discord.Embed(
+                    title="🥇 Gold lottery winner!" if self.gold else "🎰 Lottery winner!",
+                    description=(
+                        f"{self.user.mention} opened box {index + 1} and got {lottery_box_text(club, tier)} "
+                        f"{'(New)' if is_new else '(Duplicate)'}!"
+                    ),
+                    color=TIER_COLOR.get(tier, GOLD),
+                )
+                if tier in TIER_NAME:
+                    result.description = f"{TIER_EMOJI[tier]} **{TIER_NAME[tier]} club!**\n" + result.description
+                result.set_image(url=f"attachment://{filename}")
+                await interaction.followup.send(embed=result, file=discord.File(io.BytesIO(image), filename=filename))
+            except Exception:
+                log.exception("Could not send the lottery result")
+                await interaction.followup.send(f"{self.user.mention} got {lottery_box_text(club, tier)}!")
+        if self.mode == "coins":  # paying 90 coins is the same as buying a ticket and using it
+            await fire_quest(self.user.id, {"kind": "buy_ticket", "gold": False, "n": 1}, interaction)
+        if picked is not None:
+            await fire_quest(self.user.id, {"kind": "pack_open"}, interaction)  # so frames that need clubs are checked
 
 
 class ResetView(discord.ui.View):
@@ -6352,6 +7386,17 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         await interaction.response.send_message(embed=view.make_embed(), view=view)
         view.origin = interaction
 
+    @app_commands.command(name="lottery")
+    async def lottery(self, interaction: discord.Interaction):
+        """Pick a box for a chance at a random club. Pay with coins or a ticket from the shop."""
+        if not settings.currency_name:
+            await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
+            return
+        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        view = LotteryMenuView(interaction.user.id, player.money, player.extra_data)
+        await interaction.response.send_message(embed=view.make_embed(), view=view)
+        view.message = await interaction.original_response()
+
     @app_commands.command(name="pass")
     async def club_pass(self, interaction: discord.Interaction):
         """See the club pass, claim your rewards and collect any you missed from earlier passes."""
@@ -6377,19 +7422,6 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             xp = pass_xp_of(delivered)
             if xp:
                 await fire_quest(interaction.user.id, {"kind": "pass_claim", "xp": xp}, interaction)
-
-    @app_commands.command(name="passview")
-    async def passview(self, interaction: discord.Interaction):
-        """See every reward in the club pass."""
-        built = await build_pass_list(interaction.user.id)
-        if built is None:
-            await interaction.response.send_message("There's no club pass right now.", ephemeral=True)
-            return
-        pages, make_page = built
-        if pages > 1:
-            await interaction.response.send_message(embed=make_page(0), view=PassListView(interaction.user.id, pages, make_page), ephemeral=True)
-        else:
-            await interaction.response.send_message(embed=make_page(0), ephemeral=True)
 
     @app_commands.command(name="pack-daily")
     async def pack_daily(self, interaction: discord.Interaction):
@@ -6440,7 +7472,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
     @app_commands.command(name="puzzle")
     async def puzzle(self, interaction: discord.Interaction):
-        """Solve your daily logo puzzle to win the club. A new one every 24 hours."""
+        """Solve a logo puzzle to win the club. A new one every 6 hours."""
         now = timezone.now()
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         existing = read_puzzle_state(player.extra_data)
@@ -6448,7 +7480,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             ready = int((existing[1] + PUZZLE_COOLDOWN).timestamp())
             result = "solved" if existing[0]["status"] == "won" else "used up your tries on"
             await interaction.response.send_message(
-                f"You already {result} today's puzzle. Your next one is ready <t:{ready}:R>.", ephemeral=True
+                f"You already {result} this puzzle. Your next one is ready <t:{ready}:R>.", ephemeral=True
             )
             return
         await interaction.response.defer()
@@ -6499,6 +7531,72 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             "⌛ Your last puzzle ran out of time." if expired else ""
         )
         embed = puzzle_embed(club, state, started, note)
+        embed.set_image(url=f"attachment://{filename}")
+        view.message = await interaction.followup.send(
+            embed=embed, file=discord.File(io.BytesIO(image), filename=filename), view=view, wait=True
+        )
+
+    @app_commands.command(name="hardpuzzle")
+    async def hardpuzzle(self, interaction: discord.Interaction):
+        """A harder puzzle: 2 blurry squares, one guess, part of the name is enough. New one every 6 hours."""
+        now = timezone.now()
+        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        existing = read_puzzle_state(player.extra_data, HARDPUZZLE_KEY)
+        if existing is not None and now - existing[1] < PUZZLE_COOLDOWN and existing[0]["status"] != "active":
+            ready = int((existing[1] + PUZZLE_COOLDOWN).timestamp())
+            result = "solved" if existing[0]["status"] == "won" else "used your guess on"
+            await interaction.response.send_message(
+                f"You already {result} this hard puzzle. Your next one is ready <t:{ready}:R>.", ephemeral=True
+            )
+            return
+        await interaction.response.defer()
+
+        resumed = False
+        expired = False
+        async with user_lock(interaction.user.id):
+            player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+            existing = read_puzzle_state(player.extra_data, HARDPUZZLE_KEY)
+            club = data = state = started = None
+            if existing is not None and now - existing[1] < PUZZLE_COOLDOWN and existing[0]["status"] == "active":
+                state, started = dict(existing[0]), existing[1]
+                resumed = True
+                club = await Club.objects.filter(id=state["club_id"], enabled=True).afirst()
+                if club is not None:
+                    data = await asyncio.to_thread(read_image, club)
+            elif existing is not None and existing[0]["status"] == "active":
+                expired = True
+            if club is None:  # a new hard puzzle: one completely random club
+                resumed = False
+                ids = [club_id async for club_id in Club.objects.filter(enabled=True).values_list("id", flat=True)]
+                order = None
+                for _attempt in range(6):
+                    if not ids:
+                        break
+                    club = await Club.objects.aget(id=random.choice(ids))
+                    try:
+                        data = await asyncio.to_thread(read_image, club)
+                        order = (await asyncio.to_thread(make_puzzle, data))[:HARDPUZZLE_SQUARES]
+                        break
+                    except Exception:
+                        log.exception("Could not use %s for the hard puzzle", club.name)
+                        club = None
+                if club is None or order is None:
+                    await interaction.followup.send("I couldn't set up a puzzle right now. Try again in a moment.")
+                    return
+                started = now
+                state = {"club_id": club.id, "started": now.isoformat(), "tries": 0, "status": "active", "order": order}
+                extra = dict(player.extra_data or {})
+                extra[HARDPUZZLE_KEY] = state
+                player.extra_data = extra
+                await player.asave(update_fields=["extra_data"])
+
+        view = HardPuzzleView(interaction.user.id, club, data, state, started)
+        image = await asyncio.to_thread(render_puzzle, data, state["order"], HARDPUZZLE_SQUARES, False, HARDPUZZLE_BLUR)
+        filename = "hardpuzzle.png"
+        note = "▶️ Picking up where you left off." if resumed else (
+            "⌛ Your last hard puzzle ran out of time." if expired else ""
+        )
+        embed = hardpuzzle_embed(club, state, started, note)
         embed.set_image(url=f"attachment://{filename}")
         view.message = await interaction.followup.send(
             embed=embed, file=discord.File(io.BytesIO(image), filename=filename), view=view, wait=True
@@ -6642,6 +7740,121 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(image), filename="showcase.png"))
 
 
+def board_int(value) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+async def load_penalty_board() -> list[dict]:
+    """Everyone who has played a penalty mode: best endless streak, bot/friend/goalkeeper record and goalkeeper saves."""
+    rows = [
+        row
+        async for row in Player.objects.filter(
+            Q(extra_data__has_key=ENDLESS_BEST_KEY) | Q(extra_data__has_key=STATS_KEY) | Q(extra_data__has_key=QSTATS_KEY)
+        ).values_list("discord_id", "extra_data")
+    ]
+    entries = []
+    for discord_id, data in rows:
+        wins, played = penalty_record(data)
+        saves, games = keeper_totals(data)
+        entries.append(
+            {
+                "id": discord_id,
+                "streak": board_int((data or {}).get(ENDLESS_BEST_KEY, 0)),
+                "wins": wins,
+                "played": played,
+                "saves": saves,
+                "keeper_games": games,
+            }
+        )
+    return entries
+
+
+BOARD_PAGES = (("endless", "🔥 Endless"), ("winrate", "🏆 Win rate"), ("keeper", "🧤 Goalkeeper"))
+BOARD_MEDALS = ("🥇", "🥈", "🥉")
+
+
+def board_embed(entries: list[dict], page: str) -> discord.Embed:
+    """One page of /penalty leaderboard: "endless", "winrate" or "keeper"."""
+    if page == "endless":
+        ranked = sorted((e for e in entries if e["streak"] > 0), key=lambda e: (e["streak"], e["wins"]), reverse=True)
+        title, empty = "🔥 Endless leaderboard", "Nobody has a streak yet. Try /penalty endless!"
+        lines = [(e, f"best streak **{e['streak']}**") for e in ranked[:10]]
+        footer = "Ranked by longest streak in /penalty endless"
+    elif page == "winrate":
+        ranked = sorted(
+            (e for e in entries if e["played"] >= LEADERBOARD_MIN_GAMES),
+            key=lambda e: (e["wins"] / e["played"], e["played"]),
+            reverse=True,
+        )
+        title, empty = "🏆 Win rate leaderboard", f"Nobody has played {LEADERBOARD_MIN_GAMES} games yet."
+        lines = [(e, f"**{record_text(e['wins'], e['played'])}**") for e in ranked[:10]]
+        footer = f"Needs {LEADERBOARD_MIN_GAMES}+ games • counts /penalty bot, friend and goalkeeper games"
+    else:
+        ranked = sorted((e for e in entries if e["saves"] > 0), key=lambda e: (e["saves"], -e["keeper_games"]), reverse=True)
+        title, empty = "🧤 Goalkeeper leaderboard", "Nobody has made a save yet. Try /penalty goalkeeper!"
+        lines = [(e, f"**{e['saves']}** save{'s' if e['saves'] != 1 else ''} in {e['keeper_games']} game{'s' if e['keeper_games'] != 1 else ''}") for e in ranked[:10]]
+        footer = "Most saves overall in /penalty goalkeeper"
+    text = []
+    for index, (entry, detail) in enumerate(lines):
+        marker = BOARD_MEDALS[index] if index < 3 else f"**{index + 1}.**"
+        text.append(f"{marker} <@{entry['id']}> - {detail}")
+    embed = discord.Embed(title=title, description="\n".join(text) if text else empty)
+    embed.set_footer(text=footer)
+    return embed
+
+
+class PenaltyBoardView(discord.ui.View):
+    """/penalty leaderboard: one page for endless streaks, one for win rate and one for goalkeeper saves."""
+
+    def __init__(self, user_id: int, entries: list[dict], page: str = "endless"):
+        super().__init__(timeout=180)
+        self.user_id = user_id
+        self.entries = entries
+        self.page = page
+        self.message = None
+        self.buttons = {}
+        for key, label in BOARD_PAGES:
+            button = discord.ui.Button(label=label.split(" ", 1)[1], emoji=label.split(" ", 1)[0], style=discord.ButtonStyle.secondary)
+            button.callback = self.make_callback(key)
+            self.buttons[key] = button
+            self.add_item(button)
+        self.sync()
+
+    def sync(self):
+        for key, button in self.buttons.items():
+            button.disabled = key == self.page
+            button.style = discord.ButtonStyle.primary if key == self.page else discord.ButtonStyle.secondary
+
+    def make_embed(self) -> discord.Embed:
+        return board_embed(self.entries, self.page)
+
+    def make_callback(self, key: str):
+        async def callback(interaction: discord.Interaction):
+            self.page = key
+            self.sync()
+            await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+        return callback
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("Run /penalty leaderboard yourself to flip through the pages!", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        for child in self.children:
+            child.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
+
+
 class PenaltyGroup(commands.GroupCog, name="penalty"):
     """Penalty shootouts."""
 
@@ -6650,7 +7863,7 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
 
     async def use_try(self, interaction: discord.Interaction, bucket: str):
         """Use one try of /penalty bot, long or endless. Sends the 'no tries left' message and returns None if there is none."""
-        label = {"bot": "/penalty bot", "long": "long /penalty bot", "endless": "/penalty endless"}[bucket]
+        label = {"bot": "/penalty bot", "long": "long /penalty bot", "endless": "/penalty endless", "keeper": "/penalty goalkeeper"}[bucket]
         async with user_lock(interaction.user.id):
             player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
             passed = has_pass(player.extra_data)
@@ -6694,6 +7907,16 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
         if got is None:
             return
         view = EndlessView(interaction.user, passed=got[0], tries=got[1])
+        await interaction.response.send_message(embed=view.make_embed(), view=view)
+        view.message = await interaction.original_response()
+
+    @app_commands.command(name="goalkeeper")
+    async def goalkeeper(self, interaction: discord.Interaction):
+        """Be the keeper: dive to stop 5 shots. 2 saves wins a club pack, saving all 5 is a clean sheet."""
+        got = await self.use_try(interaction, "keeper")
+        if got is None:
+            return
+        view = KeeperView(interaction.user, passed=got[0], tries=got[1])
         await interaction.response.send_message(embed=view.make_embed(), view=view)
         view.message = await interaction.original_response()
 
@@ -6764,33 +7987,13 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
 
     @app_commands.command(name="leaderboard")
     async def leaderboard(self, interaction: discord.Interaction):
-        """See the best penalty players."""
+        """See the best penalty players: endless streaks, win rate and goalkeeper saves."""
         await interaction.response.defer()
-        rows = [
-            row
-            async for row in Player.objects.filter(
-                Q(extra_data__has_key=ENDLESS_BEST_KEY) | Q(extra_data__has_key=STATS_KEY)
-            ).values_list("discord_id", "extra_data")
-        ]
-        entries = []
-        for discord_id, data in rows:
-            value = (data or {}).get(ENDLESS_BEST_KEY, 0)
-            streak = value if isinstance(value, int) else 0
-            wins, played = penalty_record(data)
-            if streak > 0 or played > 0:
-                entries.append((streak, wins, played, discord_id))
-        entries.sort(key=lambda e: (e[0], e[1]), reverse=True)
-        if not entries:
-            await interaction.followup.send("Nobody has played yet. Try /penalty bot!")
-            return
-        medals = ["🥇", "🥈", "🥉"]
-        lines = []
-        for index, (streak, wins, played, discord_id) in enumerate(entries[:10]):
-            marker = medals[index] if index < 3 else f"**{index + 1}.**"
-            lines.append(f"{marker} <@{discord_id}> - best streak **{streak}** ({record_text(wins, played)})")
-        embed = discord.Embed(title="Penalty leaderboard", description="\n".join(lines))
-        embed.set_footer(text="Ranked by longest endless streak • Brackets: win rate and wins/games in bot and friend matches")
-        await interaction.followup.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+        entries = await load_penalty_board()
+        view = PenaltyBoardView(interaction.user.id, entries)
+        view.message = await interaction.followup.send(
+            embed=view.make_embed(), view=view, wait=True, allowed_mentions=discord.AllowedMentions.none()
+        )
 
 
 class ClubGame(commands.Cog):
