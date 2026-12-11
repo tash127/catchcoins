@@ -113,15 +113,17 @@ QM_BOT_LEAN = 0.3  # how much the bot leans against your habits (0 = purely rand
 QM_BOT_MIN_HISTORY = 3  # the bot needs this many of your picks before it notices a habit
 QM_ACTIVE_LIMIT = 3600  # seconds after which a stuck "already in a match" mark is ignored
 
-# Blur mode (/guesstheclubblur): the logo starts fully blurred and sharpens every 2 seconds. Faster answers pay more.
+# Blur mode (/guesstheclubblur): the logo starts fully blurred and sharpens every 4 seconds. Faster answers pay more.
 BLUR_COMMAND = "guesstheclubblur"
-BLUR_TIME = 30  # seconds a blur round stays open
-BLUR_COOLDOWN = 30  # seconds before the same person can start another blur round
-BLUR_STEP_SECONDS = 2  # the picture gets clearer this often
+BLUR_TIME = 50  # seconds a blur round stays open (the picture is sharp at 40 s, then 10 more seconds to answer)
+BLUR_COOLDOWN = 60  # seconds before the same person can start another blur round
+BLUR_STEP_SECONDS = 4  # the picture gets clearer this often
 BLUR_STEPS = 10  # 100% blur down to 0% in this many steps (10% each)
 BLUR_MAX_RADIUS = 30  # blur strength at 100% (0 = not blurred at all)
-BLUR_BASE_REWARD = 5  # a plain club pays this once the picture is clear
-BLUR_STEP_REWARD = 1  # plus this for every 10% of blur still left when you answer (legacy, featured and tier bonuses are added on top)
+# What a plain club pays by how blurred the picture is when you answer: (blur at least this %, coins). Below the last line you get
+# BLUR_FINAL_REWARD. With 4 second steps: 15 coins until 12 s, 10 until 24 s, 5 until 40 s, then 3. Legacy, featured and tier bonuses are added on top.
+BLUR_REWARDS = ((80, 15), (50, 10), (10, 5))
+BLUR_FINAL_REWARD = 3
 
 # Penalty shootouts (/penalty bot, /penalty endless, /penalty friend)
 PENALTY_COOLDOWN = timedelta(minutes=20)  # each mode (bot, endless, friend) has its own timer
@@ -706,7 +708,7 @@ def blur_percent(elapsed: float) -> int:
 
 def blur_reward(club: Club, tier: str, percent: int) -> int:
     """Coins for a correct answer while the picture is this blurred."""
-    total = BLUR_BASE_REWARD + (percent // (100 // BLUR_STEPS)) * BLUR_STEP_REWARD
+    total = next((coins for least, coins in BLUR_REWARDS if percent >= least), BLUR_FINAL_REWARD)
     if club.is_legacy:
         total += LEGACY_REWARD
     if club.featured:
@@ -10974,7 +10976,7 @@ class ClubGame(commands.Cog):
 
     @app_commands.command(name=BLUR_COMMAND)
     async def guess_the_club_blur(self, interaction: discord.Interaction):
-        """The logo starts blurry and sharpens every 2 seconds. Faster answers pay more coins."""
+        """The logo starts blurry and sharpens every 4 seconds. Faster answers pay more coins."""
         current = self.rounds.get(interaction.channel_id)
         if current is not None and not current.finished:
             await interaction.response.send_message("There's already a round running in this channel!", ephemeral=True)
