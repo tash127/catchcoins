@@ -158,6 +158,83 @@ class SpotlightClub(models.Model):
 
 
 
+SHOP_ITEM_CHOICES = [
+    ("club_pack", "Club pack"),
+    ("legacy_pack", "Legacy pack"),
+    ("shiny_pack", "Shiny pack"),
+    ("prismatic_pack", "Prismatic pack"),
+    ("lottery_ticket", "Lottery ticket"),
+    ("gold_ticket", "Gold lottery ticket"),
+    ("quest_reroll", "Quest reroll"),
+    ("streak_revive", "Streak revive token"),
+    ("family_fragment", "League fragment"),
+    ("xp_boost", "XP boost"),
+    ("penalty_pass", "Penalty pass"),
+]
+
+
+class ShopItem(models.Model):
+    """Optional changes to one of the fixed items in /club shop. Anything left blank keeps the bot's built-in value."""
+
+    key = models.CharField(
+        max_length=30,
+        unique=True,
+        choices=SHOP_ITEM_CHOICES,
+        help_text="Which shop item this changes. Add one row per item you want to change.",
+    )
+    enabled = models.BooleanField(
+        default=True,
+        help_text="Untick to take the item out of /club shop. Players keep what they already bought.",
+    )
+    price = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="New price in coins. Leave blank to keep the normal price.",
+    )
+    position = models.IntegerField(
+        null=True,
+        blank=True,
+        help_text="Where it appears in the shop (lower first). The normal order uses 10, 20, 30... in this order: club pack, legacy pack, shiny pack, prismatic pack, lottery ticket, gold ticket, quest reroll, streak revive, league fragment, XP boost, penalty pass. Leave blank to keep its normal spot.",
+    )
+    limit = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Only for the League fragment and the Quest reroll: how many a player can buy / use per week. Leave blank for the normal limit.",
+    )
+    sale_price = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Sale price in coins. It replaces the price above until the sale ends. Leave blank for no sale.",
+    )
+    sale_ends = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the sale stops. Leave blank to run it until you remove the sale price.",
+    )
+    name = models.CharField(
+        max_length=60,
+        blank=True,
+        help_text="A different name for the item in the shop. Leave blank for the normal name.",
+    )
+    description = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text="A different one-line description in the shop. Leave blank for the normal text.",
+    )
+
+    class Meta:
+        ordering = ["position", "key"]
+        verbose_name = "shop item"
+        verbose_name_plural = "shop items"
+
+    def __str__(self):
+        return self.get_key_display()
+
+    @property
+    def sale_active(self) -> bool:
+        return self.sale_price is not None and (self.sale_ends is None or self.sale_ends > timezone.now())
+
+
 PASS_REWARD_TYPES = [
     ("club", "A club"),
     ("coins", "Coins"),
