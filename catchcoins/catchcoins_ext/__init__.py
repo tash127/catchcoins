@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import colorsys
 import functools
 import io
@@ -42,6 +43,13 @@ FEATURED_REWARD = 100  # added when the club is featured
 SHINY_REWARD = 15  # added when the club is shiny 💎
 PRISMATIC_REWARD = 75  # added when the club is prismatic 🌈
 COSMIC_REWARD = 150  # added when the club is cosmic 🌌
+TIER_ICON_DATA = {  # tiny PNGs of the tier emoji (💎 🌈 🌌 🌑), because the picture drawer has no emoji font
+    "eclipse": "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",
+    "cosmic": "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",
+    "prismatic": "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",
+    "shiny": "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",
+}
+
 ECLIPSE_REWARD = 500  # added when the club is eclipse 🌑
 GUESS_TIME = 60  # seconds a single round stays open
 TWIN_TIME = 90  # seconds a twin round (2 clubs) stays open
@@ -138,7 +146,8 @@ KEEPER_SAVE_COINS = 5  # coins for every save (win or lose)
 KEEPER_PACK = 3  # clubs in the prize pack for a win
 KEEPER_CLEAN_PACK = 5  # clubs in the prize pack for a clean sheet (saving every shot)
 KEEPER_CLEAN_COINS = 250  # extra coins for a clean sheet
-KEEPER_HINT_ACCURACY = 0.75  # the run-up hint points at the right side of the goal this often
+KEEPER_HINT_ACCURACY = 0.75  # the run-up hint names the right box this often (otherwise it names one of the other 5)
+KEEPER_MISS_CHANCE = 1 / 25  # each shot, the taker misses the goal completely (a free point for the keeper)
 KEEPER_NEAR_CHANCE = 0.20  # diving to a zone next to the ball gives this chance of a fingertip save
 LEADERBOARD_MIN_GAMES = 10  # games you need before you can appear in the win rate leaderboard
 DIRECTION_EMOJI = {"left": "⬅️", "middle": "⬆️", "right": "➡️"}
@@ -340,11 +349,12 @@ SHOP_BULK = (1, 5, 10)  # the "Buy x1 / x5 / x10" buttons in /club shop
 PENALTY_PASS_PRICE = 5000  # price of the Penalty pass in /club shop (bought once, kept for good)
 
 PUZZLE_KEY = "catchcoins_puzzle"
-PUZZLE_COOLDOWN = timedelta(hours=6)  # a new puzzle every 6 hours, counted from when you first open it (/club puzzle and /club hardpuzzle each have their own timer)
+PUZZLE_COOLDOWN = timedelta(minutes=30)  # a new /club puzzle every 30 minutes, counted from when you first open it
+HARDPUZZLE_COOLDOWN = timedelta(hours=1)  # a new /club hardpuzzle every hour (each puzzle has its own timer)
 PUZZLE_GRID = 4  # the logo is cut into GRID x GRID squares (4 x 4 = 16)
 PUZZLE_REVEAL = (2, 3, 6)  # squares shown on try 1, try 2 and try 3
 PUZZLE_TRIES = len(PUZZLE_REVEAL)  # tries per puzzle (3)
-PUZZLE_REWARDS = (100, 50, 20)  # coins for winning on try 1, 2 and 3 (you also get the club)
+PUZZLE_REWARDS = (50, 25, 15)  # coins for winning on try 1, 2 and 3 (you also get the club)
 PUZZLE_LOSS_COINS = 10  # coins you get for losing (no club)
 PUZZLE_MIN_FILL = 0.06  # a square needs at least this share of logo in it before it can be revealed
 PUZZLE_FIRST_FILL = 0.25  # the very first square shown is picked from squares at least this full (if there are any)
@@ -366,7 +376,7 @@ PUZZLE_BG = (92, 96, 108)  # background colour of the puzzle picture
 HARDPUZZLE_KEY = "catchcoins_hardpuzzle"
 HARDPUZZLE_SQUARES = 2  # squares of the logo that are shown
 HARDPUZZLE_BLUR = 3  # how much the picture is blurred (0 = not at all)
-HARDPUZZLE_COINS = 225  # coins for a win (you also get the club and its club pass XP). A loss pays nothing
+HARDPUZZLE_COINS = 150  # coins for a win (you also get the club and its club pass XP). A loss pays nothing
 HARDPUZZLE_GENERIC = {  # words that never count as a guess on their own (they are in too many club names)
     "fc", "cf", "ac", "as", "sc", "afc", "ssc", "ss", "us", "ud", "cd", "sd", "sv", "vfb", "vfl", "fk", "bk", "sk", "kv", "rc", "rcd",
     "real", "city", "united", "town", "club", "sporting", "athletic", "atletico", "olympique", "borussia", "dynamo", "dinamo",
@@ -375,13 +385,14 @@ HARDPUZZLE_GENERIC = {  # words that never count as a guess on their own (they a
 }
 
 # Lottery (/club lottery): pick a box, one of them holds a random club.
-LOTTERY_KEY = "catchcoins_lottery"  # saved per player: {"day": UK date, "plain": plays today, "gold": gold plays today}
+LOTTERY_KEY = "catchcoins_lottery"  # saved per player: {"day": UK date, "plain": plays today, "gold": gold plays today, "free": free plays today}
 LOTTERY_PRICE = 90  # coins for one play of the normal lottery (a Lottery ticket pays for a play too)
 LOTTERY_BOXES = 3  # boxes in the normal lottery: 1 club, the rest empty
-LOTTERY_DAILY = 5  # normal lottery plays a day (coins and tickets together)
+LOTTERY_DAILY = 10  # normal lottery plays a day (coins and tickets together)
+LOTTERY_FREE_DAILY = 1  # free normal plays a day for everyone (they don't count towards LOTTERY_DAILY)
 GOLD_TICKET_PRICE = 200  # price of a Gold lottery ticket in /club shop
 GOLD_BOXES = 5  # boxes in the gold lottery: every box has a club and one of them is always shiny (or better)
-GOLD_DAILY = 3  # gold lottery plays a day
+GOLD_DAILY = 5  # gold lottery plays a day
 
 QUESTS_KEY = "catchcoins_quests"
 QUEST_REWARDS = {"easy": 100, "medium": 250, "hard": 500}  # coins per finished quest
@@ -424,13 +435,13 @@ SHOP_ITEMS = {
         "name": "Lottery ticket",
         "emoji": "🎫",
         "price": LOTTERY_PRICE,
-        "info": f"A free play in /club lottery: {LOTTERY_BOXES} boxes, 1 club (max {LOTTERY_DAILY} plays a day)",
+        "info": f"1 play in /club lottery: {LOTTERY_BOXES} boxes, 1 club (max {LOTTERY_DAILY} plays a day)",
     },
     "gold_ticket": {
         "name": "Gold lottery ticket",
         "emoji": "🥇",
         "price": GOLD_TICKET_PRICE,
-        "info": f"Gold play in /club lottery: {GOLD_BOXES} boxes, all clubs, one always shiny (max {GOLD_DAILY} a day)",
+        "info": f"1 gold play in /club lottery: {GOLD_BOXES} boxes, all clubs, one always shiny (max {GOLD_DAILY} a day)",
     },
     "quest_reroll": {
         "name": "Quest reroll",
@@ -805,9 +816,9 @@ def clean_title(text: str, limit: int = 24) -> str:
 
 
 def hint_letters(name: str) -> int:
-    """How many letters a hint shows: the first and the last, plus one more for every 4 letters in the name."""
+    """How many letters a hint shows: the first and the last, plus one more for every 3 letters in the name."""
     letters = sum(1 for char in name if char.isalnum())
-    return 2 + max(1, letters // 4)
+    return 2 + max(1, letters // 3)
 
 
 def club_family_name(club) -> str:
@@ -1138,14 +1149,38 @@ def eclipse_corona(size, cx, cy, radius, seed: int = 3) -> Image.Image:
 
 
 def eclipse_disc(img: Image.Image, cx, cy, radius):
-    """The black moon disc, drawn smooth by supersampling."""
-    ss = 3
-    mask = Image.new("L", (img.width * ss, img.height * ss), 0)
-    ImageDraw.Draw(mask).ellipse(
-        [(cx - radius) * ss, (cy - radius) * ss, (cx + radius) * ss, (cy + radius) * ss], fill=255
+    """What sits behind the club: a soft amber glow (brightest at the rim, no hard edge) and a smaller dark moon
+    that is off-centre towards the lower left, so only a dark crescent shows from behind the club."""
+    w, h = img.size
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).ellipse([cx - radius * 0.95, cy - radius * 0.95, cx + radius * 0.95, cy + radius * 0.95], fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(max(0.6, radius * 0.1)))
+    side = max(2, int(2 * radius))
+    full = Image.new("L", (w, h), 0)
+    full.paste(Image.radial_gradient("L").resize((side, side)), (int(cx - radius), int(cy - radius)))
+    warm = Image.merge(
+        "RGBA",
+        [
+            full.point(lambda v: int(14 + v * 0.55)),
+            full.point(lambda v: int(8 + v * 0.30)),
+            full.point(lambda v: int(4 + v * 0.10)),
+            Image.new("L", (w, h), 255),
+        ],
     )
-    mask = mask.resize(img.size, Image.Resampling.LANCZOS)
-    img.paste(ECLIPSE_DISC + (255,), (0, 0), mask)
+    img.paste(warm, (0, 0), mask)
+    # the moon: smaller than the club and pushed to the lower left
+    ss = 3
+    mx, my, moon = cx - 0.32 * radius, cy + 0.22 * radius, radius * 0.85
+    moon_mask = Image.new("L", (w * ss, h * ss), 0)
+    ImageDraw.Draw(moon_mask).ellipse([(mx - moon) * ss, (my - moon) * ss, (mx + moon) * ss, (my + moon) * ss], fill=255)
+    moon_mask = moon_mask.resize((w, h), Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(0.8))
+    img.paste(ECLIPSE_DISC + (255,), (0, 0), moon_mask)
+    rim = _layer((w, h), ss)  # a thin warm edge on the side that faces the light (upper right)
+    ImageDraw.Draw(rim).arc(
+        [(mx - moon) * ss, (my - moon) * ss, (mx + moon) * ss, (my + moon) * ss],
+        -85, 15, fill=(255, 200, 130, 200), width=max(2, int(radius / 70 * ss)),
+    )
+    img.alpha_composite(rim.resize((w, h), Image.Resampling.LANCZOS))
 
 
 def eclipse_ticks(size, cx, cy, radius, ss: int = 2) -> Image.Image:
@@ -1375,15 +1410,81 @@ def eclipse_tile(data: bytes, size, radius: int = 36) -> Image.Image:
     return img
 
 
-def eclipse_background(size, logo_radius: float | None = None, cy: float | None = None) -> Image.Image:
-    """Just the Eclipse backdrop (no club) for gallery and showcase slots."""
+def eclipse_orbits(size, cx, cy, radius, ss: int = 3) -> Image.Image:
+    """Two thin gold orbit rings round the club (the outer one dashed) with small glowing dots on them, and four
+    diamond markers on the dial ring."""
+    w, h = size
+    k = max(0.5, radius / 75.0)
+    layer = _layer(size, ss)
+    d = ImageDraw.Draw(layer)
+    for mult, alpha, dashed in ((1.34, 70, False), (1.62, 55, True)):
+        r = radius * mult
+        box = [(cx - r) * ss, (cy - r) * ss, (cx + r) * ss, (cy + r) * ss]
+        if dashed:
+            for angle in range(0, 360, 6):
+                d.arc(box, angle, angle + 3, fill=ECLIPSE_GOLD + (alpha,), width=ss)
+        else:
+            d.ellipse(box, outline=ECLIPSE_GOLD + (alpha,), width=ss)
+    for mult, angle in ((1.34, 200), (1.34, 330), (1.62, 115), (1.62, 20), (1.62, 260)):
+        r = radius * mult
+        x, y = cx + r * math.cos(math.radians(angle)), cy + r * math.sin(math.radians(angle))
+        dot, ring = 2.4 * k, 5 * k
+        d.ellipse([(x - dot) * ss, (y - dot) * ss, (x + dot) * ss, (y + dot) * ss], fill=ECLIPSE_WHITE + (240,))
+        d.ellipse([(x - ring) * ss, (y - ring) * ss, (x + ring) * ss, (y + ring) * ss], outline=ECLIPSE_GOLD + (110,), width=max(1, ss // 2))
+    r = radius * 1.12
+    for angle in (0, 90, 180, 270):
+        x, y = cx + r * math.cos(math.radians(angle - 90)), cy + r * math.sin(math.radians(angle - 90))
+        _diamond(d, x * ss, y * ss, 4.2 * k * ss, ECLIPSE_WHITE + (255,))
+        _diamond(d, x * ss, y * ss, 2.2 * k * ss, (10, 8, 14, 255))
+    return layer.resize(size, Image.Resampling.LANCZOS)
+
+
+def eclipse_crest(size, y: float, k: float, ss: int = 3) -> Image.Image:
+    """A small gold ornament at the top centre: a diamond with two lines that fade out."""
+    w, h = size
+    layer = _layer(size, ss)
+    d = ImageDraw.Draw(layer)
+    cx = w / 2
+    steps = 40
+    for sgn in (-1, 1):
+        for step in range(steps):
+            t = step / steps
+            xa, xb = cx + sgn * (8 + t * 46) * k, cx + sgn * (8 + (t + 1 / steps) * 46) * k
+            d.line([(xa * ss, y * ss), (xb * ss, y * ss)], fill=ECLIPSE_GOLD + (int(230 * (1 - t) ** 0.7),), width=ss)
+        _diamond(d, (cx + sgn * 58 * k) * ss, y * ss, 2.4 * k * ss, ECLIPSE_GOLD + (150,))
+    _diamond(d, cx * ss, y * ss, 6 * k * ss, ECLIPSE_WHITE + (255,))
+    _diamond(d, cx * ss, y * ss, 3.2 * k * ss, (10, 8, 14, 255))
+    return layer.resize(size, Image.Resampling.LANCZOS)
+
+
+def eclipse_vignette(img: Image.Image, strength: float = 0.55):
+    """Darken the edges and corners so the middle stands out."""
+    shade = Image.radial_gradient("L").resize(img.size).point(lambda v: int(max(0, v - 110) * strength * 1.6))
+    img.paste((0, 0, 0, 255), (0, 0), shade)
+
+
+def eclipse_background(
+    size, logo_radius: float | None = None, cy: float | None = None, border_radius: int | None = None
+) -> Image.Image:
+    """The Eclipse backdrop (no club) for gallery and showcase slots: corona, glow and moon, orbit rings, dial ring,
+    a diamond-ring flare with lens ghosts and a crest. `border_radius` also draws the card's gold frame and corner brackets."""
     w, h = size
     cx = w / 2
     cy = h / 2 if cy is None else cy
     r_disc = (logo_radius if logo_radius else min(w, h) * 0.36) * 0.97
+    k = r_disc / 212.0
     img = eclipse_corona(size, cx, cy, r_disc, seed=5)
     eclipse_disc(img, cx, cy, r_disc)
+    eclipse_vignette(img)
+    img.alpha_composite(eclipse_orbits(size, cx, cy, r_disc))
     img.alpha_composite(eclipse_ticks(size, cx, cy, r_disc))
+    img.alpha_composite(eclipse_crest(size, 17 * r_disc / 75.0, r_disc / 75.0))
+    a = math.radians(-40)
+    fx, fy = cx + r_disc * math.cos(a), cy + r_disc * math.sin(a)
+    img.alpha_composite(eclipse_ghosts(size, fx, fy, cx, cy, k))
+    eclipse_flare(img, fx, fy, 130 * k)
+    if border_radius is not None:
+        eclipse_frame_border(img, border_radius)
     return img
 
 
@@ -1510,10 +1611,11 @@ def make_background(size, kind: str) -> Image.Image:
 
 
 @functools.lru_cache(maxsize=16)
-def slot_art(tier: str, w: int, h: int, radius: int, logo_box=None, logo_cy=None) -> Image.Image:
-    """A rounded tier background for gallery slots and showcase slots (cached, never change it)."""
+def slot_art(tier: str, w: int, h: int, radius: int, logo_box=None, logo_cy=None, border: bool = False) -> Image.Image:
+    """A rounded tier background for gallery slots and showcase slots (cached, never change it).
+    `border` adds the Eclipse card's own gold frame and corner brackets (the gallery wants them, the showcase has its own frame)."""
     if tier == "eclipse":
-        art = eclipse_background((w, h), min(logo_box) / 2 if logo_box else None, logo_cy).convert("RGBA")
+        art = eclipse_background((w, h), min(logo_box) / 2 if logo_box else None, logo_cy, radius if border else None).convert("RGBA")
     else:
         art = make_background((w, h), tier)
     mask = Image.new("L", (w, h), 0)
@@ -2323,6 +2425,45 @@ def build_showcase(slots, theme, frame: str = "none") -> bytes:
     return out.getvalue()
 
 
+_tier_icon_cache: dict = {}
+
+
+def tier_icon(tier: str, size: int = 22) -> Image.Image:
+    """The tier's emoji as a small RGBA picture (cached)."""
+    key = (tier, size)
+    if key not in _tier_icon_cache:
+        with Image.open(io.BytesIO(base64.b64decode(TIER_ICON_DATA[tier]))) as source:
+            _tier_icon_cache[key] = source.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+    return _tier_icon_cache[key]
+
+
+def owned_tiers(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0) -> tuple[str, ...]:
+    """Every special tier a player owns of a club, rarest first (the symbols drawn on a gallery slot)."""
+    return tuple(
+        tier
+        for tier, amount in (("eclipse", eclipse), ("cosmic", cosmic), ("prismatic", prismatic), ("shiny", shiny))
+        if amount
+    )
+
+
+def draw_tier_symbols(canvas, draw, right: int, top: int, tiers) -> int:
+    """A small pill of tier symbols in the top right corner of a gallery slot: one for every special tier owned.
+    Returns how much room it took (0 when there is nothing to draw)."""
+    if not tiers:
+        return 0
+    icon = 22
+    gap = 4
+    width = len(tiers) * icon + (len(tiers) - 1) * gap + 12
+    left = right - width
+    draw.rounded_rectangle([left, top, right, top + icon + 8], radius=12, fill=(70, 72, 92, 215))
+    x = left + 6
+    for tier in tiers:
+        picture = tier_icon(tier, icon)
+        canvas.paste(picture, (x, top + 4), picture)
+        x += icon + gap
+    return width
+
+
 def build_gallery_page(page, images, theme, album_title: str) -> bytes:
     cols, rows = GALLERY_COLS, GALLERY_ROWS
     sw, sh, pad, header = GALLERY_SLOT_W, GALLERY_SLOT_H, GALLERY_PAD, GALLERY_HEADER
@@ -2356,7 +2497,8 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
         canvas.save(out, format="PNG")
         return out.getvalue()
 
-    for position, (club, owned, tier, number, count) in enumerate(page["entries"]):
+    for position, (club, owned, tier, number, count, *rest) in enumerate(page["entries"]):
+        marks = rest[0] if rest else ()
         col = position % cols
         row = position // cols
         x = pad + col * (sw + pad)
@@ -2375,7 +2517,7 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
 
         on_art = owned and tier in ART_TIERS
         if on_art:
-            art = slot_art(tier, sw + 1, sh + 1, 22, (sw - 40, sh - 100), 36 + (sh - 100) // 2)
+            art = slot_art(tier, sw + 1, sh + 1, 22, (sw - 40, sh - 100), 36 + (sh - 100) // 2, True)
             canvas.paste(art, (x, y), art)
             draw.rounded_rectangle(box, radius=22, outline=outline, width=line_width)
 
@@ -2411,23 +2553,23 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
                     [x + 10, y + 10, x + 10 + badge_width + 16, y + 36], radius=10, fill=(0, 0, 0, 150)
                 )
                 draw.text((x + 18, y + 12), badge, font=badge_font, fill=(255, 255, 255, 255))
+            symbols_width = draw_tier_symbols(canvas, draw, x + sw - 10, y + 8, marks)
         else:
+            symbols_width = 0
             mark_width = draw.textlength("?", font=mark_font)
             draw.text((x + (sw - mark_width) / 2, y + 62), "?", font=mark_font, fill=theme["line"])
             label = f"No. {number}"
             label_width = draw.textlength(label, font=number_font)
             draw.text((x + (sw - label_width) / 2, y + sh - 44), label, font=number_font, fill=theme["line"])
 
-        mark_x = x + sw - 26
-        mark_y = y + 26
+        mark_x = x + sw - 26 - (symbols_width + 6 if symbols_width else 0)  # the legacy star and featured flame sit left of the tier symbols
+        mark_y = y + 23
         if club.is_legacy:
             draw_star(draw, mark_x, mark_y, 13, (255, 200, 60, 255))
             mark_x -= 32
         if club.featured:
             draw_flame(draw, mark_x, mark_y, 13, (255, 120, 40, 255))
             mark_x -= 32
-        if special:
-            draw_diamond(draw, mark_x, mark_y, 13, TIER_OUTLINE[tier] + (255,))
 
     out = io.BytesIO()
     canvas.save(out, format="PNG")
@@ -2674,8 +2816,6 @@ def _build_quest_pool():
     _quest("rankup5", "hard", "rankup", "Rank up {target} clubs to shiny", 5, _event("rankup", lambda e, q: e["tier"] == "shiny"))
     _quest("gkwin5", "hard", "keeperwin", "Win {target} games of /penalty goalkeeper", 5, _keeper_win)
     _quest("hardpuzzle5", "hard", "hardpuzzle", "Win {target} hard puzzles with /club hardpuzzle", 5, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
-    _quest("pass1", "hard", "pass", "Clear {target} tier in club pass", 1, _event("pass_tier", amount=lambda e, q: e["n"]), needs="pass")
-    _quest("pass2", "hard", "pass", "Clear {target} tiers in club pass", 2, _event("pass_tier", amount=lambda e, q: e["n"]), needs="pass")
 
     # ---- quests that are only handed out as daily quests
     _quest("dclaim", "easy", "daily", "Claim your /earn-coins daily", 1, _event("daily"), daily_only=True)
@@ -2790,25 +2930,12 @@ async def quest_eligibility(player: Player, daily: bool = False) -> set[str]:
     have = get_fragments(player.extra_data)
     fragments_left = sum(FRAGMENT_COUNT - len(have.get(logo.id, [])) for logo in await load_logos())
 
-    pass_left = 0
-    try:
-        live = await active_pass()
-        if live is not None:
-            tier_count = len(await pass_tiers(live))
-            data = get_pass_data(player.extra_data)
-            per = max(1, int(live.xp_per_tier or 1))
-            pass_left = tier_count - min(tier_count, int(data["xp"].get(str(live.id), 0) or 0) // per)
-    except Exception:
-        log.exception("Could not check the club pass for quests")
-
     allowed = set()
     for qid, spec in QUEST_POOL.items():
         if daily:
             if qid not in DAILY_POOL:
                 continue
         elif spec.get("hidden") or spec.get("daily_only"):
-            continue
-        if spec.get("needs") == "pass" and pass_left < spec["target"]:
             continue
         if spec.get("needs") == "unowned" and unowned < spec["target"] + 5:
             continue
@@ -2870,8 +2997,43 @@ async def current_quests(player: Player):
     state = (player.extra_data or {}).get(QUESTS_KEY)
     week, _reset = quest_week()
     if isinstance(state, dict) and state.get("week") == week and isinstance(state.get("quests"), list):
+        if any(retired_unfinished(q) for q in state["quests"]):
+            return await swap_retired_quests(player, state), True
         return state, False
     return await new_quest_week(player, week), True
+
+
+def retired_unfinished(q) -> bool:
+    """A saved quest that no longer exists (it was removed from the game) and wasn't finished."""
+    return (
+        isinstance(q, dict)
+        and q.get("id") not in QUEST_POOL
+        and not q.get("claimed")
+        and q.get("progress", 0) < q.get("target", 1)
+    )
+
+
+async def swap_retired_quests(player: Player, state: dict) -> dict:
+    """Replace unfinished quests that were removed from the game with another quest of the same level."""
+    allowed = await quest_eligibility(player)
+    state = dict(state)
+    quests = list(state["quests"])
+    for index, q in enumerate(quests):
+        if not retired_unfinished(q):
+            continue
+        others = [item for position, item in enumerate(quests) if position != index]
+        taken = {item.get("id") for item in others}
+        groups = {QUEST_POOL[item["id"]]["group"] for item in others if item.get("id") in QUEST_POOL}
+        luck = any(QUEST_POOL[item["id"]]["luck"] for item in others if item.get("id") in QUEST_POOL)
+        tier_pool = sorted(qid for qid in allowed if QUEST_POOL[qid]["tier"] == q.get("tier") and qid not in taken)
+        options = [qid for qid in tier_pool if QUEST_POOL[qid]["group"] not in groups and not (QUEST_POOL[qid]["luck"] and luck)]
+        options = options or tier_pool  # very small pools: relax the rules rather than keep a dead quest
+        if not options:
+            continue
+        rng = random.Random(f"{player.discord_id}:{state.get('week')}:retired:{index}")
+        quests[index] = make_quest_entry(rng.choice(options))
+    state["quests"] = quests
+    return state
 
 
 async def save_quests(player: Player, state: dict):
@@ -4365,7 +4527,14 @@ def build_gallery_pages(album: Album):
     group_logos = album.group_logos or [None] * len(album.groups)
     for (title, members, owned, total), group_logo in zip(album.groups, group_logos):
         entries = [
-            (club, club.id in album.owned_ids, album.tier_of(club.id), album.numbers[club.id], album.counts.get(club.id, 0))
+            (
+                club,
+                club.id in album.owned_ids,
+                album.tier_of(club.id),
+                album.numbers[club.id],
+                album.counts.get(club.id, 0),
+                owned_tiers(*album.tiers.get(club.id, (0, 0, 0, 0))),
+            )
             for club in members
         ]
         if title is not None:
@@ -6229,22 +6398,17 @@ class EndlessView(ShootView):
 
 KEEPER_ZONES = ("top left", "top middle", "top right", "bottom left", "bottom middle", "bottom right")  # row by row
 KEEPER_ARROWS = ("↖️", "⬆️", "↗️", "↙️", "⬇️", "↘️")
-KEEPER_RUNUP = (  # what the commentator says about the run-up: the left, middle or right of the goal
-    (
-        "He keeps glancing at the **left** post...",
-        "His eyes are fixed on the **left** side of the goal.",
-        "He's lining it up towards the **left**.",
-    ),
-    (
-        "He looks like he's going **down the middle**.",
-        "He's staring straight at the **centre** of the goal.",
-        "His run-up is dead straight, aiming **through the middle**.",
-    ),
-    (
-        "He keeps glancing at the **right** post...",
-        "His eyes are fixed on the **right** side of the goal.",
-        "He's lining it up towards the **right**.",
-    ),
+KEEPER_RUNUP = (  # what the commentator says about the run-up, naming one of the 6 boxes ({zone} is e.g. "top left")
+    "He keeps glancing at the **{zone}**...",
+    "His eyes are fixed on the **{zone}** of the goal.",
+    "He's lining it up towards the **{zone}**.",
+    "His run-up is aiming for the **{zone}**.",
+)
+KEEPER_MISS_LINES = (
+    "🚀 **He skied it over the bar!** Point to the keeper.",
+    "😱 **Off the post and out!** He's missed the goal completely. Point to the keeper.",
+    "🌬️ **Miles wide!** He's put it nowhere near the goal. Point to the keeper.",
+    "🏟️ **Into the stands!** He's blazed it high and wide. Point to the keeper.",
 )
 KEEPER_SAVE_LINES = (
     "🧤 **SAVE!** You read it perfectly. He put it **{ball}** and you were there!",
@@ -6276,12 +6440,11 @@ def keeper_near(a: int, b: int) -> bool:
     return (row_a == row_b and abs(col_a - col_b) == 1) or (col_a == col_b and row_a != row_b)
 
 
-def keeper_hint_side(target: int) -> int:
-    """Which side of the goal (0 left, 1 middle, 2 right) the run-up hint points at. It is right KEEPER_HINT_ACCURACY of the time."""
-    side = target % 3
+def keeper_hint_zone(target: int) -> int:
+    """Which of the 6 boxes the run-up hint names. It is the right one KEEPER_HINT_ACCURACY of the time, otherwise another box."""
     if random.random() < KEEPER_HINT_ACCURACY:
-        return side
-    return random.choice([other for other in range(3) if other != side])
+        return target
+    return random.choice([other for other in range(len(KEEPER_ZONES)) if other != target])
 
 
 def keeper_totals(extra_data) -> tuple[int, int]:
@@ -6310,6 +6473,7 @@ class KeeperView(discord.ui.View):
         self.hint_used = False
         self.saved: list[bool] = []
         self.fingertips = 0
+        self.misses = 0  # shots the taker put off target
         self.target = random.randrange(len(KEEPER_ZONES))  # where the next shot is going
         for zone in range(len(KEEPER_ZONES)):
             button = discord.ui.Button(
@@ -6359,7 +6523,7 @@ class KeeperView(discord.ui.View):
             await interaction.response.send_message("You already read the run-up this game.", ephemeral=True)
             return
         self.hint_used = True
-        self.hint_line = "👀 " + random.choice(KEEPER_RUNUP[keeper_hint_side(self.target)])
+        self.hint_line = "👀 " + random.choice(KEEPER_RUNUP).format(zone=KEEPER_ZONES[keeper_hint_zone(self.target)])
         self.hint_button.disabled = True
         self.hint_button.label = "Run-up read (0 left)"
         await interaction.response.edit_message(embed=self.make_embed(), view=self)
@@ -6371,7 +6535,11 @@ class KeeperView(discord.ui.View):
         ball = self.target
         names = {"dive": KEEPER_ZONES[zone], "ball": KEEPER_ZONES[ball]}
         near = keeper_near(zone, ball)
-        if zone == ball:
+        if random.random() < KEEPER_MISS_CHANCE:  # he missed the goal altogether: it counts as a save, whatever you did
+            saved = True
+            self.misses += 1
+            self.last = random.choice(KEEPER_MISS_LINES)
+        elif zone == ball:
             saved = True
             self.last = random.choice(KEEPER_SAVE_LINES).format(**names)
         elif near and random.random() < KEEPER_NEAR_CHANCE:
@@ -6445,6 +6613,8 @@ class KeeperView(discord.ui.View):
             text += f"\n🎟️ +{coins_text(bonus)} Penalty pass win bonus."
         if self.fingertips:
             text += f"\n🧤 Fingertip saves: **{self.fingertips}**"
+        if self.misses:
+            text += f"\n🚀 Off-target misses: **{self.misses}** (these count as saves)"
         if self.tries:
             text += f"\n\n{self.tries}"
         embed = discord.Embed(title="Penalty goalkeeper over", description=text, color=GREEN if win else RED)
@@ -7197,7 +7367,7 @@ def hardpuzzle_correct(guess: str, club: Club) -> bool:
 
 
 def hardpuzzle_embed(club: Club, state: dict, started: datetime, note: str = "", is_new: bool = False) -> discord.Embed:
-    ready = int((started + PUZZLE_COOLDOWN).timestamp())
+    ready = int((started + HARDPUZZLE_COOLDOWN).timestamp())
     status = state["status"]
     if status == "won":
         text = f"🎉 Correct! It was **{club.name}**.\n{'(New) ' if is_new else ''}The club is yours"
@@ -7332,11 +7502,11 @@ class HardPuzzleView(discord.ui.View):
 # ---------------------------------------------------------------------------
 
 def lottery_day(extra_data) -> dict:
-    """How many lottery plays the player has used today (UK time): {"day", "plain", "gold"}."""
+    """How many lottery plays the player has used today (UK time): {"day", "plain", "gold", "free"}."""
     raw = (extra_data or {}).get(LOTTERY_KEY)
-    state = {"day": uk_today(), "plain": 0, "gold": 0}
+    state = {"day": uk_today(), "plain": 0, "gold": 0, "free": 0}
     if isinstance(raw, dict) and raw.get("day") == state["day"]:
-        for key in ("plain", "gold"):
+        for key in ("plain", "gold", "free"):
             try:
                 state[key] = max(0, int(raw.get(key, 0) or 0))
             except (TypeError, ValueError):
@@ -7348,6 +7518,11 @@ def lottery_left(extra_data) -> tuple[int, int]:
     """(normal plays left today, gold plays left today)."""
     state = lottery_day(extra_data)
     return max(0, LOTTERY_DAILY - state["plain"]), max(0, GOLD_DAILY - state["gold"])
+
+
+def lottery_free_left(extra_data) -> int:
+    """Free daily plays left today (they never count towards the normal limit)."""
+    return max(0, LOTTERY_FREE_DAILY - lottery_day(extra_data)["free"])
 
 
 def lottery_reset() -> datetime:
@@ -7396,10 +7571,13 @@ class LotteryMenuView(discord.ui.View):
         self.money = money
         self.inventory = get_inventory(extra_data)
         self.plain_left, self.gold_left = lottery_left(extra_data)
+        self.free_left = lottery_free_left(extra_data)
         self.sync()
 
     def sync(self):
         tickets = self.inventory.get("lottery_ticket", 0)
+        self.free_button.label = "Free daily play" if self.free_left > 0 else "Free play used"
+        self.free_button.disabled = self.free_left <= 0
         golds = self.inventory.get("gold_ticket", 0)
         self.coin_button.label = f"Play ({LOTTERY_PRICE} {settings.currency_name})"[:80]
         self.coin_button.disabled = self.plain_left <= 0 or self.money < LOTTERY_PRICE
@@ -7413,12 +7591,13 @@ class LotteryMenuView(discord.ui.View):
         lines = [
             f"Pick one of **{LOTTERY_BOXES}** boxes. One has a random club, the others are empty.",
             f"Costs **{LOTTERY_PRICE} {settings.currency_name}**, or use a 🎫 Lottery ticket.",
+            f"🎁 Everyone gets **{LOTTERY_FREE_DAILY} free play** a day. It doesn't count towards the daily limit.",
             "",
             f"🥇 **Gold lottery:** use a Gold lottery ticket. **{GOLD_BOXES}** boxes, every box has a club "
             "and one of them is always shiny or better!",
             "",
             f"Plays left today: **{self.plain_left}/{LOTTERY_DAILY}** normal • **{self.gold_left}/{GOLD_DAILY}** gold "
-            f"(back <t:{reset}:R>)",
+            f"• 🎁 free play: **{'ready' if self.free_left > 0 else 'used'}** (back <t:{reset}:R>)",
             f"💰 Balance: **{self.money} {settings.currency_name}**",
         ]
         inventory = inventory_line({INVENTORY_KEY: self.inventory})
@@ -7448,6 +7627,10 @@ class LotteryMenuView(discord.ui.View):
         await interaction.response.edit_message(embed=boxes.make_embed(), view=boxes)
         boxes.message = interaction.message
 
+    @discord.ui.button(label="Free daily play", emoji="🎁", style=discord.ButtonStyle.success, row=0)
+    async def free_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.start(interaction, "free")
+
     @discord.ui.button(label="Play", emoji="🎰", style=discord.ButtonStyle.success, row=0)
     async def coin_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.start(interaction, "coins")
@@ -7467,7 +7650,7 @@ class LotteryBoxView(discord.ui.View):
     def __init__(self, user, mode: str):
         super().__init__(timeout=120)
         self.user = user
-        self.mode = mode  # "coins", "ticket" or "gold"
+        self.mode = mode  # "coins", "ticket", "free" (the free daily play) or "gold"
         self.gold = mode == "gold"
         self.count = GOLD_BOXES if self.gold else LOTTERY_BOXES
         self.message = None
@@ -7488,6 +7671,8 @@ class LotteryBoxView(discord.ui.View):
             return "a 🥇 Gold lottery ticket"
         if self.mode == "ticket":
             return "a 🎫 Lottery ticket"
+        if self.mode == "free":
+            return "your 🎁 free daily play"
         return f"{LOTTERY_PRICE} {settings.currency_name}"
 
     def make_embed(self) -> discord.Embed:
@@ -7543,9 +7728,11 @@ class LotteryBoxView(discord.ui.View):
             key = "gold_ticket" if self.mode == "gold" else "lottery_ticket"
             if self.gold and gold_left <= 0:
                 error = f"You've used all {GOLD_DAILY} gold plays today. They're back <t:{int(lottery_reset().timestamp())}:R>."
-            elif not self.gold and plain_left <= 0:
+            elif self.mode == "free" and lottery_free_left(extra) <= 0:
+                error = f"You've already used your free play today. It's back <t:{int(lottery_reset().timestamp())}:R>."
+            elif self.mode != "free" and not self.gold and plain_left <= 0:
                 error = f"You've used all {LOTTERY_DAILY} plays today. They're back <t:{int(lottery_reset().timestamp())}:R>."
-            elif self.mode != "coins" and not inventory.get(key):
+            elif self.mode in ("ticket", "gold") and not inventory.get(key):
                 error = "You don't have one of those tickets."
             elif self.mode == "coins" and player.money < LOTTERY_PRICE:
                 error = f"That costs {LOTTERY_PRICE} {settings.currency_name}, and you have {player.money}."
@@ -7559,9 +7746,9 @@ class LotteryBoxView(discord.ui.View):
                     if self.mode == "coins":
                         await player.remove_money(LOTTERY_PRICE)
                         paid = True
-                    else:
+                    elif self.mode != "free":
                         inventory[key] -= 1
-                    state["gold" if self.gold else "plain"] += 1
+                    state["free" if self.mode == "free" else "gold" if self.gold else "plain"] += 1
                     extra[LOTTERY_KEY] = state
                     extra[INVENTORY_KEY] = inventory
                     player.extra_data = extra
@@ -7582,10 +7769,10 @@ class LotteryBoxView(discord.ui.View):
                         if saved:
                             fresh = dict(player.extra_data or {})
                             fresh_inventory = get_inventory(fresh)
-                            if self.mode != "coins":
+                            if self.mode in ("ticket", "gold"):
                                 fresh_inventory[key] = fresh_inventory.get(key, 0) + 1
                             fresh_state = lottery_day(fresh)
-                            counter = "gold" if self.gold else "plain"
+                            counter = "free" if self.mode == "free" else "gold" if self.gold else "plain"
                             fresh_state[counter] = max(0, fresh_state[counter] - 1)
                             fresh[LOTTERY_KEY] = fresh_state
                             fresh[INVENTORY_KEY] = fresh_inventory
@@ -7809,6 +7996,7 @@ def inventory_items_embed(extra_data, money: int) -> discord.Embed:
     text = "\n".join(lines) if lines else "Nothing stored yet. Packs, tickets and tokens you buy or win show up here."
     plain_left, gold_left = lottery_left(extra_data)
     text += f"\n\n🎰 Lottery plays left today: **{plain_left}/{LOTTERY_DAILY}** normal • **{gold_left}/{GOLD_DAILY}** gold"
+    text += f" • 🎁 free play: **{'ready' if lottery_free_left(extra_data) > 0 else 'used'}**"
     if settings.currency_name:
         text += f"\n💰 Balance: **{money} {settings.currency_name}**"
     embed = discord.Embed(title="🎒 Your inventory", description=text, color=GOLD)
@@ -7978,6 +8166,7 @@ CLUB_BOARD_PAGES = (
     ("prismatic", "Prismatic clubs", "🌈", "Prismatic copies"),
     ("cosmic", "Cosmic clubs", "🌌", "Cosmic copies"),
     ("eclipse", "Eclipse clubs", "🌑", "Eclipse copies"),
+    ("fragments", "League fragments", "🧩", "Logo fragments owned across every league"),
 )
 CLUB_BOARD_CACHE_SECONDS = 60
 _club_board_cache: dict = {"at": 0.0, "boards": None}
@@ -8000,19 +8189,40 @@ def club_board_values(row: dict) -> dict[str, int]:
     }
 
 
-def build_club_boards(rows: list[dict]) -> dict[str, list[tuple[int, int]]]:
-    """{page key: [(discord id, number), ...] best first}. Players with 0 are left out. Ties: more different clubs, then who joined first."""
+def build_club_boards(rows: list[dict], fragment_rows=()) -> dict[str, list[tuple[int, int]]]:
+    """{page key: [(discord id, number), ...] best first}. Players with 0 are left out. Ties: more different clubs, then who joined first.
+
+    `fragment_rows` holds (discord id, fragments owned, player id) for the League fragments page (ties: who joined first).
+    """
     boards: dict[str, list] = {key: [] for key, *_rest in CLUB_BOARD_PAGES}
     for row in rows:
         values = club_board_values(row)
         for key in boards:
-            if values[key] > 0:
+            if key != "fragments" and values[key] > 0:
                 boards[key].append((row["player__discord_id"], values[key], values["kinds"], row["player_id"]))
+    for discord_id, amount, player_id in fragment_rows:
+        if amount > 0:
+            boards["fragments"].append((discord_id, amount, 0, player_id))
     result = {}
     for key, entries in boards.items():
         entries.sort(key=lambda e: (-e[1], -e[2], e[3]))
         result[key] = [(discord_id, value) for discord_id, value, _kinds, _pid in entries]
     return result
+
+
+async def load_fragment_rows() -> list[tuple[int, int, int]]:
+    """(discord id, league logo fragments owned, player id) for every player who has any."""
+    rows: list[tuple[int, int, int]] = []
+    try:
+        valid = {logo.id for logo in await load_logos()}
+        async for player in Player.objects.filter(extra_data__has_key=FRAGMENT_KEY).values("id", "discord_id", "extra_data"):
+            have = get_fragments(player["extra_data"])
+            total = sum(len(numbers) for logo_id, numbers in have.items() if logo_id in valid)
+            if total:
+                rows.append((player["discord_id"], total, player["id"]))
+    except Exception:
+        log.exception("Could not load the fragment leaderboard")
+    return rows
 
 
 async def load_club_boards() -> dict[str, list[tuple[int, int]]]:
@@ -8034,7 +8244,7 @@ async def load_club_boards() -> dict[str, list[tuple[int, int]]]:
         )
     )
     rows = [row async for row in query]
-    boards = build_club_boards(rows)
+    boards = build_club_boards(rows, await load_fragment_rows())
     _club_board_cache["boards"] = boards
     _club_board_cache["at"] = now
     return boards
@@ -8618,7 +8828,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
     @app_commands.command(name="puzzle")
     async def puzzle(self, interaction: discord.Interaction):
-        """Solve a logo puzzle to win the club. A new one every 6 hours."""
+        """Solve a logo puzzle to win the club. A new one every 30 minutes."""
         now = timezone.now()
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         existing = read_puzzle_state(player.extra_data)
@@ -8684,12 +8894,12 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
     @app_commands.command(name="hardpuzzle")
     async def hardpuzzle(self, interaction: discord.Interaction):
-        """A harder puzzle: 2 blurry squares, one guess, part of the name is enough. New one every 6 hours."""
+        """A harder puzzle: 2 blurry squares, one guess, part of the name is enough. New one every hour."""
         now = timezone.now()
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         existing = read_puzzle_state(player.extra_data, HARDPUZZLE_KEY)
-        if existing is not None and now - existing[1] < PUZZLE_COOLDOWN and existing[0]["status"] != "active":
-            ready = int((existing[1] + PUZZLE_COOLDOWN).timestamp())
+        if existing is not None and now - existing[1] < HARDPUZZLE_COOLDOWN and existing[0]["status"] != "active":
+            ready = int((existing[1] + HARDPUZZLE_COOLDOWN).timestamp())
             result = "solved" if existing[0]["status"] == "won" else "used your guess on"
             await interaction.response.send_message(
                 f"You already {result} this hard puzzle. Your next one is ready <t:{ready}:R>.", ephemeral=True
@@ -8703,7 +8913,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
             existing = read_puzzle_state(player.extra_data, HARDPUZZLE_KEY)
             club = data = state = started = None
-            if existing is not None and now - existing[1] < PUZZLE_COOLDOWN and existing[0]["status"] == "active":
+            if existing is not None and now - existing[1] < HARDPUZZLE_COOLDOWN and existing[0]["status"] == "active":
                 state, started = dict(existing[0]), existing[1]
                 resumed = True
                 club = await Club.objects.filter(id=state["club_id"], enabled=True).afirst()
