@@ -8546,6 +8546,7 @@ async def give_item(user_id: int, key: str, amount: int) -> tuple[int, int]:
 # ---------------------------------------------------------------------------
 
 SCOUT_KEY = "catchcoins_scout"  # per player: {"normal": mission, "gold": mission, "last_normal": ISO time, "gold_day": UK date}
+SCOUT_OTHER_ID = 0  # the "Other clubs" choice: clubs without a league
 SCOUT_ACTIVE_KEY = "catchcoins_scout_active"  # only there while a mission is out or its report hasn't been shown (keeps the check cheap)
 SCOUT_TRIP = timedelta(hours=4)  # how long the free scouts are away
 SCOUT_WIN_COINS = 150
@@ -8617,19 +8618,21 @@ def scout_block_reason(state: dict, gold: bool, now: datetime) -> str | None:
 
 async def scout_leagues(player: Player) -> list[dict]:
     """The leagues (families) that can be scouted, with how many of their clubs the player owns. Sorted by name."""
-    rows = [row async for row in Club.objects.filter(enabled=True, family__isnull=False).values_list("id", "family_id", "family__name")]
+    rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "family_id", "family__name")]
     owned = {
         club_id async for club_id in ClubOwnership.objects.filter(player=player, club__enabled=True).values_list("club_id", flat=True)
     }
     leagues: dict[int, dict] = {}
     for club_id, family_id, name in rows:
         name = (name or "").strip()
-        if not name or is_other_name(name):
+        if family_id is None or is_other_name(name):  # clubs without a league (or in an "Other" one) are one choice
+            family_id, name = SCOUT_OTHER_ID, NO_FAMILY_TITLE
+        elif not name:
             continue
         entry = leagues.setdefault(family_id, {"id": family_id, "name": name, "total": 0, "owned": 0})
         entry["total"] += 1
         entry["owned"] += club_id in owned
-    return sorted(leagues.values(), key=lambda entry: entry["name"].lower())
+    return sorted(leagues.values(), key=lambda entry: (entry["id"] == SCOUT_OTHER_ID, entry["name"].lower()))  # "Other clubs" last
 
 
 def scout_mission_info(gold: bool) -> str:
@@ -8670,7 +8673,9 @@ def scout_tier() -> str:
 async def scout_rows(family_id: int | None) -> list[tuple[int, float]]:
     """(club id, spawn weight) for every enabled club, or only those of one league."""
     query = Club.objects.filter(enabled=True)
-    if family_id is not None:
+    if family_id == SCOUT_OTHER_ID:
+        query = query.filter(Q(family__isnull=True) | Q(family__name__iexact="other clubs") | Q(family__name__iexact="other"))
+    elif family_id is not None:
         query = query.filter(family_id=family_id)
     return [(row[0], spawn_weight(row[1], row[2])) async for row in query.values_list("id", "is_legacy", "featured")]
 
