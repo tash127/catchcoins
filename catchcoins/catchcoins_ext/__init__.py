@@ -86,6 +86,43 @@ HARD_COOLDOWN = 30  # seconds before the same person can start another hard roun
 HARD_BASE_REWARD = 10  # a plain club pays this; legacy, featured and tier bonuses are added on top
 HARD_BLUR = 3  # how much the logo is blurred in hard mode (0 = not at all)
 
+# Quick match (/club quickmatch): attack and defend with left, centre or right. Everything about a mode lives in QUICKMATCH_MODES,
+# so a new mode is one more entry there (plus whatever new rules the engine needs).
+QUICKMATCH_MODES = {
+    "classic": {
+        "name": "Classic",
+        "steps": 3,  # steps in a row an attack needs to score (a step is won when the picks differ)
+        "goals_to_win": 3,  # first to this many goals wins straight away
+        "max_attacks": 10,  # attacks each player gets; then the higher score wins
+        "win_pack": 3,  # clubs in the pack the winner opens
+        "win_coins": 100,
+        "draw_pack": 1,  # clubs in the pack each player opens after a draw
+        "draw_coins": 50,
+    },
+}
+QUICKMATCH_DEFAULT_MODE = "classic"
+QM_KEY = "catchcoins_quickmatch_ready"  # when this player may play another quick match
+QM_COOLDOWN = timedelta(minutes=30)  # starts when a match ends, for both players
+QM_PICK_TIME = 20  # seconds to pick (nobody picking = a random pick)
+QM_MISS_LIMIT = 2  # missed picks in a row before a player forfeits
+QM_REQUEST_TIME = 60  # seconds a friend challenge stays open
+QM_DIRS = ("left", "centre", "right")
+QM_LABEL = {"left": "Left", "centre": "Centre", "right": "Right"}
+QM_EMOJI = {"left": "⬅️", "centre": "⬆️", "right": "➡️"}
+QM_BOT_LEAN = 0.3  # how much the bot leans against your habits (0 = purely random)
+QM_BOT_MIN_HISTORY = 3  # the bot needs this many of your picks before it notices a habit
+QM_ACTIVE_LIMIT = 3600  # seconds after which a stuck "already in a match" mark is ignored
+
+# Blur mode (/guesstheclubblur): the logo starts fully blurred and sharpens every 2 seconds. Faster answers pay more.
+BLUR_COMMAND = "guesstheclubblur"
+BLUR_TIME = 30  # seconds a blur round stays open
+BLUR_COOLDOWN = 30  # seconds before the same person can start another blur round
+BLUR_STEP_SECONDS = 2  # the picture gets clearer this often
+BLUR_STEPS = 10  # 100% blur down to 0% in this many steps (10% each)
+BLUR_MAX_RADIUS = 30  # blur strength at 100% (0 = not blurred at all)
+BLUR_BASE_REWARD = 5  # a plain club pays this once the picture is clear
+BLUR_STEP_REWARD = 1  # plus this for every 10% of blur still left when you answer (legacy, featured and tier bonuses are added on top)
+
 # Penalty shootouts (/penalty bot, /penalty endless, /penalty friend)
 PENALTY_COOLDOWN = timedelta(minutes=20)  # each mode (bot, endless, friend) has its own timer
 PENALTY_KEY = "catchcoins_penalty_ready"  # saved per mode, e.g. catchcoins_penalty_ready_bot
@@ -654,6 +691,22 @@ def club_kind(club: Club, tier: str) -> str:
 
 def hard_reward(club: Club, tier: str = "normal") -> int:
     total = HARD_BASE_REWARD
+    if club.is_legacy:
+        total += LEGACY_REWARD
+    if club.featured:
+        total += FEATURED_REWARD
+    return total + TIER_REWARD.get(tier, 0)
+
+
+def blur_percent(elapsed: float) -> int:
+    """How blurred the picture is, in percent, this many seconds after the round started."""
+    step = min(BLUR_STEPS, int(max(0.0, elapsed) // BLUR_STEP_SECONDS))
+    return 100 - step * (100 // BLUR_STEPS)
+
+
+def blur_reward(club: Club, tier: str, percent: int) -> int:
+    """Coins for a correct answer while the picture is this blurred."""
+    total = BLUR_BASE_REWARD + (percent // (100 // BLUR_STEPS)) * BLUR_STEP_REWARD
     if club.is_legacy:
         total += LEGACY_REWARD
     if club.featured:
@@ -2525,11 +2578,18 @@ def draw_tier_symbols(canvas, draw, right: int, top: int, tiers) -> int:
 
 
 @functools.lru_cache(maxsize=256)
-def frame_badge_picture(key: str, bg: tuple, slot: tuple, size: int) -> Image.Image:
-    """The very same picture as the "frame unlocked" message (an empty slot wearing the frame), made smaller."""
+def frame_badge_picture(key: str, bg: tuple, slot: tuple, size: int, locked: bool = False) -> Image.Image:
+    """The very same picture as the "frame unlocked" message (an empty slot wearing the frame), made smaller.
+
+    A frame the player hasn't unlocked is drawn in grey and slightly dimmed, so its colours don't spoil the design.
+    """
     png = build_frame_preview(None, key, {"bg": slot, "slot": bg})  # swapped so the picture blends into the badge
     with Image.open(io.BytesIO(png)) as source:
-        return source.convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
+        picture = source.convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
+    if locked:
+        grey = ImageOps.grayscale(picture).convert("RGB")
+        picture = Image.blend(grey, Image.new("RGB", grey.size, slot), 0.35)
+    return picture
 
 
 def draw_frame_badges(canvas, draw, entries, theme):
@@ -2542,7 +2602,7 @@ def draw_frame_badges(canvas, draw, entries, theme):
         y = header + pad + (position // GALLERY_COLS) * (sh + pad)
         draw.rounded_rectangle([x, y, x + sw, y + sh], radius=22, fill=theme["slot"], outline=theme["accent"] if unlocked else theme["line"], width=4 if unlocked else 2)
         try:
-            picture = frame_badge_picture(key, tuple(theme["bg"]), tuple(theme["slot"]), picture_size)
+            picture = frame_badge_picture(key, tuple(theme["bg"]), tuple(theme["slot"]), picture_size, not unlocked)
             canvas.paste(picture, (x + (sw - picture_size) // 2, y + 8))
         except Exception:
             log.exception("Could not draw a frame badge")
@@ -2803,6 +2863,8 @@ def _build_quest_pool():
     _quest("winlong1", "easy", "longwin", "Win a long game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
     _quest("puzzle1", "easy", "puzzle", "Win a puzzle with /club puzzle", 1, _event("puzzle", lambda e, q: e["win"]))
     _quest("scout1", "easy", "scout", "Finish a scouting mission with /club scout or /club scout-gold", 1, _event("scout"))
+    _quest("qmplay1", "easy", "qmplay", "Play a quick match with /club quickmatch (any mode, a draw or a loss counts too)", 1, _event("quickmatch"))
+    _quest("qmwin1", "easy", "qmwin", "Win a quick match with /club quickmatch (any mode)", 1, _event("quickmatch", lambda e, q: e["win"]))
     _quest("frag1", "easy", "fragment", "Find a league logo fragment", 1, _event("fragment"), luck=True, needs="fragments")
     # Old win-a-bot-game quests: no longer handed out, but kept so quests players already have still work.
     _quest("winbot1", "easy", "botwin", "Win a game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]), hidden=True)
@@ -2872,6 +2934,7 @@ def _build_quest_pool():
     _quest("gkwin3", "medium", "keeperwin", "Win {target} games of /penalty goalkeeper", 3, _keeper_win)
     _quest("scoutgold1", "medium", "goldscout", "Finish a gold scouting mission with /club scout-gold", 1, _event("scout", lambda e, q: e["gold"]))
     _quest("scout3", "medium", "scoutmany", "Finish {target} scouting missions (normal or gold)", 3, _event("scout"))
+    _quest("qmwin3", "medium", "qmwinmany", "Win {target} quick matches (any mode, draws don't count)", 3, _event("quickmatch", lambda e, q: e["win"]))
     _quest("hardpuzzle1", "medium", "hardpuzzle", "Win a hard puzzle with /club puzzle-hard", 1, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
     _quest("buyticket5", "medium", "lottery", "Buy {target} lottery tickets", 5, _event("buy_ticket", lambda e, q: not e["gold"], amount=lambda e, q: e["n"]))
 
@@ -2912,6 +2975,7 @@ def _build_quest_pool():
     _quest("rankup5", "hard", "rankup", "Rank up {target} clubs to shiny", 5, _event("rankup", lambda e, q: e["tier"] == "shiny"))
     _quest("gkwin5", "hard", "keeperwin", "Win {target} games of /penalty goalkeeper", 5, _keeper_win)
     _quest("scout10", "hard", "scoutmany", "Finish {target} scouting missions (normal or gold)", 10, _event("scout"))
+    _quest("qmwin10", "hard", "qmwinmany", "Win {target} quick matches (any mode, draws don't count)", 10, _event("quickmatch", lambda e, q: e["win"]))
     _quest("hardpuzzle5", "hard", "hardpuzzle", "Win {target} hard puzzles with /club puzzle-hard", 5, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
 
     # ---- quests that are only handed out as daily quests
@@ -3201,6 +3265,12 @@ def update_stats(stats: dict, ev: dict) -> bool:
             stats["scouts_gold"] = int(stats.get("scouts_gold", 0) or 0) + 1
         if ev.get("success"):
             stats["scout_wins"] = int(stats.get("scout_wins", 0) or 0) + 1
+        return True
+    if kind == "quickmatch":
+        stats["qm_played"] = int(stats.get("qm_played", 0) or 0) + 1
+        field = {"win": "qm_wins", "draw": "qm_draws", "loss": "qm_losses"}.get(ev.get("result"))
+        if field:
+            stats[field] = int(stats.get(field, 0) or 0) + 1
         return True
     if kind == "round" and ev["size"] == 3 and ev["caught"] == 3 and not stats.get("hattrick"):
         stats["hattrick"] = True
@@ -4722,6 +4792,7 @@ class AnswerModal(discord.ui.Modal, title="Which club is this?"):
 
         guess = normalise(self.answer.value)
         if guess and guess in quiz.answers:
+            prize = quiz.current_reward(user.id)  # worked out the moment the answer arrives (blur rounds pay by time)
             quiz.finished = True
             quiz.winner = user.mention
             quiz.stop()
@@ -4734,8 +4805,8 @@ class AnswerModal(discord.ui.Modal, title="Which club is this?"):
                 log.exception("Could not save club ownership")
             text = win_text(user, quiz.club, quiz.tier, is_new)
             if settings.currency_name:
-                await player.add_money(quiz.reward)
-                text += f" +{quiz.reward} {settings.currency_name}."
+                await player.add_money(prize)
+                text += f" +{prize} {settings.currency_name}."
             await interaction.followup.send(text)
             quiz.embed.color = GREEN
             await quiz.close(quiz.embed)
@@ -4787,6 +4858,9 @@ class QuizView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await interaction.client.blacklist_check(interaction)
+
+    def current_reward(self, user_id: int) -> int:
+        return self.reward
 
     async def too_late(self, interaction: discord.Interaction):
         if self.winner:
@@ -4856,6 +4930,49 @@ class QuizView(discord.ui.View):
         for child in self.children:
             child.disabled = True
         await interaction.response.edit_message(embed=self.embed, view=self)
+
+
+class BlurQuizView(QuizView):
+    """A /guesstheclubblur round: the picture sharpens every few seconds and the prize shrinks with it."""
+
+    def __init__(self, club: Club, tier: str, answers: set[str], embed: discord.Embed, starter_id: int, data: bytes, intro: str):
+        super().__init__(club, tier, answers, embed, starter_id, 0, timeout=BLUR_TIME)
+        self.remove_item(self.hint_button)  # no hints in blur mode
+        self.data = data
+        self.intro = intro
+        self.started = time.monotonic()
+        self.task: asyncio.Task | None = None
+
+    def current_reward(self, user_id: int) -> int:
+        """The prize right now: it follows the time the answer was submitted, not the picture on screen."""
+        return blur_reward(self.club, self.tier, blur_percent(time.monotonic() - self.started))
+
+    def round_text(self, percent: int) -> str:
+        pay = ""
+        if settings.currency_name:
+            pay = f" It pays **{blur_reward(self.club, self.tier, percent)} {settings.currency_name}** if you answer right now, and less as it clears."
+        return f"{self.intro}Which club is this? It gets clearer every {BLUR_STEP_SECONDS} seconds.\n🔍 Blur: **{percent}%**.{pay}\nOne wrong guess and you're out for this round."
+
+    def start_animation(self):
+        self.task = asyncio.create_task(self.animate())
+
+    async def animate(self):
+        try:
+            kind = club_kind(self.club, self.tier)
+            for step in range(1, BLUR_STEPS + 1):
+                await asyncio.sleep(max(0.0, self.started + step * BLUR_STEP_SECONDS - time.monotonic()))
+                if self.finished or self.message is None:
+                    return
+                percent = 100 - step * (100 // BLUR_STEPS)
+                image = await asyncio.to_thread(build_spawn_image, self.data, kind, self.tier, BLUR_MAX_RADIUS * percent / 100)
+                if self.finished:
+                    return
+                self.embed.description = self.round_text(percent)
+                await self.message.edit(embed=self.embed, attachments=[discord.File(io.BytesIO(image), filename="club.png")])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("Could not sharpen the blur round picture", exc_info=True)
 
 
 class TwinAnswerModal(discord.ui.Modal):
@@ -8394,6 +8511,7 @@ CLUB_BOARD_PAGES = (
     ("eclipse", "Eclipse clubs", "🌑", "Eclipse copies"),
     ("fragments", "League fragments", "🧩", "Logo fragments owned across every league"),
     ("scouting", "Scouting missions", "🔭", "Missions finished with /club scout and /club scout-gold (failed ones count too)"),
+    ("quickmatch", "Quick match wins", "⚔️", "Quick matches won with /club quickmatch, in any mode (draws don't count)"),
 )
 CLUB_BOARD_CACHE_SECONDS = 60
 _club_board_cache: dict = {"at": 0.0, "boards": None}
@@ -8416,7 +8534,7 @@ def club_board_values(row: dict) -> dict[str, int]:
     }
 
 
-def build_club_boards(rows: list[dict], fragment_rows=(), scout_rows=()) -> dict[str, list[tuple[int, int]]]:
+def build_club_boards(rows: list[dict], fragment_rows=(), scout_rows=(), quickmatch_rows=()) -> dict[str, list[tuple[int, int]]]:
     """{page key: [(discord id, number), ...] best first}. Players with 0 are left out. Ties: more different clubs, then who joined first.
 
     `fragment_rows` holds (discord id, fragments owned, player id) for the League fragments page (ties: who joined first).
@@ -8425,18 +8543,24 @@ def build_club_boards(rows: list[dict], fragment_rows=(), scout_rows=()) -> dict
     for row in rows:
         values = club_board_values(row)
         for key in boards:
-            if key not in ("fragments", "scouting") and values[key] > 0:
+            if key not in ("fragments", "scouting", "quickmatch") and values[key] > 0:
                 boards[key].append((row["player__discord_id"], values[key], values["kinds"], row["player_id"]))
     for discord_id, amount, player_id in fragment_rows:
         if amount > 0:
             boards["fragments"].append((discord_id, amount, 0, player_id))
-    for discord_id, amount, player_id in scout_rows:
+    for row in scout_rows:  # (discord id, missions finished, player id, successful missions)
+        discord_id, amount, player_id = row[0], row[1], row[2]
+        wins = row[3] if len(row) > 3 else None
         if amount > 0:
-            boards["scouting"].append((discord_id, amount, 0, player_id))
+            note = f"{round(min(wins, amount) / amount * 100)}% success" if wins is not None else ""
+            boards["scouting"].append((discord_id, amount, 0, player_id, note))
+    for discord_id, amount, player_id in quickmatch_rows:  # (discord id, quick matches won, player id)
+        if amount > 0:
+            boards["quickmatch"].append((discord_id, amount, 0, player_id))
     result = {}
     for key, entries in boards.items():
         entries.sort(key=lambda e: (-e[1], -e[2], e[3]))
-        result[key] = [(discord_id, value) for discord_id, value, _kinds, _pid in entries]
+        result[key] = [(e[0], e[1], e[4]) if len(e) > 4 and e[4] else (e[0], e[1]) for e in entries]
     return result
 
 
@@ -8452,6 +8576,20 @@ async def load_fragment_rows() -> list[tuple[int, int, int]]:
                 rows.append((player["discord_id"], total, player["id"]))
     except Exception:
         log.exception("Could not load the fragment leaderboard")
+    return rows
+
+
+async def load_quickmatch_rows() -> list[tuple[int, int, int]]:
+    """(discord id, quick matches won, player id) for every player who has won one."""
+    rows: list[tuple[int, int, int]] = []
+    try:
+        async for player in Player.objects.filter(extra_data__has_key=QM_KEY).values("id", "discord_id", "extra_data"):
+            raw = (player["extra_data"] or {}).get(QSTATS_KEY)
+            wins = int(raw.get("qm_wins", 0) or 0) if isinstance(raw, dict) else 0
+            if wins > 0:
+                rows.append((player["discord_id"], wins, player["id"]))
+    except Exception:
+        log.exception("Could not load the quick match leaderboard")
     return rows
 
 
@@ -8474,7 +8612,7 @@ async def load_club_boards() -> dict[str, list[tuple[int, int]]]:
         )
     )
     rows = [row async for row in query]
-    boards = build_club_boards(rows, await load_fragment_rows(), await load_scout_rows())
+    boards = build_club_boards(rows, await load_fragment_rows(), await load_scout_rows(), await load_quickmatch_rows())
     _club_board_cache["boards"] = boards
     _club_board_cache["at"] = now
     return boards
@@ -8484,16 +8622,20 @@ def club_board_embed(boards: dict, page: int, user_id: int, pages: int | None = 
     key, title, emoji, blurb = CLUB_BOARD_PAGES[page]
     entries = boards.get(key, [])
     lines = []
-    for index, (discord_id, value) in enumerate(entries[:10]):
+    for index, entry in enumerate(entries[:10]):
+        discord_id, value = entry[0], entry[1]
+        note = f" ({entry[2]})" if len(entry) > 2 and entry[2] else ""  # for example the success rate on the scouting page
         marker = BOARD_MEDALS[index] if index < 3 else f"**{index + 1}.**"
         you = " ◀ you" if discord_id == user_id else ""
-        lines.append(f"{marker} <@{discord_id}> - **{value}**{you}")
+        lines.append(f"{marker} <@{discord_id}> - **{value}**{note}{you}")
     text = "\n".join(lines) if lines else f"Nobody has any {title.lower()} yet."
-    rank = next((index + 1 for index, (discord_id, _value) in enumerate(entries) if discord_id == user_id), None)
+    rank = next((index + 1 for index, entry in enumerate(entries) if entry[0] == user_id), None)
     if rank is None:
         text += "\n\n**Your count: 0**"
     elif rank > 10:
-        text += f"\n\n**Your count: {entries[rank - 1][1]}** (rank #{rank})"
+        own = entries[rank - 1]
+        own_note = f" ({own[2]})" if len(own) > 2 and own[2] else ""
+        text += f"\n\n**Your count: {own[1]}**{own_note} (rank #{rank})"
     embed = discord.Embed(title=f"{emoji} Most {title.lower()}", description=text, color=GOLD)
     embed.set_footer(text=f"{blurb} • Page {page + 1}/{pages or len(CLUB_BOARD_PAGES)}")
     return embed
@@ -9156,15 +9298,16 @@ async def scout_command(interaction: discord.Interaction, gold: bool):
         view.message = None
 
 
-async def load_scout_rows() -> list[tuple[int, int, int]]:
-    """(discord id, scouting missions finished, player id) for every player who has scouted."""
-    rows: list[tuple[int, int, int]] = []
+async def load_scout_rows() -> list[tuple[int, int, int, int]]:
+    """(discord id, scouting missions finished, player id, successful missions) for every player who has scouted."""
+    rows: list[tuple[int, int, int, int]] = []
     try:
         async for player in Player.objects.filter(extra_data__has_key=SCOUT_KEY).values("id", "discord_id", "extra_data"):
             raw = (player["extra_data"] or {}).get(QSTATS_KEY)
             done = int(raw.get("scouts_done", 0) or 0) if isinstance(raw, dict) else 0
+            wins = int(raw.get("scout_wins", 0) or 0) if isinstance(raw, dict) else 0
             if done > 0:
-                rows.append((player["discord_id"], done, player["id"]))
+                rows.append((player["discord_id"], done, player["id"], wins))
     except Exception:
         log.exception("Could not load the scouting leaderboard")
     return rows
@@ -9843,6 +9986,12 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         """500 coins: send gold scouts for 5 clubs, one shiny or better (60% success). Back in 12 hours."""
         await scout_command(interaction, True)
 
+    @app_commands.command(name="quickmatch")
+    @app_commands.describe(friend="Challenge a friend. Leave empty to play against the bot")
+    async def quickmatch(self, interaction: discord.Interaction, friend: Optional[discord.User] = None):
+        """Attack and defend with left, centre or right. Beat the bot or a friend for a club pack."""
+        await quickmatch_command(interaction, friend)
+
     @app_commands.command(name="leaderboard")
     async def leaderboard(self, interaction: discord.Interaction):
         """See who has the most clubs: total, different, normal, legacy, shiny, prismatic, cosmic and eclipse."""
@@ -10126,6 +10275,506 @@ class PenaltyBoardView(discord.ui.View):
                 pass
 
 
+def qm_wait(extra_data):
+    """When this player may play a quick match again, or None if they may play now."""
+    raw = (extra_data or {}).get(QM_KEY)
+    if not raw:
+        return None
+    try:
+        ready = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return ready if ready > timezone.now() else None
+
+
+def with_qm_cooldown(extra_data) -> dict:
+    data = dict(extra_data or {})
+    data[QM_KEY] = (timezone.now() + QM_COOLDOWN).isoformat()
+    return data
+
+
+QM_ACTIVE: dict[int, float] = {}  # players in a match right now -> when it started
+
+
+def qm_busy(user_id: int) -> bool:
+    started = QM_ACTIVE.get(user_id)
+    if started is None:
+        return False
+    if time.monotonic() - started > QM_ACTIVE_LIMIT:
+        QM_ACTIVE.pop(user_id, None)
+        return False
+    return True
+
+
+def qm_bot_pick(bot_attacks: bool, history, rng=random) -> str:
+    """The bot's pick. Random, but once it has seen a few of your picks it leans slightly against your favourite one.
+
+    `history` is what the player picked in the role they have now (guarding when the bot attacks, attacking when it defends).
+    """
+    weights = {direction: 1.0 for direction in QM_DIRS}
+    history = list(history)
+    if len(history) >= QM_BOT_MIN_HISTORY:
+        favourite = max(QM_DIRS, key=lambda direction: (history.count(direction), -QM_DIRS.index(direction)))
+        if bot_attacks:
+            weights[favourite] -= QM_BOT_LEAN  # it tries to go where you usually don't guard
+        else:
+            weights[favourite] += QM_BOT_LEAN  # it tries to guard where you usually attack
+    return rng.choices(QM_DIRS, weights=[weights[d] for d in QM_DIRS])[0]
+
+
+class QuickMatchEngine:
+    """The rules of a quick match, with no Discord in it. Player 0 and player 1; one of them attacks at a time."""
+
+    def __init__(self, mode: str = QUICKMATCH_DEFAULT_MODE, first_attacker: int = 0):
+        self.mode = mode
+        self.rules = QUICKMATCH_MODES[mode]
+        self.scores = [0, 0]
+        self.attacks = [0, 0]  # attacks each player has finished
+        self.attacker = first_attacker
+        self.step = 0  # steps the current attack has won so far
+        self.over = False
+        self.winner: int | None = None  # None with over=True means a draw
+
+    @property
+    def defender(self) -> int:
+        return 1 - self.attacker
+
+    def play(self, attack_pick: str, defend_pick: str) -> dict:
+        """Play one round. Different picks move the attack on a step; the same pick means the defender intercepts.
+
+        Returns {"outcome": "step" | "goal" | "intercept", "attacker": index, "step": steps won in this attack}.
+        """
+        attacker = self.attacker
+        if attack_pick != defend_pick:
+            self.step += 1
+            outcome = "goal" if self.step >= self.rules["steps"] else "step"
+        else:
+            outcome = "intercept"
+        info = {"outcome": outcome, "attacker": attacker, "step": self.step}
+        if outcome == "goal":
+            self.scores[attacker] += 1
+        if outcome != "step":
+            self.attacks[attacker] += 1
+            self.attacker = 1 - attacker
+            self.step = 0
+            self._check_end()
+        return info
+
+    def _check_end(self):
+        for index in (0, 1):
+            if self.scores[index] >= self.rules["goals_to_win"]:
+                self.over, self.winner = True, index
+                return
+        if min(self.attacks) >= self.rules["max_attacks"]:
+            self.over = True
+            self.winner = None if self.scores[0] == self.scores[1] else (0 if self.scores[0] > self.scores[1] else 1)
+
+
+class QuickMatchBot:
+    """Stands in for the second player of a quick match against the bot (id 0 means "not a real player")."""
+
+    id = 0
+    display_name = "The bot"
+    mention = "**The bot**"
+
+
+def qm_bar(done: int, total: int) -> str:
+    return "▰" * done + "▱" * (total - done)
+
+
+class QuickMatchPickView(discord.ui.View):
+    """The private Left / Centre / Right buttons of a friend quick match."""
+
+    def __init__(self, match: "QuickMatchView", user_id: int, round_id: int):
+        super().__init__(timeout=QM_PICK_TIME + 5)
+        self.match = match
+        self.user_id = user_id
+        self.round_id = round_id
+        for direction in QM_DIRS:
+            button = discord.ui.Button(label=QM_LABEL[direction], emoji=QM_EMOJI[direction], style=discord.ButtonStyle.primary)
+            button.callback = self.make_callback(direction)
+            self.add_item(button)
+
+    def make_callback(self, direction: str):
+        async def callback(interaction: discord.Interaction):
+            await self.match.submit(interaction, self.user_id, direction, self.round_id, private=True)
+
+        return callback
+
+
+class QuickMatchView(discord.ui.View):
+    """A quick match against the bot or a friend. Both pick in secret; different picks move the attack on."""
+
+    def __init__(self, players, vs_bot: bool, mode: str = QUICKMATCH_DEFAULT_MODE):
+        super().__init__(timeout=None)
+        self.players = list(players)  # [player 0, player 1]; the bot has id 0
+        self.vs_bot = vs_bot
+        self.mode = mode
+        first = random.randrange(2)
+        self.engine = QuickMatchEngine(mode, first)
+        self.first = first
+        self.round_id = 0
+        self.picks: dict[int, str] = {}
+        self.auto: set[int] = set()
+        self.misses = {player.id: 0 for player in self.players}
+        self.habits = {"attack": [], "defend": []}  # what the human (player 0) picked in each role, for the bot
+        self.last = ""
+        self.resolving = False
+        self.finished = False
+        self.message = None
+        self.timer = None
+        self.last_interaction = None
+        if vs_bot:
+            self.remove_item(self.pick_button)
+            for direction in QM_DIRS:
+                button = discord.ui.Button(label=QM_LABEL[direction], emoji=QM_EMOJI[direction], style=discord.ButtonStyle.primary)
+                button.callback = self.make_direct(direction)
+                self.add_item(button)
+        for player in self.players:
+            if player.id:
+                QM_ACTIVE[player.id] = time.monotonic()
+
+    def make_direct(self, direction: str):
+        async def callback(interaction: discord.Interaction):
+            await self.submit(interaction, interaction.user.id, direction, self.round_id, private=False)
+
+        return callback
+
+    @property
+    def rules(self) -> dict:
+        return self.engine.rules
+
+    def make_embed(self, intro: str = "") -> discord.Embed:
+        a, b = self.players
+        engine = self.engine
+        goals = self.rules["goals_to_win"]
+        steps = self.rules["steps"]
+        text = intro
+        text += f"**{a.display_name}** {engine.scores[0]}  -  {engine.scores[1]} **{b.display_name}**\n"
+        text += f"Attacks: {engine.attacks[0]}/{self.rules['max_attacks']} - {engine.attacks[1]}/{self.rules['max_attacks']}\n"
+        if self.last:
+            text += f"\n{self.last}\n"
+        attacker = self.players[engine.attacker]
+        defender = self.players[engine.defender]
+        text += f"\n⚔️ **{attacker.display_name}** attacks, 🛡️ **{defender.display_name}** defends.\n"
+        text += f"Attack: {qm_bar(engine.step, steps)} (needs {steps} steps in a row)\n"
+        if self.vs_bot:
+            text += f"Pick **Left**, **Centre** or **Right** in {QM_PICK_TIME} seconds."
+        else:
+            text += f"Both of you press **Pick your move**. You have {QM_PICK_TIME} seconds."
+        embed = discord.Embed(title=f"Quick match: {a.display_name} vs {b.display_name}", description=text)
+        embed.set_footer(text=f"First to {goals} goals, or the higher score after {self.rules['max_attacks']} attacks each")
+        return embed
+
+    def start_timer(self):
+        self.timer = asyncio.create_task(self.round_timer(self.round_id))
+
+    async def refresh(self):
+        if self.message is None:
+            return
+        try:
+            await self.message.edit(embed=self.make_embed(), view=self)
+        except discord.HTTPException:
+            pass
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id not in [player.id for player in self.players]:
+            await interaction.response.send_message("You're not in this match.", ephemeral=True)
+            return False
+        return await interaction.client.blacklist_check(interaction)
+
+    @discord.ui.button(label="Pick your move", emoji="🎯", style=discord.ButtonStyle.primary)
+    async def pick_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        user = interaction.user
+        if self.finished or self.resolving:
+            await interaction.response.send_message("Hold on, the round is being settled.", ephemeral=True)
+            return
+        if user.id in self.picks:
+            await interaction.response.send_message("You're already locked in for this round.", ephemeral=True)
+            return
+        index = [player.id for player in self.players].index(user.id)
+        role = "⚔️ You're **attacking**. Where do you want to go?" if self.engine.attacker == index else "🛡️ You're **defending**. Where do you guard?"
+        await interaction.response.send_message(role, view=QuickMatchPickView(self, user.id, self.round_id), ephemeral=True)
+
+    async def submit(self, interaction: discord.Interaction, user_id: int, pick: str, round_id: int, private: bool):
+        if self.finished or round_id != self.round_id or self.resolving:
+            if private:
+                await interaction.response.edit_message(content="That round is already over.", view=None)
+            else:
+                await interaction.response.send_message("Hold on, the round is being settled.", ephemeral=True)
+            return
+        if user_id in self.picks:
+            if private:
+                await interaction.response.edit_message(content="You're already locked in.", view=None)
+            else:
+                await interaction.response.send_message("You're already locked in.", ephemeral=True)
+            return
+        self.picks[user_id] = pick
+        self.misses[user_id] = 0
+        self.last_interaction = interaction
+        if private:
+            await interaction.response.edit_message(content=f"Locked in: **{QM_LABEL[pick]}** {QM_EMOJI[pick]}", view=None)
+        else:
+            await interaction.response.defer()
+        if self.vs_bot:
+            self.picks[0] = self.bot_choice()
+            self.habits["attack" if self.engine.attacker == 0 else "defend"].append(pick)  # the bot learns it only after picking
+        if len(self.picks) >= 2 and not self.resolving:
+            self.resolving = True
+            await self.resolve()
+
+    def bot_choice(self) -> str:
+        """The bot's pick for this round, from what the player did in the role they have now (never from their current pick)."""
+        human_attacks = self.engine.attacker == 0
+        return qm_bot_pick(not human_attacks, self.habits["attack" if human_attacks else "defend"])
+
+    async def round_timer(self, round_id: int):
+        await asyncio.sleep(QM_PICK_TIME)
+        if self.finished or round_id != self.round_id or self.resolving:
+            return
+        self.resolving = True
+        humans = [player for player in self.players if player.id]
+        for player in humans:
+            if player.id not in self.picks:
+                self.picks[player.id] = random.choice(QM_DIRS)
+                self.auto.add(player.id)
+                self.misses[player.id] += 1
+        if self.vs_bot and 0 not in self.picks:
+            self.picks[0] = self.bot_choice()
+        gone = [player for player in humans if self.misses[player.id] >= QM_MISS_LIMIT]
+        if len(gone) == 2:
+            await self.cancel()
+        elif len(gone) == 1:
+            await self.finish(1 - self.players.index(gone[0]), forfeit=gone[0])
+        else:
+            await self.resolve()
+
+    async def resolve(self):
+        if self.timer is not None and self.timer is not asyncio.current_task():
+            self.timer.cancel()
+        engine = self.engine
+        attacker, defender = self.players[engine.attacker], self.players[engine.defender]
+        attack_pick, defend_pick = self.picks[attacker.id], self.picks[defender.id]
+        info = engine.play(attack_pick, defend_pick)
+        pair = f"{attacker.display_name} went **{QM_LABEL[attack_pick]}** and {defender.display_name} guarded **{QM_LABEL[defend_pick]}**"
+        steps = self.rules["steps"]
+        if info["outcome"] == "step":
+            self.last = f"{pair}: gets past! ✅ ({info['step']}/{steps})"
+        elif info["outcome"] == "goal":
+            self.last = f"{pair}: through for the third time! ⚽ **GOAL for {attacker.display_name}!**" if steps == 3 else f"{pair}: ⚽ **GOAL for {attacker.display_name}!**"
+        else:
+            self.last = f"{pair}: 🧤 **intercepted!** {attacker.display_name}'s attack is over."
+        for player in self.players:
+            if player.id not in self.auto and player.id:
+                self.misses[player.id] = 0
+        self.round_id += 1
+        self.picks = {}
+        self.auto = set()
+        self.resolving = False
+        if engine.over:
+            await self.finish(engine.winner)
+            return
+        await self.refresh()
+        self.start_timer()
+
+    async def cancel(self):
+        self.finished = True
+        self.stop()
+        for player in self.players:
+            QM_ACTIVE.pop(player.id, None)
+        embed = discord.Embed(title="Quick match cancelled", description="Nobody picked for two rounds in a row.", color=RED)
+        if self.message is not None:
+            try:
+                await self.message.edit(embed=embed, view=None)
+            except discord.HTTPException:
+                pass
+
+    async def finish(self, winner: int | None, forfeit=None):
+        """End the match: pay the rewards, start the cooldowns, count it for quests and the leaderboard."""
+        self.finished = True
+        self.stop()
+        if self.timer is not None and self.timer is not asyncio.current_task():
+            self.timer.cancel()
+        engine = self.engine
+        rules = self.rules
+        a, b = self.players
+        text = f"**{a.display_name}** {engine.scores[0]}  -  {engine.scores[1]} **{b.display_name}**\n"
+        if self.last:
+            text += f"\n{self.last}\n"
+        if forfeit is not None:
+            text += f"\n⏱️ {forfeit.display_name} stopped picking and forfeits the match."
+        if winner is None:
+            text += "\n🤝 **It's a draw!**"
+        else:
+            text += f"\n🏆 **{self.players[winner].display_name} wins!**"
+
+        packs = []
+        events = []
+        for index, person in enumerate(self.players):
+            if not person.id:
+                continue
+            result = "draw" if winner is None else ("win" if winner == index else "loss")
+            coins = rules["win_coins"] if result == "win" else rules["draw_coins"] if result == "draw" else 0
+            pack_size = rules["win_pack"] if result == "win" else rules["draw_pack"] if result == "draw" else 0
+            row = None
+            try:
+                async with user_lock(person.id):
+                    row, _ = await Player.objects.aget_or_create(discord_id=person.id)
+                    row.extra_data = with_qm_cooldown(row.extra_data)
+                    await row.asave(update_fields=["extra_data"])
+                    if coins and settings.currency_name:
+                        await row.add_money(coins)
+            except Exception:
+                log.exception("Could not save a quick match result")
+            if coins and settings.currency_name:
+                text += f"\n+{coins} {settings.currency_name} for {person.display_name}."
+            pack_xp = 0
+            if pack_size and row is not None:
+                try:
+                    lines, featured, data = await grant_pack(row, pack_size)
+                    pack_xp = getattr(lines, "xp", 0)
+                    if lines:
+                        title = "Winner's club pack opened!" if result == "win" else "Draw: your club pack opened!"
+                        packs.append((person, pack_embed(title, lines, featured, data, "Quick match prize")))
+                except Exception:
+                    log.exception("Could not open the quick match pack")
+            events.append((person, dict(quickmatch_event(self.mode, result, not self.vs_bot), xp=pack_xp)))
+            QM_ACTIVE.pop(person.id, None)
+
+        embed = discord.Embed(
+            title="Quick match over", description=text, color=GOLD if winner is None else GREEN
+        )
+        if self.message is not None:
+            try:
+                await self.message.edit(embed=embed, view=None)
+            except discord.HTTPException:
+                pass
+            for person, pack in packs:
+                try:
+                    await self.message.channel.send(content=person.mention, embed=pack[0], file=pack[1])
+                except Exception:
+                    log.exception("Could not send the quick match pack")
+        last = self.last_interaction
+        for person, event in events:
+            await fire_quest(
+                person.id,
+                event,
+                last if last is not None and last.user.id == person.id else None,
+                message_channel(self.message),
+            )
+
+
+class QuickMatchChallenge(discord.ui.View):
+    """The friend challenge for /club quickmatch."""
+
+    def __init__(self, challenger, opponent, mode: str = QUICKMATCH_DEFAULT_MODE):
+        super().__init__(timeout=QM_REQUEST_TIME)
+        self.challenger = challenger
+        self.opponent = opponent
+        self.mode = mode
+        self.message = None
+        self.done = False
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id not in (self.challenger.id, self.opponent.id):
+            await interaction.response.send_message("This challenge isn't for you.", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        if self.done or self.message is None:
+            return
+        try:
+            await self.message.edit(content=f"{self.opponent.mention} didn't answer in time, so the challenge expired.", view=None)
+        except discord.HTTPException:
+            pass
+
+    @discord.ui.button(label="Accept", style=discord.ButtonStyle.success)
+    async def accept_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.opponent.id:
+            await interaction.response.send_message(f"Only {self.opponent.display_name} can accept.", ephemeral=True)
+            return
+        self.done = True
+        self.stop()
+        await interaction.response.defer()
+        error = None
+        for person in (self.challenger, self.opponent):
+            row, _ = await Player.objects.aget_or_create(discord_id=person.id)
+            ready = qm_wait(row.extra_data)
+            if ready:
+                error = f"{person.mention}: you can play /{CLUB_GROUP} quickmatch again <t:{int(ready.timestamp())}:R>."
+                break
+            if qm_busy(person.id):
+                error = f"{person.mention} is already in a quick match."
+                break
+        if error is not None:
+            await interaction.edit_original_response(content=error, embed=None, view=None)
+            return
+        match = QuickMatchView([self.challenger, self.opponent], False, self.mode)
+        starter = match.players[match.first]
+        await interaction.edit_original_response(
+            content=None, embed=match.make_embed(f"🪙 Coin toss: **{starter.display_name}** attacks first.\n\n"), view=match
+        )
+        match.message = interaction.message
+        match.start_timer()
+
+    @discord.ui.button(label="Decline", style=discord.ButtonStyle.danger)
+    async def decline_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.done = True
+        self.stop()
+        await interaction.response.edit_message(content=f"{self.opponent.display_name} declined the challenge.", view=None)
+
+
+def quickmatch_event(mode: str, result: str, friend: bool) -> dict:
+    """The quest event for a finished quick match. result is "win", "draw" or "loss"."""
+    return {"kind": "quickmatch", "mode": mode, "result": result, "win": result == "win", "friend": friend}
+
+
+async def quickmatch_command(interaction: discord.Interaction, friend):
+    """/club quickmatch: against the bot, or against a friend if one is given."""
+    user = interaction.user
+    if friend is not None:
+        if friend.id == user.id:
+            await interaction.response.send_message("You can't challenge yourself! Leave the friend empty to play the bot.", ephemeral=True)
+            return
+        if friend.bot:
+            await interaction.response.send_message("Bots can't play quick match. Leave the friend empty to play the bot.", ephemeral=True)
+            return
+    people = [user] + ([friend] if friend is not None else [])
+    for person in people:
+        row, _ = await Player.objects.aget_or_create(discord_id=person.id)
+        ready = qm_wait(row.extra_data)
+        who = "You" if person.id == user.id else person.display_name
+        if ready:
+            await interaction.response.send_message(
+                f"{who} can play a quick match again <t:{int(ready.timestamp())}:R>.", ephemeral=True
+            )
+            return
+        if qm_busy(person.id):
+            await interaction.response.send_message(f"{who} {'are' if person.id == user.id else 'is'} already in a quick match.", ephemeral=True)
+            return
+    rules = QUICKMATCH_MODES[QUICKMATCH_DEFAULT_MODE]
+    prize = f"Win: {rules['win_pack']} club pack + {rules['win_coins']} {settings.currency_name}. Draw: {rules['draw_pack']} club + {rules['draw_coins']} {settings.currency_name}."
+    if friend is None:
+        match = QuickMatchView([user, QuickMatchBot()], True)
+        starter = match.players[match.first]
+        intro = (
+            f"🪙 Coin toss: **{starter.display_name}** attacks first.\n"
+            f"Different picks move an attack on a step, the same pick means the defender intercepts. {rules['steps']} steps in a row scores.\n{prize}\n\n"
+        )
+        await interaction.response.send_message(embed=match.make_embed(intro), view=match)
+        match.message = await interaction.original_response()
+        match.start_timer()
+        return
+    text = (
+        f"{friend.mention}, {user.mention} challenges you to a quick match!\n"
+        f"Attack and defend with left, centre or right. Different picks move an attack on, the same pick is an interception.\n{prize}"
+    )
+    view = QuickMatchChallenge(user, friend)
+    await interaction.response.send_message(text, view=view, allowed_mentions=discord.AllowedMentions(users=[friend]))
+    view.message = await interaction.original_response()
+
+
 class PenaltyGroup(commands.GroupCog, name="penalty"):
     """Penalty shootouts."""
 
@@ -10272,6 +10921,7 @@ class ClubGame(commands.Cog):
         self.bot = bot
         self.cooldowns: dict[int, float] = {}
         self.hard_cooldowns: dict[int, float] = {}
+        self.blur_cooldowns: dict[int, float] = {}
         self.rounds: dict = {}
 
     @app_commands.command(name=GUESS_COMMAND)
@@ -10321,6 +10971,57 @@ class ClubGame(commands.Cog):
 
         await interaction.response.defer()
         await self.start_single(interaction, picks[0][0], picks[0][1], now, hard=True)
+
+    @app_commands.command(name=BLUR_COMMAND)
+    async def guess_the_club_blur(self, interaction: discord.Interaction):
+        """The logo starts blurry and sharpens every 2 seconds. Faster answers pay more coins."""
+        current = self.rounds.get(interaction.channel_id)
+        if current is not None and not current.finished:
+            await interaction.response.send_message("There's already a round running in this channel!", ephemeral=True)
+            return
+
+        now = time.monotonic()
+        wait = self.blur_cooldowns.get(interaction.user.id, 0) - now
+        if wait > 0:
+            await interaction.response.send_message(f"Slow down! Try again in {int(wait) + 1} seconds.", ephemeral=True)
+            return
+
+        picks = await pick_clubs(1)
+        if not picks:
+            await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
+            return
+
+        await interaction.response.defer()
+        await self.start_blur(interaction, picks[0][0], picks[0][1], now)
+
+    async def start_blur(self, interaction: discord.Interaction, club: Club, tier: str, now: float):
+        try:
+            data = await asyncio.to_thread(read_image, club)
+            image = await asyncio.to_thread(build_spawn_image, data, club_kind(club, tier), tier, BLUR_MAX_RADIUS)
+        except Exception:
+            log.exception("Could not load the image for club %s", club.name)
+            await interaction.followup.send("Couldn't load this club's image, try again.")
+            return
+
+        self.blur_cooldowns[interaction.user.id] = now + BLUR_COOLDOWN
+        intro = ""
+        if tier != "normal":
+            intro += f"{TIER_EMOJI[tier]} **{TIER_NAME[tier]} club!**\n"
+        if club.featured:
+            intro += "🔥 **Featured club!**\n"
+        embed = discord.Embed(title="Guess the club! (BLUR)")
+        if tier != "normal":
+            embed.color = TIER_COLOR[tier]
+        embed.set_image(url="attachment://club.png")
+        view = BlurQuizView(club, tier, accepted_answers(club), embed, interaction.user.id, data, intro)
+        embed.description = view.round_text(100)
+        message = await interaction.followup.send(
+            embed=embed, file=discord.File(io.BytesIO(image), filename="club.png"), view=view, wait=True
+        )
+        view.message = message
+        view.started = time.monotonic()
+        self.rounds[interaction.channel_id] = view
+        view.start_animation()
 
     async def start_single(self, interaction: discord.Interaction, club: Club, tier: str, now: float, hard: bool = False):
         try:
