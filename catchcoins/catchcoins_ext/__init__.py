@@ -17,14 +17,14 @@ from typing import Optional
 
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 from django.db.models import Count, F, Q, Sum
 from django.db.models.signals import post_save
 from django.utils import timezone
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from bd_models.models import BallInstance, Player
-from catchcoins.models import Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, SpotlightClub
+from catchcoins.models import Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, ShopItem, SpotlightClub
 from settings.models import settings
 
 CATCH_REWARD = 5  # coins for catching a ball
@@ -133,6 +133,7 @@ PASS_FRAMES = ("aurora", "lava", "artdeco", "blossom", "frost", "circuit")  # fr
 PASS_FRAME_NOTE = "obtainable through club pass"
 PASS_XP = {"normal": 1, "legacy": 2, "shiny": 2, "prismatic": 3, "cosmic": 3, "eclipse": 4}  # club pass XP per club received (no stacking)
 FRAME_PUZZLE_WINS = 25  # puzzles (normal or hard) you must win to unlock the Puzzle master frame
+FRAME_SCOUTS = 50  # scouting missions (normal or gold, failed ones too) that unlock the Cloud Nine frame
 FRAME_GLOVES_SAVES = 100  # saves in /penalty goalkeeper that unlock the Golden gloves frame
 STATS_KEY = "catchcoins_penalty_stats"  # wins and games for /penalty bot and /penalty friend
 PENALTY_PICK_TIME = 20  # seconds each player has to pick a direction in /penalty friend
@@ -297,29 +298,32 @@ FRAMES = {
     "gold": "Gold",
     "ruby": "Ruby",
     "neon": "Neon",
-    "shiny": "Shiny (own a 💎 club)",
-    "legacy": "Legacy (own a ⭐ club)",
-    "prismatic": "Prismatic (own a 🌈 club)",
-    "cosmic": "Cosmic (own a 🌌 club)",
-    "eclipse": "Eclipse (own a 🌑 club)",
-    "questmaster": "Quest Master (finish all of a week's quests)",
-    "hotstreak": "Hot streak (score 20 in a row in /penalty endless)",
-    "pitch": "Pitch (win 25 games of /penalty bot)",
-    "midnight": "Midnight (reach a 30-day daily streak)",
-    "rosegold": "Rose gold (own every club in one family)",
-    "hattrick": "Hat-trick (catch all 3 clubs in a triple round)",
-    "collector_silver": "Collector silver (own half of all clubs)",
-    "collector_gold": "Collector gold (own every club)",
-    "puzzlemaster": f"Puzzle master (win {FRAME_PUZZLE_WINS} puzzles)",
-    "stainedglass": f"Stained glass (complete {FRAME_GLASS_LOGOS} league logos)",
-    "goldengloves": f"Golden gloves (make {FRAME_GLOVES_SAVES} saves in /penalty goalkeeper)",
-    "aurora": f"Aurora ({PASS_FRAME_NOTE})",
-    "lava": f"Lava ({PASS_FRAME_NOTE})",
-    "artdeco": f"Art deco ({PASS_FRAME_NOTE})",
-    "blossom": f"Cherry blossom ({PASS_FRAME_NOTE})",
-    "frost": f"Frost ({PASS_FRAME_NOTE})",
-    "circuit": f"Circuit ({PASS_FRAME_NOTE})",
+    "shiny": "Shiny",
+    "legacy": "Legacy",
+    "prismatic": "Prismatic",
+    "cosmic": "Cosmic",
+    "eclipse": "Eclipse",
+    "questmaster": "Quest Master",
+    "hotstreak": "Hot streak",
+    "pitch": "Pitch",
+    "midnight": "Midnight",
+    "rosegold": "Rose gold",
+    "hattrick": "Hat-trick",
+    "collector_silver": "Collector silver",
+    "collector_gold": "Collector gold",
+    "puzzlemaster": "Puzzle master",
+    "stainedglass": "Stained glass",
+    "goldengloves": "Golden gloves",
+    "cloud": "Cloud Nine",
+    "aurora": "Aurora",
+    "lava": "Lava",
+    "artdeco": "Art deco",
+    "blossom": "Cherry blossom",
+    "frost": "Frost",
+    "circuit": "Circuit",
 }
+# how to unlock a frame is only shown once somebody picks a frame they haven't unlocked (see frame_lock_reason)
+DEFAULT_FRAMES = ("none", "gold", "ruby", "neon")  # everybody has these
 # frame -> what you must own. A tier frame needs a copy of that tier; "legacy" needs any legacy club.
 FRAME_UNLOCKS = {
     "shiny": "shiny_count",
@@ -350,9 +354,9 @@ PENALTY_PASS_PRICE = 5000  # price of the Penalty pass in /club shop (bought onc
 
 PUZZLE_KEY = "catchcoins_puzzle"
 PUZZLE_COOLDOWN = timedelta(minutes=30)  # a new /club puzzle every 30 minutes, counted from when you first open it
-HARDPUZZLE_COOLDOWN = timedelta(hours=1)  # a new /club hardpuzzle every hour (each puzzle has its own timer)
+HARDPUZZLE_COOLDOWN = timedelta(hours=1)  # a new /club puzzle-hard every hour (each puzzle has its own timer)
 PUZZLE_GRID = 4  # the logo is cut into GRID x GRID squares (4 x 4 = 16)
-PUZZLE_REVEAL = (2, 3, 6)  # squares shown on try 1, try 2 and try 3
+PUZZLE_REVEAL = (2, 4, 6)  # squares shown on try 1, try 2 and try 3
 PUZZLE_TRIES = len(PUZZLE_REVEAL)  # tries per puzzle (3)
 PUZZLE_REWARDS = (50, 25, 15)  # coins for winning on try 1, 2 and 3 (you also get the club)
 PUZZLE_LOSS_COINS = 10  # coins you get for losing (no club)
@@ -372,7 +376,7 @@ FRAGMENT_SHOP_PRICE = 7500  # price of the League fragment in /club shop
 FRAGMENT_SHOP_LIMIT = 2  # League fragments you can buy per week
 PUZZLE_BG = (92, 96, 108)  # background colour of the puzzle picture
 
-# Hard puzzle (/club hardpuzzle): two blurry squares of a logo, one guess, a partial name is enough.
+# Hard puzzle (/club puzzle-hard): two blurry squares of a logo, one guess, a partial name is enough.
 HARDPUZZLE_KEY = "catchcoins_hardpuzzle"
 HARDPUZZLE_SQUARES = 2  # squares of the logo that are shown
 HARDPUZZLE_BLUR = 3  # how much the picture is blurred (0 = not at all)
@@ -2245,6 +2249,50 @@ def draw_special_frame(canvas, box, style: str, radius: int = 28):
                     pen.ellipse([cx + sign * 6 - 10, cy - 10, cx + sign * 6 + 10, cy + 10], fill=colour, outline=(20, 24, 50), width=2)
                 else:
                     pen.ellipse([cx + sign * 14 - 8, cy - 8, cx + sign * 14 + 8, cy + 8], fill=(20, 24, 50))
+    elif style == "cloud":
+        grad = Image.linear_gradient("L").resize(canvas.size, Image.Resampling.BILINEAR)
+        sky = ImageOps.colorize(grad, black=(112, 184, 248), white=(214, 237, 255))
+        frame_ring(canvas, box, 22, 24, (170, 215, 255), radius, blur=12)
+        frame_ring(canvas, box, 24, 24, sky, radius)
+        frame_ring(canvas, box, 24, 2, (96, 150, 214), radius)
+        frame_ring(canvas, box, 2, 2, (255, 255, 255), radius)
+        frame_ring(canvas, box, 1, 2, (96, 150, 214), radius)
+        scale, reach = 2, 56
+        rx0, ry0 = max(0, int(x0 - reach)), max(0, int(y0 - reach))
+        rx1, ry1 = min(canvas.size[0], int(x1 + reach)), min(canvas.size[1], int(y1 + reach))
+        layer = Image.new("RGBA", ((rx1 - rx0) * scale, (ry1 - ry0) * scale), (0, 0, 0, 0))
+        shade = Image.new("RGBA", layer.size, (0, 0, 0, 0))
+        pen, shadow = ImageDraw.Draw(layer), ImageDraw.Draw(shade)
+
+        def puff(cx, cy, width):
+            cx, cy, width = (cx - rx0) * scale, (cy - ry0) * scale, width * scale
+            for target, colour, drop in ((shadow, (70, 110, 170, 110), 4 * scale), (pen, (255, 255, 255, 255), 0)):
+                for dx, dy, r in ((-0.30, 0.05, 0.19), (0.0, -0.10, 0.27), (0.30, 0.04, 0.2), (0.12, 0.06, 0.2), (-0.12, 0.08, 0.2)):
+                    target.ellipse([cx + dx * width - r * width, cy + dy * width - r * width + drop, cx + dx * width + r * width, cy + dy * width + r * width + drop], fill=colour)
+                target.rounded_rectangle([cx - 0.46 * width, cy + 0.02 * width + drop, cx + 0.46 * width, cy + 0.26 * width + drop], radius=int(0.12 * width), fill=colour)
+
+        wide, tall = x1 - x0, y1 - y0
+        across = max(2, int(wide / 78))
+        for index in range(across):
+            cx = x0 + wide * (index + 0.5) / across
+            size = 58 if index % 2 == 0 else 44
+            puff(cx, y0 - 8 + (0 if index % 2 == 0 else 3), size)
+            puff(cx + 22, y1 + 8 - (0 if index % 2 == 0 else 3), 44 if index % 2 == 0 else 58)
+        down = max(2, int(tall / 90))
+        for index in range(down):
+            cy = y0 + tall * (index + 0.5) / down
+            puff(x0 - 8, cy, 46 if index % 2 == 0 else 38)
+            puff(x1 + 8, cy + 10, 38 if index % 2 == 0 else 46)
+        shade = shade.filter(ImageFilter.GaussianBlur(3 * scale))
+        layer = Image.alpha_composite(shade, layer)
+        shrunk = layer.resize((rx1 - rx0, ry1 - ry0), Image.LANCZOS)
+        canvas.paste(shrunk, (rx0, ry0), shrunk)
+        pen = ImageDraw.Draw(canvas)
+        for cx, cy in ((x0 - 4, y0 - 4), (x1 + 4, y0 - 4), (x0 - 4, y1 + 4), (x1 + 4, y1 + 4)):
+            draw_star(pen, cx, cy, 13, (255, 214, 90))
+            draw_star(pen, cx, cy, 6, (255, 244, 190))
+        for cx, cy in ((x0 + wide * 0.18, y0 - 26), (x1 - wide * 0.2, y1 + 26), (x0 - 26, y1 - tall * 0.22), (x1 + 26, y0 + tall * 0.2)):
+            draw_star(pen, cx, cy, 6, (255, 226, 120))
     elif style == "goldengloves":
         gold = ImageOps.colorize(diagonal(canvas.size), black=(150, 100, 14), white=(255, 232, 140))
         frame_ring(canvas, box, 24, 30, (255, 200, 60), radius, blur=14)
@@ -2325,6 +2373,11 @@ async def frame_lock_reason(player: Player, key: str) -> str | None:
         if isinstance(done, list) and len(done) >= FRAME_GLASS_LOGOS:
             return None
         return f"complete {FRAME_GLASS_LOGOS} league logos (collect all {FRAGMENT_COUNT} fragments of each)"
+    if key == "cloud":
+        done = int(stats.get("scouts_done", 0) or 0)
+        if done >= FRAME_SCOUTS:
+            return None
+        return f"finish {FRAME_SCOUTS} scouting missions with /{CLUB_GROUP} scout or /{CLUB_GROUP} scout-gold ({min(done, FRAME_SCOUTS)}/{FRAME_SCOUTS})"
     if key == "goldengloves":
         saves = int(stats.get("keeper_saves", 0) or 0)
         if saves >= FRAME_GLOVES_SAVES:
@@ -2333,7 +2386,7 @@ async def frame_lock_reason(player: Player, key: str) -> str | None:
     if key == "puzzlemaster":
         if int(stats.get("puzzle_wins", 0) or 0) >= FRAME_PUZZLE_WINS:
             return None
-        return f"win {FRAME_PUZZLE_WINS} puzzles with /{CLUB_GROUP} puzzle or /{CLUB_GROUP} hardpuzzle"
+        return f"win {FRAME_PUZZLE_WINS} puzzles with /{CLUB_GROUP} puzzle or /{CLUB_GROUP} puzzle-hard"
     if key in OWNERSHIP_FRAMES:
         rows = [(row[0], row[1]) async for row in Club.objects.filter(enabled=True).values_list("id", "family_id")]
         owned = {
@@ -2356,6 +2409,13 @@ async def frame_lock_reason(player: Player, key: str) -> str | None:
             return None if ids and have * 2 >= len(ids) else "own half of all clubs"
         return None if ids and have == len(ids) else "own every club"
     return None
+
+
+async def frame_lock_map(player: Player, keys=None) -> dict[str, str | None]:
+    """{frame: None if the player has it, otherwise what they still have to do} for these frames (all frames by default)."""
+    keys = list(FRAMES if keys is None else keys)
+    reasons = await asyncio.gather(*(frame_lock_reason(player, key) for key in keys))
+    return dict(zip(keys, reasons))
 
 
 def build_showcase(slots, theme, frame: str = "none") -> bytes:
@@ -2464,6 +2524,35 @@ def draw_tier_symbols(canvas, draw, right: int, top: int, tiers) -> int:
     return width
 
 
+def draw_frame_badges(canvas, draw, entries, theme):
+    """The frame pages of the gallery: one badge per frame, drawn with the real frame. Locked frames show a ? instead of their name."""
+    sw, sh, pad, header = GALLERY_SLOT_W, GALLERY_SLOT_H, GALLERY_PAD, GALLERY_HEADER
+    name_font, mark_font = get_font(25), get_font(70)
+    for position, (key, unlocked) in enumerate(entries):
+        x = pad + (position % GALLERY_COLS) * (sw + pad)
+        y = header + pad + (position // GALLERY_COLS) * (sh + pad)
+        draw.rounded_rectangle([x, y, x + sw, y + sh], radius=22, fill=theme["slot"], outline=theme["accent"] if unlocked else theme["line"], width=4 if unlocked else 2)
+    for position, (key, unlocked) in enumerate(entries):
+        x = pad + (position % GALLERY_COLS) * (sw + pad)
+        y = header + pad + (position // GALLERY_COLS) * (sh + pad)
+        bw, bh = 112, 104
+        bx, by = x + (sw - bw) // 2, y + 58
+        draw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=14, fill=(30, 34, 52, 255))
+        cx, cy = bx + bw / 2, by + bh / 2
+        shield = [(cx - 30, cy - 34), (cx + 30, cy - 34), (cx + 30, cy + 4), (cx, cy + 36), (cx - 30, cy + 4)]
+        if unlocked:
+            draw.polygon(shield, fill=(255, 200, 70, 255), outline=(255, 244, 200, 255))
+            draw_star(draw, cx, cy - 4, 20, (255, 255, 255, 255))
+        else:
+            draw.polygon(shield, fill=(62, 68, 94, 255), outline=(96, 104, 134, 255))
+            width = draw.textlength("?", font=mark_font)
+            draw.text((cx - width / 2, cy - 44), "?", font=mark_font, fill=(130, 138, 168, 255))
+        draw_frame(canvas, (bx, by, bx + bw, by + bh), key, 14)
+        label = FRAMES[key].split(" (")[0] if unlocked else "?"
+        label = fit_text(draw, label, name_font, sw - 24)
+        draw.text((x + (sw - draw.textlength(label, font=name_font)) / 2, y + sh - 44), label, font=name_font, fill=theme["text"] if unlocked else theme["line"])
+
+
 def build_gallery_page(page, images, theme, album_title: str) -> bytes:
     cols, rows = GALLERY_COLS, GALLERY_ROWS
     sw, sh, pad, header = GALLERY_SLOT_W, GALLERY_SLOT_H, GALLERY_PAD, GALLERY_HEADER
@@ -2493,6 +2582,12 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
         mask = Image.new("L", picture.size, 0)
         ImageDraw.Draw(mask).rounded_rectangle([0, 0, area_w - 1, area_h - 1], radius=22, fill=255)
         canvas.paste(picture, (pad, header + pad), mask)
+        out = io.BytesIO()
+        canvas.save(out, format="PNG")
+        return out.getvalue()
+
+    if page.get("frames") is not None:  # a page of frame badges
+        draw_frame_badges(canvas, draw, page["frames"], theme)
         out = io.BytesIO()
         canvas.save(out, format="PNG")
         return out.getvalue()
@@ -2709,6 +2804,7 @@ def _build_quest_pool():
     _quest("playbot5", "easy", "botwin", "Play {target} games of /penalty bot", 5, _event("penalty", lambda e, q: e["mode"] == "bot" and e["completed"]))
     _quest("winlong1", "easy", "longwin", "Win a long game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
     _quest("puzzle1", "easy", "puzzle", "Win a puzzle with /club puzzle", 1, _event("puzzle", lambda e, q: e["win"]))
+    _quest("scout1", "easy", "scout", "Finish a scouting mission with /club scout or /club scout-gold", 1, _event("scout"))
     _quest("frag1", "easy", "fragment", "Find a league logo fragment", 1, _event("fragment"), luck=True, needs="fragments")
     # Old win-a-bot-game quests: no longer handed out, but kept so quests players already have still work.
     _quest("winbot1", "easy", "botwin", "Win a game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]), hidden=True)
@@ -2776,7 +2872,9 @@ def _build_quest_pool():
     _quest("directions", "medium", "directions", "Score left, middle and right in one penalty game", 1, _event("penalty", dirs))
     _quest("dailypack5", "medium", "dailypack", "Claim /club pack-daily {target} times", 5, _event("daily_pack"))
     _quest("gkwin3", "medium", "keeperwin", "Win {target} games of /penalty goalkeeper", 3, _keeper_win)
-    _quest("hardpuzzle1", "medium", "hardpuzzle", "Win a hard puzzle with /club hardpuzzle", 1, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
+    _quest("scoutgold1", "medium", "goldscout", "Finish a gold scouting mission with /club scout-gold", 1, _event("scout", lambda e, q: e["gold"]))
+    _quest("scout3", "medium", "scoutmany", "Finish {target} scouting missions (normal or gold)", 3, _event("scout"))
+    _quest("hardpuzzle1", "medium", "hardpuzzle", "Win a hard puzzle with /club puzzle-hard", 1, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
     _quest("buyticket5", "medium", "lottery", "Buy {target} lottery tickets", 5, _event("buy_ticket", lambda e, q: not e["gold"], amount=lambda e, q: e["n"]))
 
     # ---- hard
@@ -2815,7 +2913,8 @@ def _build_quest_pool():
     _quest("speed3", "hard", "speed", "Catch a club in under {seconds} seconds", 1, _fast("hard"), seconds=QUEST_SPEED["hard"])
     _quest("rankup5", "hard", "rankup", "Rank up {target} clubs to shiny", 5, _event("rankup", lambda e, q: e["tier"] == "shiny"))
     _quest("gkwin5", "hard", "keeperwin", "Win {target} games of /penalty goalkeeper", 5, _keeper_win)
-    _quest("hardpuzzle5", "hard", "hardpuzzle", "Win {target} hard puzzles with /club hardpuzzle", 5, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
+    _quest("scout10", "hard", "scoutmany", "Finish {target} scouting missions (normal or gold)", 10, _event("scout"))
+    _quest("hardpuzzle5", "hard", "hardpuzzle", "Win {target} hard puzzles with /club puzzle-hard", 5, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
 
     # ---- quests that are only handed out as daily quests
     _quest("dclaim", "easy", "daily", "Claim your /earn-coins daily", 1, _event("daily"), daily_only=True)
@@ -3098,6 +3197,13 @@ def update_stats(stats: dict, ev: dict) -> bool:
     if kind == "puzzle" and ev["win"]:
         stats["puzzle_wins"] = int(stats.get("puzzle_wins", 0) or 0) + 1
         return True
+    if kind == "scout":
+        stats["scouts_done"] = int(stats.get("scouts_done", 0) or 0) + 1
+        if ev.get("gold"):
+            stats["scouts_gold"] = int(stats.get("scouts_gold", 0) or 0) + 1
+        if ev.get("success"):
+            stats["scout_wins"] = int(stats.get("scout_wins", 0) or 0) + 1
+        return True
     if kind == "round" and ev["size"] == 3 and ev["caught"] == 3 and not stats.get("hattrick"):
         stats["hattrick"] = True
         return True
@@ -3110,7 +3216,7 @@ def update_stats(stats: dict, ev: dict) -> bool:
 
 TRACKED_FRAMES = (
     "shiny", "legacy", "prismatic", "cosmic", "eclipse", "questmaster", "hotstreak", "pitch", "midnight",
-    "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass", "goldengloves",
+    "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass", "goldengloves", "cloud",
 )  # frames that get a "frame unlocked" pop-up
 OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle", "pack_open", "spotlight", "pass_claim", "xp"}  # events after which you may own new clubs
 POPUP_TIER_COLOR = {"easy": GREEN, "medium": ORANGE, "hard": RED}
@@ -3313,6 +3419,8 @@ def fragment_event(ev: dict) -> bool:
         return True
     if kind == "puzzle":
         return bool(ev.get("win"))
+    if kind == "scout":  # one chance per mission that worked (normal and gold alike)
+        return bool(ev.get("success"))
     if kind == "penalty":
         mode = ev.get("mode")
         if mode == "endless":  # a run counts as a win once it is long enough to earn the prize pack
@@ -3365,7 +3473,7 @@ def fragment_shop_left(extra_data) -> int:
     raw = (extra_data or {}).get(FRAGMENT_SHOP_KEY)
     week, _reset = quest_week()
     bought = int(raw.get("bought", 0) or 0) if isinstance(raw, dict) and raw.get("week") == week else 0
-    return max(0, FRAGMENT_SHOP_LIMIT - bought)
+    return max(0, fragment_limit() - bought)
 
 
 def fragment_summary(extra_data, logos: list) -> str:
@@ -3655,8 +3763,8 @@ async def reroll_quest(user_id: int, index: int) -> str:
         q = quests[index]
         if q["progress"] >= q["target"] or q["claimed"]:
             return "That quest is already finished, so it can't be rerolled."
-        if state.get("rerolls", 0) >= QUEST_REROLL_LIMIT:
-            return f"You've already used {QUEST_REROLL_LIMIT} rerolls this week."
+        if state.get("rerolls", 0) >= reroll_limit():
+            return f"You've already used {reroll_limit()} rerolls this week."
         inventory = get_inventory(player.extra_data)
         if not inventory.get("quest_reroll"):
             return f"You don't have a reroll token. Buy one in /{CLUB_GROUP} shop."
@@ -4521,7 +4629,8 @@ def fragment_page(logo, album: Album) -> dict:
     return {"title": logo_title(logo), "owned": len(have), "total": FRAGMENT_COUNT, "entries": [], "logo": logo, "have": have}
 
 
-def build_gallery_pages(album: Album):
+def build_gallery_pages(album: Album, frames=None):
+    """The gallery pages. `frames` is [(frame key, unlocked)] for the frame badge pages at the end (none if left out)."""
     pages = []
     family_pages: dict[str, int] = {}
     group_logos = album.group_logos or [None] * len(album.groups)
@@ -4554,6 +4663,13 @@ def build_gallery_pages(album: Album):
     for logo in album.logos:  # a logo whose family has no clubs (or a second "other" logo) still gets a page at the end
         if id(logo) not in shown:
             pages.append(fragment_page(logo, album))
+    if frames:
+        unlocked = sum(1 for _key, have in frames if have)
+        family_pages["Frames"] = len(pages)
+        for start in range(0, len(frames), GALLERY_PER_PAGE):
+            pages.append(
+                {"title": "Frames", "owned": unlocked, "total": len(frames), "entries": [], "frames": frames[start : start + GALLERY_PER_PAGE]}
+            )
     return pages, family_pages
 
 
@@ -5387,10 +5503,104 @@ async def load_spotlights() -> list:
     return [spot async for spot in rows][:SPOTLIGHT_MAX]
 
 
+SHOP_CACHE_SECONDS = 60  # how long changes made in the admin panel can take to show up in /club shop
+_shop_cache: dict = {"at": None, "rows": {}}
+
+
+async def load_shop_rows() -> dict[str, dict]:
+    """The "Shop items" rows from the admin panel, by item key (kept for a minute). A problem here never breaks the shop."""
+    now = time.monotonic()
+    if _shop_cache["at"] is not None and now - _shop_cache["at"] < SHOP_CACHE_SECONDS:
+        return _shop_cache["rows"]
+    try:
+        rows = {}
+        async for entry in ShopItem.objects.all():
+            rows[entry.key] = {
+                "enabled": bool(entry.enabled),
+                "price": entry.price,
+                "position": entry.position,
+                "limit": entry.limit,
+                "sale_price": entry.sale_price,
+                "sale_ends": entry.sale_ends,
+                "name": (entry.name or "").strip(),
+                "description": (entry.description or "").strip(),
+            }
+    except Exception:
+        log.exception("Could not load the shop item settings")
+        rows = _shop_cache["rows"]
+    _shop_cache["at"] = now
+    _shop_cache["rows"] = rows
+    return rows
+
+
+def shop_limit(key: str, default: int) -> int:
+    """A weekly limit that the admin panel may have changed (read from what was loaded last)."""
+    row = _shop_cache["rows"].get(key)
+    if row and row.get("limit") is not None:
+        return int(row["limit"])
+    return default
+
+
+def fragment_limit() -> int:
+    return shop_limit("family_fragment", FRAGMENT_SHOP_LIMIT)
+
+
+def reroll_limit() -> int:
+    return shop_limit("quest_reroll", QUEST_REROLL_LIMIT)
+
+
+def build_shop_catalog(rows: dict, now: datetime | None = None) -> dict[str, dict]:
+    """SHOP_ITEMS with the admin panel's changes applied: hidden items left out, new prices, sales, names and order."""
+    now = now or timezone.now()
+    entries = []
+    for index, (key, base) in enumerate(SHOP_ITEMS.items()):
+        item = dict(base)
+        position = (index + 1) * 10
+        row = rows.get(key)
+        if row and not item.get("unavailable"):
+            if not row.get("enabled", True):
+                continue
+            if row.get("price") is not None:
+                item["price"] = int(row["price"])
+            if row.get("position") is not None:
+                position = int(row["position"])
+            if row.get("name"):
+                item["name"] = row["name"]
+            limit = row.get("limit")
+            if limit is not None and key in ("family_fragment", "quest_reroll"):
+                default = FRAGMENT_SHOP_LIMIT if key == "family_fragment" else QUEST_REROLL_LIMIT
+                item["info"] = item["info"].replace(f"max {default} a week", f"max {int(limit)} a week")
+                if key == "family_fragment":
+                    item["limit_week"] = int(limit)
+            if row.get("description"):
+                item["info"] = row["description"]
+            sale, ends = row.get("sale_price"), row.get("sale_ends")
+            if sale is not None and (ends is None or ends > now):
+                item["list_price"] = item["price"]
+                item["price"] = int(sale)
+                item["sale_ends"] = ends
+        entries.append((position, index, key, item))
+    entries.sort(key=lambda entry: entry[:2])
+    return {key: item for _position, _index, key, item in entries}
+
+
+async def load_shop_catalog() -> dict[str, dict]:
+    return build_shop_catalog(await load_shop_rows())
+
+
+def shop_price_text(item: dict) -> str:
+    """The price in the shop list: a sale shows the old price crossed out."""
+    if item.get("list_price") is not None:
+        ends = item.get("sale_ends")
+        until = f" until <t:{int(ends.timestamp())}:R>" if ends is not None else ""
+        return f"~~{item['list_price']}~~ **{item['price']}** {settings.currency_name} 🏷️ SALE{until}"
+    return f"{item['price']} {settings.currency_name}"
+
+
 class ShopView(discord.ui.View):
     """/club shop: buy packs and tokens (in bulk if you like) and open the packs you have stored, one at a time."""
 
-    def __init__(self, user_id: int, money: int, extra_data, spotlights=None):
+    def __init__(self, user_id: int, money: int, extra_data, spotlights=None, catalog=None):
         super().__init__(timeout=300)
         self.user_id = user_id
         self.money = money
@@ -5400,7 +5610,9 @@ class ShopView(discord.ui.View):
         self.boost_until = xp_boost_end(extra_data)
         self.selected = "club_pack"
         self.origin: discord.Interaction | None = None
-        self.items = dict(SHOP_ITEMS)
+        self.items = dict(catalog if catalog is not None else SHOP_ITEMS)
+        if self.selected not in self.items:
+            self.selected = next(iter(self.items), "club_pack")
         for spot in (spotlights or [])[:SPOTLIGHT_MAX]:
             self.items[f"spot:{spot.pk}"] = {
                 "name": spot.club.name,
@@ -5411,7 +5623,7 @@ class ShopView(discord.ui.View):
             }
         self.item_select.options = [
             discord.SelectOption(
-                label=(f"{item['name']} (Club pass only)" if item.get("unavailable") else f"{item['name']} ({item['price']} {settings.currency_name})")[:100],
+                label=(f"{item['name']} (Club pass only)" if item.get("unavailable") else f"{item['name']} ({item['price']} {settings.currency_name}{', sale' if item.get('list_price') is not None else ''})")[:100],
                 value=key,
                 emoji=item["emoji"],
                 description=item["info"][:100],
@@ -5501,7 +5713,7 @@ class ShopView(discord.ui.View):
                 owned = " ✅ **You have one**"
             if item.get("limit_week"):
                 owned = f" ({self.fragment_left}/{item['limit_week']} left this week)"
-            line = f"{pointer}{item['emoji']} **{item['name']}**: {item['price']} {settings.currency_name}{owned}\n{item['info']}"
+            line = f"{pointer}{item['emoji']} **{item['name']}**: {shop_price_text(item)}{owned}\n{item['info']}"
             if key == self.selected and item.get("details"):
                 line += "\n" + "\n".join(f"• {detail}" for detail in item["details"])
             lines.append(line)
@@ -5619,7 +5831,7 @@ class ShopView(discord.ui.View):
 
     async def buy_boost(self, interaction: discord.Interaction, qty: int):
         """The XP boost: starts the moment it is bought and doubles club pass XP for XP_BOOST_HOURS hours."""
-        cost = SHOP_ITEMS["xp_boost"]["price"]
+        cost = self.items["xp_boost"]["price"]
         error = None
         end = None
         async with user_lock(self.user_id):
@@ -5719,7 +5931,7 @@ class ShopView(discord.ui.View):
 
     async def buy_fragment(self, interaction: discord.Interaction, qty: int):
         """The League fragment: gives a random new logo fragment right away, a few a week."""
-        item = SHOP_ITEMS["family_fragment"]
+        item = self.items["family_fragment"]
         cost = item["price"]
         error = None
         found = None
@@ -5729,7 +5941,7 @@ class ShopView(discord.ui.View):
             if qty != 1:
                 error = "You can only buy one League fragment at a time."
             elif left <= 0:
-                error = f"You've already bought {FRAGMENT_SHOP_LIMIT} League fragments this week. It resets on Monday."
+                error = f"You've already bought {fragment_limit()} League fragments this week. It resets on Monday."
             else:
                 try:
                     await player.remove_money(cost)
@@ -5747,7 +5959,7 @@ class ShopView(discord.ui.View):
                             week, _reset = quest_week()
                             data = dict(player.extra_data or {})
                             data[QSTATS_KEY] = stats
-                            data[FRAGMENT_SHOP_KEY] = {"week": week, "bought": FRAGMENT_SHOP_LIMIT - left + 1}
+                            data[FRAGMENT_SHOP_KEY] = {"week": week, "bought": fragment_limit() - left + 1}
                             player.extra_data = data
                             await player.asave(update_fields=["extra_data"])
                             if found["coins"]:
@@ -5771,10 +5983,26 @@ class ShopView(discord.ui.View):
     async def buy(self, interaction: discord.Interaction, qty: int):
         key = self.selected
         item = self.items[key]
-        cost = item["price"] * qty
         if not settings.currency_name:
             await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
             return
+        if not item.get("spotlight") and not item.get("unavailable"):
+            # the admin panel may have changed this item since the shop was opened
+            fresh = (await load_shop_catalog()).get(key)
+            if fresh is None:
+                await interaction.response.send_message(f"The {item['name']} isn't in the shop any more. Run /{CLUB_GROUP} shop again.", ephemeral=True)
+                return
+            if fresh["price"] != item["price"]:
+                self.items[key] = fresh
+                self.sync()
+                await interaction.response.edit_message(**await self.payload())
+                await interaction.followup.send(
+                    f"The price of the {fresh['name']} just changed to **{fresh['price']} {settings.currency_name}**. Check it and press Buy again.",
+                    ephemeral=True,
+                )
+                return
+            self.items[key] = item = fresh
+        cost = item["price"] * qty
         if item.get("unavailable"):
             await interaction.response.send_message(f"The {item['name']} is only available in the club pass.", ephemeral=True)
             return
@@ -5930,7 +6158,7 @@ class QuestView(discord.ui.View):
         unfinished = any(q["progress"] < q["target"] and not q["claimed"] for q in quests)
         used = self.state.get("rerolls", 0)
         self.reroll_button.label = f"Reroll a quest ({self.tokens} token{'s' if self.tokens != 1 else ''})"
-        self.reroll_button.disabled = self.tokens <= 0 or used >= QUEST_REROLL_LIMIT or not unfinished
+        self.reroll_button.disabled = self.tokens <= 0 or used >= reroll_limit() or not unfinished
 
     def make_embed(self) -> discord.Embed:
         _week, reset = quest_week()
@@ -5952,7 +6180,7 @@ class QuestView(discord.ui.View):
         text += f"\n\n{bonus}\n-# New quests <t:{int(reset.timestamp())}:R>"
         embed = discord.Embed(title="Weekly quests", description=text, color=GOLD)
         embed.set_footer(
-            text=f"Rerolls used this week: {self.state.get('rerolls', 0)}/{QUEST_REROLL_LIMIT} • Buy reroll tokens in /{CLUB_GROUP} shop"
+            text=f"Rerolls used this week: {self.state.get('rerolls', 0)}/{reroll_limit()} • Buy reroll tokens in /{CLUB_GROUP} shop"
         )
         return embed
 
@@ -7349,7 +7577,7 @@ def hardpuzzle_names(club: Club):
 
 
 def hardpuzzle_correct(guess: str, club: Club) -> bool:
-    """Is this guess good enough for /club hardpuzzle? A full or alternative name, one distinctive word of the name
+    """Is this guess good enough for /club puzzle-hard? A full or alternative name, one distinctive word of the name
     (never a word like FC, Real, City or United on its own), or a close spelling of a longer name."""
     answer = normalise(guess or "")
     if len(answer) < 3:
@@ -7422,7 +7650,7 @@ class HardPuzzleView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
-            await interaction.response.send_message("This isn't your puzzle. Run /club hardpuzzle yourself!", ephemeral=True)
+            await interaction.response.send_message("This isn't your puzzle. Run /club puzzle-hard yourself!", ephemeral=True)
             return False
         return True
 
@@ -7479,7 +7707,7 @@ class HardPuzzleView(discord.ui.View):
                 await interaction.edit_original_response(view=self)
             except discord.HTTPException:
                 pass
-            await interaction.followup.send("That puzzle is out of date. Run /club hardpuzzle again.", ephemeral=True)
+            await interaction.followup.send("That puzzle is out of date. Run /club puzzle-hard again.", ephemeral=True)
             return
         image = await asyncio.to_thread(render_puzzle, self.data, self.state["order"], HARDPUZZLE_SQUARES, True)
         filename = "hardpuzzle_done.png"
@@ -8167,6 +8395,7 @@ CLUB_BOARD_PAGES = (
     ("cosmic", "Cosmic clubs", "🌌", "Cosmic copies"),
     ("eclipse", "Eclipse clubs", "🌑", "Eclipse copies"),
     ("fragments", "League fragments", "🧩", "Logo fragments owned across every league"),
+    ("scouting", "Scouting missions", "🔭", "Missions finished with /club scout and /club scout-gold (failed ones count too)"),
 )
 CLUB_BOARD_CACHE_SECONDS = 60
 _club_board_cache: dict = {"at": 0.0, "boards": None}
@@ -8189,7 +8418,7 @@ def club_board_values(row: dict) -> dict[str, int]:
     }
 
 
-def build_club_boards(rows: list[dict], fragment_rows=()) -> dict[str, list[tuple[int, int]]]:
+def build_club_boards(rows: list[dict], fragment_rows=(), scout_rows=()) -> dict[str, list[tuple[int, int]]]:
     """{page key: [(discord id, number), ...] best first}. Players with 0 are left out. Ties: more different clubs, then who joined first.
 
     `fragment_rows` holds (discord id, fragments owned, player id) for the League fragments page (ties: who joined first).
@@ -8198,11 +8427,14 @@ def build_club_boards(rows: list[dict], fragment_rows=()) -> dict[str, list[tupl
     for row in rows:
         values = club_board_values(row)
         for key in boards:
-            if key != "fragments" and values[key] > 0:
+            if key not in ("fragments", "scouting") and values[key] > 0:
                 boards[key].append((row["player__discord_id"], values[key], values["kinds"], row["player_id"]))
     for discord_id, amount, player_id in fragment_rows:
         if amount > 0:
             boards["fragments"].append((discord_id, amount, 0, player_id))
+    for discord_id, amount, player_id in scout_rows:
+        if amount > 0:
+            boards["scouting"].append((discord_id, amount, 0, player_id))
     result = {}
     for key, entries in boards.items():
         entries.sort(key=lambda e: (-e[1], -e[2], e[3]))
@@ -8244,7 +8476,7 @@ async def load_club_boards() -> dict[str, list[tuple[int, int]]]:
         )
     )
     rows = [row async for row in query]
-    boards = build_club_boards(rows, await load_fragment_rows())
+    boards = build_club_boards(rows, await load_fragment_rows(), await load_scout_rows())
     _club_board_cache["boards"] = boards
     _club_board_cache["at"] = now
     return boards
@@ -8309,6 +8541,642 @@ async def give_item(user_id: int, key: str, amount: int) -> tuple[int, int]:
             player.extra_data = data
             await player.asave(update_fields=["extra_data"])
         return added, have + added
+
+
+# ---------------------------------------------------------------------------
+# Scouting missions: /club scout (free) and /club scout-gold (costs coins)
+# ---------------------------------------------------------------------------
+
+SCOUT_KEY = "catchcoins_scout"  # per player: {"normal": mission, "gold": mission, "last_normal": ISO time, "gold_day": UK date}
+SCOUT_ACTIVE_KEY = "catchcoins_scout_active"  # only there while a mission is out or its report hasn't been shown (keeps the check cheap)
+SCOUT_TRIP = timedelta(hours=4)  # how long the free scouts are away
+SCOUT_COOLDOWN = timedelta(hours=12)  # the free scouts can go out again this long after they left
+SCOUT_WIN_COINS = 150
+SCOUT_FAIL_COINS = 50
+SCOUT_FAMILY_CLUBS = 2  # clubs from the league you chose when it works
+SCOUT_RANDOM_CLUBS = 1  # plus clubs from any league
+GOLD_SCOUT_TRIP = timedelta(hours=12)
+GOLD_SCOUT_PRICE = 500
+GOLD_SCOUT_FAMILY_CLUBS = 4  # one of them is at least shiny
+GOLD_SCOUT_RANDOM_CLUBS = 1
+GOLD_SCOUT_FAIL_CLUBS = 1  # a failed gold mission still brings one random club (and no coins)
+SCOUT_SUCCESS_CHANCE = 0.6  # for both kinds of mission
+SCOUT_CHECK_SECONDS = 60  # how often the bot looks for scouts that have come back
+SCOUT_ANNOUNCE_TRIES = 3  # how often it tries to post a report before leaving it for /club scout
+
+
+def scout_time(text) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=dt_timezone.utc)
+
+
+def get_scout(extra_data) -> dict:
+    """The player's scouting state, cleaned up: {"normal": mission or None, "gold": mission or None, "last_normal", "gold_day"}."""
+    raw = (extra_data or {}).get(SCOUT_KEY)
+    raw = raw if isinstance(raw, dict) else {}
+    state = {"normal": None, "gold": None, "last_normal": None, "gold_day": None}
+    for kind in ("normal", "gold"):
+        mission = raw.get(kind)
+        if isinstance(mission, dict) and scout_time(mission.get("ends")) is not None and isinstance(mission.get("family"), int):
+            state[kind] = dict(mission)
+    if scout_time(raw.get("last_normal")) is not None:
+        state["last_normal"] = raw["last_normal"]
+    if isinstance(raw.get("gold_day"), str):
+        state["gold_day"] = raw["gold_day"]
+    return state
+
+
+def scout_pending(mission) -> bool:
+    """Is this mission still out, or is its report still waiting to be posted?"""
+    if not mission:
+        return False
+    if mission.get("result") is None:
+        return True
+    return not mission.get("announced") and int(mission.get("tries", 0) or 0) < SCOUT_ANNOUNCE_TRIES
+
+
+def store_scout(player: Player, state: dict):
+    """Put the scouting state on the player (the caller saves extra_data)."""
+    data = dict(player.extra_data or {})
+    data[SCOUT_KEY] = state
+    if any(scout_pending(state[kind]) for kind in ("normal", "gold")):
+        data[SCOUT_ACTIVE_KEY] = True
+    else:
+        data.pop(SCOUT_ACTIVE_KEY, None)
+    player.extra_data = data
+
+
+def scout_block_reason(state: dict, gold: bool, now: datetime) -> str | None:
+    """Why this player can't send scouts out right now (None if they can)."""
+    mission = state["gold" if gold else "normal"]
+    if mission and mission.get("result") is None:
+        ends = int(scout_time(mission["ends"]).timestamp())
+        return f"Your scouts are still away in **{mission['name']}**. They're back <t:{ends}:R>."
+    if gold:
+        if state["gold_day"] == uk_today(now):
+            return f"You've already sent gold scouts today. You can send them again <t:{int(lottery_reset().timestamp())}:R>."
+        return None
+    last = scout_time(state["last_normal"])
+    if last is not None and now - last < SCOUT_COOLDOWN:
+        return f"Your scouts are resting. You can send them out again <t:{int((last + SCOUT_COOLDOWN).timestamp())}:R>."
+    return None
+
+
+async def scout_leagues(player: Player) -> list[dict]:
+    """The leagues (families) that can be scouted, with how many of their clubs the player owns. Sorted by name."""
+    rows = [row async for row in Club.objects.filter(enabled=True, family__isnull=False).values_list("id", "family_id", "family__name")]
+    owned = {
+        club_id async for club_id in ClubOwnership.objects.filter(player=player, club__enabled=True).values_list("club_id", flat=True)
+    }
+    leagues: dict[int, dict] = {}
+    for club_id, family_id, name in rows:
+        name = (name or "").strip()
+        if not name or is_other_name(name):
+            continue
+        entry = leagues.setdefault(family_id, {"id": family_id, "name": name, "total": 0, "owned": 0})
+        entry["total"] += 1
+        entry["owned"] += club_id in owned
+    return sorted(leagues.values(), key=lambda entry: entry["name"].lower())
+
+
+def scout_mission_info(gold: bool) -> str:
+    """What a mission pays, for the picker."""
+    trip = "12 hours" if gold else "4 hours"
+    chance = int(round(SCOUT_SUCCESS_CHANCE * 100))
+    if gold:
+        win = (
+            f"✅ **{chance}%**: **{GOLD_SCOUT_FAMILY_CLUBS + GOLD_SCOUT_RANDOM_CLUBS} clubs** "
+            f"({GOLD_SCOUT_FAMILY_CLUBS} from the league you pick, one of them at least shiny, and {GOLD_SCOUT_RANDOM_CLUBS} random)"
+        )
+        fail = f"❌ **{100 - chance}%**: **{GOLD_SCOUT_FAIL_CLUBS} random club**"
+        cost = f"{GOLD_SCOUT_PRICE} {settings.currency_name}".strip()
+        limit = "One mission a day"
+    else:
+        win = (
+            f"✅ **{chance}%**: " + (f"**{coins_text(SCOUT_WIN_COINS)}** and " if settings.currency_name else "")
+            + f"**{SCOUT_FAMILY_CLUBS + SCOUT_RANDOM_CLUBS} clubs** "
+            f"({SCOUT_FAMILY_CLUBS} from the league you pick and {SCOUT_RANDOM_CLUBS} random)"
+        )
+        fail = f"❌ **{100 - chance}%**: " + (f"**{coins_text(SCOUT_FAIL_COINS)}**" if settings.currency_name else "nothing")
+        cost = "Free"
+        limit = f"One mission every {int(SCOUT_COOLDOWN.total_seconds() // 3600)} hours"
+    return (
+        f"Pick a league and send your scouts. They're away for **{trip}**, then I'll post the report here and ping you.\n\n"
+        f"{win}\n{fail}\n\n💸 Cost: **{cost}** • {limit}"
+    )
+
+
+def scout_tier() -> str:
+    """The tier of a scouted club: the usual odds, but never eclipse (that one is catch-only)."""
+    while True:
+        tier = roll_tier()
+        if tier != "eclipse":
+            return tier
+
+
+async def scout_rows(family_id: int | None) -> list[tuple[int, float]]:
+    """(club id, spawn weight) for every enabled club, or only those of one league."""
+    query = Club.objects.filter(enabled=True)
+    if family_id is not None:
+        query = query.filter(family_id=family_id)
+    return [(row[0], spawn_weight(row[1], row[2])) async for row in query.values_list("id", "is_legacy", "featured")]
+
+
+def scout_choose(rows: list[tuple[int, float]], count: int) -> list[int]:
+    """Pick clubs by spawn weight. The same club can come up more than once."""
+    if not rows or count <= 0:
+        return []
+    return random.choices([row[0] for row in rows], weights=[row[1] for row in rows], k=count)
+
+
+async def roll_scout(player: Player, mission: dict, gold: bool) -> dict:
+    """Decide how the mission went and give the player the coins and clubs. Returns the result to keep and show."""
+    success = random.random() < SCOUT_SUCCESS_CHANCE
+    league_rows = await scout_rows(mission["family"])
+    any_rows = await scout_rows(None)
+    picks: list[tuple[int, str, str]] = []  # (club id, tier, where it came from)
+    coins = 0
+    if gold:
+        if success:
+            ids = scout_choose(league_rows or any_rows, GOLD_SCOUT_FAMILY_CLUBS)
+            tiers = [scout_tier() for _ in ids]
+            if ids:
+                lucky = random.randrange(len(ids))
+                if tiers[lucky] == "normal":
+                    tiers[lucky] = "shiny"
+            picks += [(club_id, tier, "league") for club_id, tier in zip(ids, tiers)]
+            picks += [(club_id, scout_tier(), "random") for club_id in scout_choose(any_rows, GOLD_SCOUT_RANDOM_CLUBS)]
+        else:
+            picks += [(club_id, scout_tier(), "random") for club_id in scout_choose(any_rows, GOLD_SCOUT_FAIL_CLUBS)]
+    elif success:
+        coins = SCOUT_WIN_COINS
+        picks += [(club_id, scout_tier(), "league") for club_id in scout_choose(league_rows or any_rows, SCOUT_FAMILY_CLUBS)]
+        picks += [(club_id, scout_tier(), "random") for club_id in scout_choose(any_rows, SCOUT_RANDOM_CLUBS)]
+    else:
+        coins = SCOUT_FAIL_COINS
+    if not settings.currency_name:
+        coins = 0
+    found = {club.id: club async for club in Club.objects.filter(id__in={pick[0] for pick in picks})}
+    clubs = []
+    xp = 0
+    for club_id, tier, source in picks:
+        club = found.get(club_id)
+        if club is None:
+            continue
+        is_new = await record_find(player, club, tier)
+        xp += club_xp(bool(club.is_legacy), tier)
+        clubs.append(
+            {"id": club.id, "name": club.name, "tier": tier, "new": bool(is_new), "legacy": bool(club.is_legacy), "source": source}
+        )
+    if coins:
+        await player.add_money(coins)
+    return {"success": success, "coins": coins, "clubs": clubs, "xp": xp}
+
+
+async def start_scout(user_id: int, league_id: int, gold: bool, channel_id: int | None, guild_id: int | None):
+    """Send the scouts out. Returns (error text or None, the mission or None)."""
+    now = timezone.now()
+    async with user_lock(user_id):
+        player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        state = get_scout(player.extra_data)
+        reason = scout_block_reason(state, gold, now)
+        if reason:
+            return reason, None
+        league = next((entry for entry in await scout_leagues(player) if entry["id"] == league_id), None)
+        if league is None:
+            return "That league has no clubs to scout any more. Pick another one.", None
+        if gold:
+            if not settings.currency_name:
+                return "Gold scouting isn't available because this bot has no coins.", None
+            try:
+                await player.remove_money(GOLD_SCOUT_PRICE)
+            except ValueError:
+                return f"A gold scouting mission costs **{GOLD_SCOUT_PRICE} {settings.currency_name}** and you have **{player.money}**.", None
+        kind = "gold" if gold else "normal"
+        mission = {
+            "gold": gold,
+            "family": league_id,
+            "name": league["name"],
+            "start": now.isoformat(),
+            "ends": (now + (GOLD_SCOUT_TRIP if gold else SCOUT_TRIP)).isoformat(),
+            "channel": channel_id,
+            "guild": guild_id,
+            "result": None,
+            "announced": False,
+            "tries": 0,
+        }
+        state[kind] = mission
+        if gold:
+            state["gold_day"] = uk_today(now)
+        else:
+            state["last_normal"] = now.isoformat()
+        try:
+            store_scout(player, state)
+            await player.asave(update_fields=["extra_data"])
+        except Exception:
+            log.exception("Could not send the scouts out")
+            if gold:
+                await player.add_money(GOLD_SCOUT_PRICE)
+            return "Something went wrong, so nothing was charged. Try again.", None
+    return None, mission
+
+
+async def complete_scout(user_id: int, kind: str) -> dict | None:
+    """Pay out a mission whose trip is over (clubs and coins). Returns the mission with its result, or None if there was nothing to do."""
+    async with user_lock(user_id):
+        player = await Player.objects.filter(discord_id=user_id).afirst()
+        if player is None:
+            return None
+        state = get_scout(player.extra_data)
+        mission = state[kind]
+        ends = scout_time(mission["ends"]) if mission else None
+        if mission is None or mission.get("result") is not None or ends is None or ends > timezone.now():
+            return None
+        mission["result"] = await roll_scout(player, mission, kind == "gold")
+        mission["gold"] = kind == "gold"
+        state[kind] = mission
+        store_scout(player, state)
+        await player.asave(update_fields=["extra_data"])
+        return dict(mission)
+
+
+async def mark_scout_reported(user_id: int, kind: str, posted: bool):
+    """Remember that a report was posted (or that posting it failed once more)."""
+    async with user_lock(user_id):
+        player = await Player.objects.filter(discord_id=user_id).afirst()
+        if player is None:
+            return
+        state = get_scout(player.extra_data)
+        mission = state[kind]
+        if mission is None or mission.get("result") is None:
+            return
+        mission["tries"] = int(mission.get("tries", 0) or 0) + 1
+        if posted:
+            mission["announced"] = True
+        state[kind] = mission
+        store_scout(player, state)
+        await player.asave(update_fields=["extra_data"])
+
+
+def build_scout_report(items, title: str, subtitle: str) -> bytes:
+    """The picture in a scouting report: every club that was found, on its own tier card."""
+    tile, gap, pad, head = 220, 18, 26, 92
+    total = len(items) * tile + (len(items) - 1) * gap
+    width = max(total + 2 * pad, 560)
+    height = head + tile + 74 + pad
+    canvas = Image.new("RGB", (width, height), (19, 21, 30))
+    draw = ImageDraw.Draw(canvas, "RGBA")
+    draw.text((pad, 18), title, font=get_font(34), fill=(255, 255, 255, 255))
+    draw.text((pad, 60), subtitle, font=get_font(22), fill=(176, 184, 204, 255))
+    x = (width - total) // 2
+    name_font, small_font = get_font(22), get_font(18)
+    for data, kind, tier, name, source in items:
+        card = make_tile(data, (tile, tile), kind, tier, radius=22)
+        canvas.paste(card, (x, head), card)
+        if tier in TIER_EMOJI:
+            icon = tier_icon(tier, 26)
+            canvas.paste(icon, (x + tile - 34, head + 8), icon)
+        label = fit_text(draw, name, name_font, tile)
+        draw.text((x + (tile - draw.textlength(label, font=name_font)) / 2, head + tile + 10), label, font=name_font, fill=(255, 255, 255, 255))
+        note = "From the league" if source == "league" else "Random find"
+        draw.text((x + (tile - draw.textlength(note, font=small_font)) / 2, head + tile + 40), note, font=small_font, fill=(150, 158, 180, 255))
+        x += tile + gap
+    out = io.BytesIO()
+    canvas.save(out, format="PNG")
+    return out.getvalue()
+
+
+async def scout_report(user_id: int, mission: dict, public: bool):
+    """The report for a finished mission: (embed, file or None). `public` says it's posted for everyone to see."""
+    result = mission["result"]
+    gold = bool(mission.get("gold"))
+    league = mission["name"]
+    success = bool(result["success"])
+    lines = []
+    if public:
+        lines.append(f"<@{user_id}>'s scouts are back from **{league}**!")
+    else:
+        lines.append(f"Your scouts are back from **{league}**!")
+    if not success:
+        lines.append(
+            "They struggled to find anyone worth signing."
+            if gold
+            else "They couldn't find anyone worth signing, but brought something back for the trip."
+        )
+    lines.append("")
+    if result["coins"]:
+        lines.append(f"💰 **+{coins_text(result['coins'])}**")
+    for club in result["clubs"]:
+        mark = TIER_EMOJI.get(club["tier"], "")
+        star = f"{LEGACY_MARK} " if club["legacy"] else ""
+        lines.append(f"{(mark + ' ') if mark else ''}{star}**{club['name']}** ({'New' if club['new'] else 'Duplicate'})")
+    if gold and not result["clubs"]:
+        lines.append("Nothing came back this time.")
+    title = ("🥇 Gold scouting mission complete!" if gold else "🔭 Scouting mission complete!") if success else (
+        "🥇 The gold scouts struggled" if gold else "🔭 The scouts came back empty-handed"
+    )
+    embed = discord.Embed(title=title, description="\n".join(lines), color=GREEN if success else ORANGE)
+    embed.set_footer(text=f"Next missions: /{CLUB_GROUP} scout • /{CLUB_GROUP} scout-gold")
+    file = None
+    if result["clubs"]:
+        try:
+            found = {club.id: club async for club in Club.objects.filter(id__in=[c["id"] for c in result["clubs"]])}
+            items = []
+            for entry in result["clubs"]:
+                club = found.get(entry["id"])
+                if club is None:
+                    continue
+                data = await asyncio.to_thread(read_image, club)
+                items.append((data, club_kind(club, entry["tier"]), entry["tier"], entry["name"], entry["source"]))
+            if items:
+                image = await asyncio.to_thread(
+                    build_scout_report, items, "SCOUT REPORT" if not gold else "GOLD SCOUT REPORT", f"{league}  •  {len(items)} club{'s' if len(items) != 1 else ''} found"
+                )
+                embed.set_image(url="attachment://scout.png")
+                file = discord.File(io.BytesIO(image), filename="scout.png")
+        except Exception:
+            log.exception("Could not draw the scouting report")
+    return embed, file
+
+
+async def post_scout_report(bot, user_id: int, mission: dict):
+    """Post a finished mission's report where the scouts were sent from (and ping the player), or in their DMs. Returns (posted, channel)."""
+
+    async def kwargs():
+        embed, file = await scout_report(user_id, mission, True)
+        out = {
+            "content": f"<@{user_id}>",
+            "embed": embed,
+            "allowed_mentions": discord.AllowedMentions(users=[discord.Object(id=user_id)]),
+        }
+        if file is not None:
+            out["file"] = file
+        return out
+
+    channel = None
+    channel_id = mission.get("channel")
+    if channel_id:
+        try:
+            channel = bot.get_channel(int(channel_id)) or await bot.fetch_channel(int(channel_id))
+            await channel.send(**await kwargs())
+            return True, channel
+        except Exception:
+            log.warning("Could not post a scouting report in channel %s", channel_id, exc_info=True)
+            channel = None
+    try:
+        user = bot.get_user(user_id) or await bot.fetch_user(user_id)
+        await user.send(**await kwargs())
+        return True, None
+    except Exception:
+        log.warning("Could not DM a scouting report to %s", user_id, exc_info=True)
+    return False, None
+
+
+async def finish_due_scouts(bot):
+    """Pay out every mission whose trip is over and post its report. Runs every minute."""
+    now = timezone.now()
+    rows = [row async for row in Player.objects.filter(extra_data__has_key=SCOUT_ACTIVE_KEY).values("discord_id", "extra_data")]
+    for row in rows:
+        user_id = row["discord_id"]
+        state = get_scout(row["extra_data"])
+        for kind in ("normal", "gold"):
+            mission = state[kind]
+            if not mission:
+                continue
+            try:
+                fresh = False
+                if mission.get("result") is None:
+                    ends = scout_time(mission["ends"])
+                    if ends is None or ends > now:
+                        continue
+                    mission = await complete_scout(user_id, kind)
+                    if mission is None:
+                        continue
+                    fresh = True
+                elif mission.get("announced") or int(mission.get("tries", 0) or 0) >= SCOUT_ANNOUNCE_TRIES:
+                    continue
+                posted, channel = await post_scout_report(bot, user_id, mission)
+                await mark_scout_reported(user_id, kind, posted)
+                if fresh:
+                    result = mission["result"]
+                    await fire_quest(
+                        user_id,
+                        {"kind": "scout", "gold": kind == "gold", "success": bool(result["success"]), "xp": result["xp"]},
+                        None,
+                        channel,
+                    )
+            except Exception:
+                log.exception("Could not finish a scouting mission")
+
+
+class ScoutTrips(commands.Cog):
+    """Looks for scouts that have come back, every minute."""
+
+    def __init__(self, bot):
+        self.bot = bot
+
+    async def cog_load(self):
+        self.check_trips.start()
+
+    async def cog_unload(self):
+        self.check_trips.cancel()
+
+    @tasks.loop(seconds=SCOUT_CHECK_SECONDS)
+    async def check_trips(self):
+        try:
+            await load_shop_rows()  # keeps the admin panel's shop settings fresh for quests and the shop
+        except Exception:
+            log.exception("The shop settings check failed")
+        try:
+            await finish_due_scouts(self.bot)
+        except Exception:
+            log.exception("The scouting check failed")
+
+    @check_trips.before_loop
+    async def before_check(self):
+        await self.bot.wait_until_ready()
+
+
+class ScoutView(discord.ui.View):
+    """The /club scout and /club scout-gold picker: choose a league (25 at a time), then send the scouts."""
+
+    PER_PAGE = 25
+
+    def __init__(self, user_id: int, gold: bool, leagues: list[dict], money: int, channel_id, guild_id):
+        super().__init__(timeout=300)
+        self.user_id = user_id
+        self.gold = gold
+        self.leagues = leagues
+        self.money = money
+        self.channel_id = channel_id
+        self.guild_id = guild_id
+        self.page = 0
+        self.picked: int | None = None
+        self.message = None
+        self.sync()
+
+    @property
+    def pages(self) -> int:
+        return max(1, -(-len(self.leagues) // self.PER_PAGE))
+
+    def sync(self):
+        start = self.page * self.PER_PAGE
+        shown = self.leagues[start : start + self.PER_PAGE]
+        self.league_select.options = [
+            discord.SelectOption(
+                label=entry["name"][:100],
+                value=str(entry["id"]),
+                description=f"{entry['owned']}/{entry['total']} clubs owned",
+                default=entry["id"] == self.picked,
+            )
+            for entry in shown
+        ] or [discord.SelectOption(label="No leagues yet", value="0")]
+        self.league_select.placeholder = f"Pick a league (page {self.page + 1}/{self.pages})" if self.pages > 1 else "Pick a league"
+        self.league_select.disabled = not shown
+        self.prev_button.disabled = self.page <= 0
+        self.next_button.disabled = self.page >= self.pages - 1
+        self.prev_button.row = self.next_button.row = 1
+        self.send_button.disabled = self.picked is None
+        self.send_button.label = (f"Send scouts ({GOLD_SCOUT_PRICE} {settings.currency_name})" if self.gold else "Send scouts")[:80]
+        if self.pages <= 1:
+            for button in (self.prev_button, self.next_button):
+                button.disabled = True
+
+    def make_embed(self) -> discord.Embed:
+        title = "🥇 Gold scouting mission" if self.gold else "🔭 Scouting mission"
+        text = scout_mission_info(self.gold)
+        if self.gold:
+            text += f" • You have **{self.money} {settings.currency_name}**"
+        embed = discord.Embed(title=title, description=text, color=GOLD if self.gold else GREEN)
+        if self.picked is not None:
+            league = next((entry for entry in self.leagues if entry["id"] == self.picked), None)
+            if league is not None:
+                embed.add_field(name="Chosen league", value=f"**{league['name']}** ({league['owned']}/{league['total']} clubs owned)", inline=False)
+        return embed
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(f"This isn't your mission. Run /{CLUB_GROUP} {'scout-gold' if self.gold else 'scout'} yourself!", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        if self.message is not None:
+            try:
+                await self.message.edit(view=None)
+            except Exception:
+                pass
+
+    @discord.ui.select(placeholder="Pick a league", options=[discord.SelectOption(label="-", value="0")], row=0)
+    async def league_select(self, interaction: discord.Interaction, select: discord.ui.Select):
+        try:
+            self.picked = int(select.values[0])
+        except (ValueError, IndexError):
+            self.picked = None
+        self.sync()
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+    @discord.ui.button(label="Previous", emoji="◀️", style=discord.ButtonStyle.secondary, row=1)
+    async def prev_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.page = max(0, self.page - 1)
+        self.sync()
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+    @discord.ui.button(label="Next", emoji="▶️", style=discord.ButtonStyle.secondary, row=1)
+    async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.page = min(self.pages - 1, self.page + 1)
+        self.sync()
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+    @discord.ui.button(label="Send scouts", emoji="🚀", style=discord.ButtonStyle.success, row=2)
+    async def send_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.picked is None:
+            await interaction.response.send_message("Pick a league first.", ephemeral=True)
+            return
+        await interaction.response.defer()
+        error, mission = await start_scout(self.user_id, self.picked, self.gold, self.channel_id, self.guild_id)
+        self.stop()
+        if error:
+            await interaction.edit_original_response(embed=discord.Embed(title="🔭 Can't send the scouts", description=error, color=RED), view=None)
+            return
+        ends = int(scout_time(mission["ends"]).timestamp())
+        embed = discord.Embed(
+            title="🥇 Gold scouts sent!" if self.gold else "🔭 Scouts sent!",
+            description=(
+                f"Your scouts are on their way to **{mission['name']}**.\n"
+                f"They're back <t:{ends}:R>. I'll post the report in this channel and ping you."
+            ),
+            color=GOLD if self.gold else GREEN,
+        )
+        await interaction.edit_original_response(embed=embed, view=None)
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger, row=2)
+    async def cancel_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        await interaction.response.edit_message(content="Scouting cancelled.", embed=None, view=None)
+
+
+async def scout_command(interaction: discord.Interaction, gold: bool):
+    """The shared part of /club scout and /club scout-gold."""
+    if gold and not settings.currency_name:
+        await interaction.response.send_message("Gold scouting isn't available because this bot has no coins.", ephemeral=True)
+        return
+    now = timezone.now()
+    player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+    state = get_scout(player.extra_data)
+    kind = "gold" if gold else "normal"
+    mission = state[kind]
+    # a finished mission whose report couldn't be posted: show it here
+    if mission and mission.get("result") is not None and not mission.get("announced"):
+        embed, file = await scout_report(interaction.user.id, mission, False)
+        kwargs = {"embed": embed, "ephemeral": True}
+        if file is not None:
+            kwargs["file"] = file
+        await interaction.response.send_message(**kwargs)
+        async with user_lock(interaction.user.id):
+            fresh, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+            fresh_state = get_scout(fresh.extra_data)
+            if fresh_state[kind] and fresh_state[kind].get("result") is not None:
+                fresh_state[kind]["announced"] = True
+                store_scout(fresh, fresh_state)
+                await fresh.asave(update_fields=["extra_data"])
+        return
+    reason = scout_block_reason(state, gold, now)
+    if reason:
+        await interaction.response.send_message(reason, ephemeral=True)
+        return
+    leagues = await scout_leagues(player)
+    if not leagues:
+        await interaction.response.send_message("There are no leagues to scout yet.", ephemeral=True)
+        return
+    if gold and player.money < GOLD_SCOUT_PRICE:
+        await interaction.response.send_message(
+            f"A gold scouting mission costs **{GOLD_SCOUT_PRICE} {settings.currency_name}** and you have **{player.money}**.", ephemeral=True
+        )
+        return
+    view = ScoutView(interaction.user.id, gold, leagues, player.money, interaction.channel_id, interaction.guild_id)
+    await interaction.response.send_message(embed=view.make_embed(), view=view, ephemeral=True)
+    try:
+        view.message = await interaction.original_response()
+    except Exception:
+        view.message = None
+
+
+async def load_scout_rows() -> list[tuple[int, int, int]]:
+    """(discord id, scouting missions finished, player id) for every player who has scouted."""
+    rows: list[tuple[int, int, int]] = []
+    try:
+        async for player in Player.objects.filter(extra_data__has_key=SCOUT_KEY).values("id", "discord_id", "extra_data"):
+            raw = (player["extra_data"] or {}).get(QSTATS_KEY)
+            done = int(raw.get("scouts_done", 0) or 0) if isinstance(raw, dict) else 0
+            if done > 0:
+                rows.append((player["discord_id"], done, player["id"]))
+    except Exception:
+        log.exception("Could not load the scouting leaderboard")
+    return rows
 
 
 class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
@@ -8409,7 +9277,14 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
         club_ids = {club.id for club in album.clubs}
         legacy_ids = {club.id for club in album.clubs if club.is_legacy}
-        pages, family_pages = build_gallery_pages(album)
+        frames = None
+        try:
+            keys = [key for key in FRAMES if key not in DEFAULT_FRAMES]
+            locks = await frame_lock_map(player, keys)
+            frames = [(key, locks.get(key) is None) for key in keys]
+        except Exception:
+            log.exception("Could not load the frame badges")
+        pages, family_pages = build_gallery_pages(album, frames)
 
         album_title = clean_title((player.extra_data or {}).get(TITLE_KEY, ""))
         if not album_title:
@@ -8451,7 +9326,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
     @app_commands.describe(style="The frame around your showcase pictures (start typing to search)")
     async def frame(self, interaction: discord.Interaction, style: str):
         """Choose a frame for your showcase."""
-        wanted = style.strip().lower()
+        wanted = style.replace("🔒", "").strip().lower()
         key = style if style in FRAMES else next(
             (k for k, label in FRAMES.items() if wanted in (k, label.split(" (")[0].lower())), None
         )
@@ -8464,7 +9339,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
             reason = await frame_lock_reason(player, key)
             if reason:
-                await interaction.response.send_message(f"That frame unlocks when you {reason}.", ephemeral=True)
+                await interaction.response.send_message(f"🔒 That frame unlocks when you {reason}.", ephemeral=True)
                 return
             data = dict(player.extra_data or {})
             data[FRAME_KEY] = key
@@ -8485,12 +9360,21 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             raw = ((player.extra_data or {}).get(QSTATS_KEY) if player else None)
             granted = raw.get("pass_frames") if isinstance(raw, dict) else None
             hidden = {key for key in PASS_FRAMES if not (isinstance(granted, list) and key in granted)}
-        choices = []
-        for key, label in FRAMES.items():
-            if key in hidden or (text and text not in label.lower() and text not in key):
-                continue
-            choices.append(app_commands.Choice(name=label[:100], value=key))
-        return choices[:25]
+        shown = [
+            (key, label)
+            for key, label in FRAMES.items()
+            if not (key in hidden or (text and text not in label.lower() and text not in key))
+        ][:25]
+        locks: dict[str, str | None] = {}
+        try:  # a lock icon in front of the frames you haven't unlocked (never how to unlock them)
+            player = await Player.objects.filter(discord_id=interaction.user.id).afirst()
+            if player is not None:
+                locks = await asyncio.wait_for(frame_lock_map(player, [key for key, _label in shown]), 2.0)
+        except Exception:
+            log.exception("Could not check which frames are locked")
+        return [
+            app_commands.Choice(name=(("🔒 " if locks.get(key) else "") + label)[:100], value=key) for key, label in shown
+        ]
 
     @app_commands.command(name="title")
     @app_commands.describe(text="Your album title (leave empty to go back to the default)")
@@ -8738,7 +9622,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         except Exception:
             log.exception("Could not load the spotlight clubs")
             spotlights = []
-        view = ShopView(interaction.user.id, player.money, player.extra_data, spotlights)
+        view = ShopView(interaction.user.id, player.money, player.extra_data, spotlights, await load_shop_catalog())
         await interaction.response.send_message(embed=view.make_embed(), view=view)
         view.origin = interaction
 
@@ -8892,7 +9776,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             embed=embed, file=discord.File(io.BytesIO(image), filename=filename), view=view, wait=True
         )
 
-    @app_commands.command(name="hardpuzzle")
+    @app_commands.command(name="puzzle-hard")
     async def hardpuzzle(self, interaction: discord.Interaction):
         """A harder puzzle: 2 blurry squares, one guess, part of the name is enough. New one every hour."""
         now = timezone.now()
@@ -8957,6 +9841,16 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         view.message = await interaction.followup.send(
             embed=embed, file=discord.File(io.BytesIO(image), filename=filename), view=view, wait=True
         )
+
+    @app_commands.command(name="scout")
+    async def scout(self, interaction: discord.Interaction):
+        """Free: send scouts to a league. Back in 4 hours with coins and clubs (60% success). Every 12 hours."""
+        await scout_command(interaction, False)
+
+    @app_commands.command(name="scout-gold")
+    async def scout_gold(self, interaction: discord.Interaction):
+        """500 coins: send gold scouts for 5 clubs, one shiny or better (60% success). 12 hours away, once a day."""
+        await scout_command(interaction, True)
 
     @app_commands.command(name="leaderboard")
     async def leaderboard(self, interaction: discord.Interaction):
@@ -9546,7 +10440,7 @@ async def setup(bot):
         await bot.add_cog(Scudettini(bot))
     except Exception:
         log.exception("Could not add the daily coins commands")
-    for cog in (ClubGroup, ClubGame, PenaltyGroup):
+    for cog in (ClubGroup, ClubGame, PenaltyGroup, ScoutTrips):
         try:
             await bot.add_cog(cog(bot))
         except Exception:
