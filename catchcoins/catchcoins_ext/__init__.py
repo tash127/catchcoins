@@ -2524,33 +2524,31 @@ def draw_tier_symbols(canvas, draw, right: int, top: int, tiers) -> int:
     return width
 
 
+@functools.lru_cache(maxsize=256)
+def frame_badge_picture(key: str, bg: tuple, slot: tuple, size: int) -> Image.Image:
+    """The very same picture as the "frame unlocked" message (an empty slot wearing the frame), made smaller."""
+    png = build_frame_preview(None, key, {"bg": slot, "slot": bg})  # swapped so the picture blends into the badge
+    with Image.open(io.BytesIO(png)) as source:
+        return source.convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
+
+
 def draw_frame_badges(canvas, draw, entries, theme):
-    """The frame pages of the gallery: one badge per frame, drawn with the real frame. Locked frames show a ? instead of their name."""
+    """The frame pages of the gallery: one badge per frame, using the same picture as the "frame unlocked" message. Locked frames show a ? instead of their name."""
     sw, sh, pad, header = GALLERY_SLOT_W, GALLERY_SLOT_H, GALLERY_PAD, GALLERY_HEADER
-    name_font, mark_font = get_font(25), get_font(70)
+    name_font = get_font(25)
+    picture_size = 196
     for position, (key, unlocked) in enumerate(entries):
         x = pad + (position % GALLERY_COLS) * (sw + pad)
         y = header + pad + (position // GALLERY_COLS) * (sh + pad)
         draw.rounded_rectangle([x, y, x + sw, y + sh], radius=22, fill=theme["slot"], outline=theme["accent"] if unlocked else theme["line"], width=4 if unlocked else 2)
-    for position, (key, unlocked) in enumerate(entries):
-        x = pad + (position % GALLERY_COLS) * (sw + pad)
-        y = header + pad + (position // GALLERY_COLS) * (sh + pad)
-        bw, bh = 112, 104
-        bx, by = x + (sw - bw) // 2, y + 58
-        draw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=14, fill=(30, 34, 52, 255))
-        cx, cy = bx + bw / 2, by + bh / 2
-        shield = [(cx - 30, cy - 34), (cx + 30, cy - 34), (cx + 30, cy + 4), (cx, cy + 36), (cx - 30, cy + 4)]
-        if unlocked:
-            draw.polygon(shield, fill=(255, 200, 70, 255), outline=(255, 244, 200, 255))
-            draw_star(draw, cx, cy - 4, 20, (255, 255, 255, 255))
-        else:
-            draw.polygon(shield, fill=(62, 68, 94, 255), outline=(96, 104, 134, 255))
-            width = draw.textlength("?", font=mark_font)
-            draw.text((cx - width / 2, cy - 44), "?", font=mark_font, fill=(130, 138, 168, 255))
-        draw_frame(canvas, (bx, by, bx + bw, by + bh), key, 14)
+        try:
+            picture = frame_badge_picture(key, tuple(theme["bg"]), tuple(theme["slot"]), picture_size)
+            canvas.paste(picture, (x + (sw - picture_size) // 2, y + 8))
+        except Exception:
+            log.exception("Could not draw a frame badge")
         label = FRAMES[key].split(" (")[0] if unlocked else "?"
         label = fit_text(draw, label, name_font, sw - 24)
-        draw.text((x + (sw - draw.textlength(label, font=name_font)) / 2, y + sh - 44), label, font=name_font, fill=theme["text"] if unlocked else theme["line"])
+        draw.text((x + (sw - draw.textlength(label, font=name_font)) / 2, y + sh - 42), label, font=name_font, fill=theme["text"] if unlocked else theme["line"])
 
 
 def build_gallery_page(page, images, theme, album_title: str) -> bytes:
