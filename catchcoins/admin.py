@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, SpotlightClub
+from .models import Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, ShopItem, SpotlightClub
 
 
 @admin.register(ClubFamily)
@@ -39,6 +39,18 @@ class ClubOwnershipAdmin(admin.ModelAdmin):
     list_select_related = ("player", "club")
     raw_id_fields = ("player",)
     search_fields = ("club__name",)
+
+
+@admin.register(ShopItem)
+class ShopItemAdmin(admin.ModelAdmin):
+    list_display = ("key", "enabled", "price", "sale_price", "sale_ends", "position", "limit", "name")
+    list_editable = ("enabled", "price", "sale_price", "sale_ends", "position", "limit")
+    fieldsets = (
+        (None, {"fields": ("key", "enabled")}),
+        ("Price", {"fields": ("price", ("sale_price", "sale_ends"))}),
+        ("Shop display", {"fields": ("position", "name", "description")}),
+        ("Limits", {"fields": ("limit",)}),
+    )
 
 
 @admin.register(SpotlightClub)
