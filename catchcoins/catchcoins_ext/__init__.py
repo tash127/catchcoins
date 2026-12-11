@@ -8550,7 +8550,6 @@ async def give_item(user_id: int, key: str, amount: int) -> tuple[int, int]:
 SCOUT_KEY = "catchcoins_scout"  # per player: {"normal": mission, "gold": mission, "last_normal": ISO time, "gold_day": UK date}
 SCOUT_ACTIVE_KEY = "catchcoins_scout_active"  # only there while a mission is out or its report hasn't been shown (keeps the check cheap)
 SCOUT_TRIP = timedelta(hours=4)  # how long the free scouts are away
-SCOUT_COOLDOWN = timedelta(hours=12)  # the free scouts can go out again this long after they left
 SCOUT_WIN_COINS = 150
 SCOUT_FAIL_COINS = 50
 SCOUT_FAMILY_CLUBS = 2  # clubs from the league you chose when it works
@@ -8615,14 +8614,7 @@ def scout_block_reason(state: dict, gold: bool, now: datetime) -> str | None:
     if mission and mission.get("result") is None:
         ends = int(scout_time(mission["ends"]).timestamp())
         return f"Your scouts are still away in **{mission['name']}**. They're back <t:{ends}:R>."
-    if gold:
-        if state["gold_day"] == uk_today(now):
-            return f"You've already sent gold scouts today. You can send them again <t:{int(lottery_reset().timestamp())}:R>."
-        return None
-    last = scout_time(state["last_normal"])
-    if last is not None and now - last < SCOUT_COOLDOWN:
-        return f"Your scouts are resting. You can send them out again <t:{int((last + SCOUT_COOLDOWN).timestamp())}:R>."
-    return None
+    return None  # the scouts can go out again as soon as they're back (no rest, no daily limit)
 
 
 async def scout_leagues(player: Player) -> list[dict]:
@@ -8653,7 +8645,7 @@ def scout_mission_info(gold: bool) -> str:
         )
         fail = f"❌ **{100 - chance}%**: **{GOLD_SCOUT_FAIL_CLUBS} random club**"
         cost = f"{GOLD_SCOUT_PRICE} {settings.currency_name}".strip()
-        limit = "One mission a day"
+        limit = "Send again as soon as they're back"
     else:
         win = (
             f"✅ **{chance}%**: " + (f"**{coins_text(SCOUT_WIN_COINS)}** and " if settings.currency_name else "")
@@ -8662,7 +8654,7 @@ def scout_mission_info(gold: bool) -> str:
         )
         fail = f"❌ **{100 - chance}%**: " + (f"**{coins_text(SCOUT_FAIL_COINS)}**" if settings.currency_name else "nothing")
         cost = "Free"
-        limit = f"One mission every {int(SCOUT_COOLDOWN.total_seconds() // 3600)} hours"
+        limit = "Send again as soon as they're back"
     return (
         f"Pick a league and send your scouts. They're away for **{trip}**, then I'll post the report here and ping you.\n\n"
         f"{win}\n{fail}\n\n💸 Cost: **{cost}** • {limit}"
@@ -8769,10 +8761,6 @@ async def start_scout(user_id: int, league_id: int, gold: bool, channel_id: int 
             "tries": 0,
         }
         state[kind] = mission
-        if gold:
-            state["gold_day"] = uk_today(now)
-        else:
-            state["last_normal"] = now.isoformat()
         try:
             store_scout(player, state)
             await player.asave(update_fields=["extra_data"])
@@ -9844,12 +9832,12 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
     @app_commands.command(name="scout")
     async def scout(self, interaction: discord.Interaction):
-        """Free: send scouts to a league. Back in 4 hours with coins and clubs (60% success). Every 12 hours."""
+        """Free: send scouts to a league. Back in 4 hours with coins and clubs (60% success)."""
         await scout_command(interaction, False)
 
     @app_commands.command(name="scout-gold")
     async def scout_gold(self, interaction: discord.Interaction):
-        """500 coins: send gold scouts for 5 clubs, one shiny or better (60% success). 12 hours away, once a day."""
+        """500 coins: send gold scouts for 5 clubs, one shiny or better (60% success). Back in 12 hours."""
         await scout_command(interaction, True)
 
     @app_commands.command(name="leaderboard")
