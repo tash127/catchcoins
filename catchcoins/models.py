@@ -519,3 +519,161 @@ class Auction(models.Model):
 
     def __str__(self):
         return f"{self.club} ({self.tier}) - {self.get_status_display()}"
+
+
+RED_CARD_MODES = [
+    ("normal", "Normal run only"),
+    ("extreme", "Extreme run only"),
+    ("both", "Both runs"),
+]
+RED_CARD_PRIZE_TYPES = [
+    ("coins", "Coins"),
+    ("club", "A specific club"),
+    ("item", "A shop item (pack, ticket or token)"),
+]
+RED_CARD_ITEMS = [
+    ("club_pack", "Club pack"),
+    ("legacy_pack", "Legacy pack"),
+    ("shiny_pack", "Shiny pack"),
+    ("lottery_ticket", "Lottery ticket"),
+    ("gold_ticket", "Gold lottery ticket"),
+    ("spotlight_token", "Spotlight club token"),
+]
+
+
+class RedCardSettings(models.Model):
+    """The settings of /redcard. There is only one row."""
+
+    enabled = models.BooleanField(default=True, help_text="Untick to switch /redcard off.")
+    normal_red_cards = models.PositiveSmallIntegerField(
+        default=1,
+        validators=[MinValueValidator(1), MaxValueValidator(9)],
+        help_text="How many of the 10 cards are red cards in /redcard run.",
+    )
+    extreme_red_cards = models.PositiveSmallIntegerField(
+        default=5,
+        validators=[MinValueValidator(1), MaxValueValidator(9)],
+        help_text="How many of the 10 cards are red cards in /redcard run-extreme.",
+    )
+    normal_cooldown_minutes = models.PositiveIntegerField(
+        default=180,
+        help_text="Minutes a player waits after a /redcard run before the next one (180 = 3 hours).",
+    )
+    extreme_daily_limit = models.PositiveSmallIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)],
+        help_text="How many /redcard run-extreme runs a player can start per day (the day resets at midnight, UK time).",
+    )
+    red_card_image = models.ImageField(
+        upload_to="catchcoins/redcard/",
+        blank=True,
+        help_text="The picture of the red card (shown when a red card is turned over). Leave empty for a drawn one.",
+    )
+    card_back_image = models.ImageField(
+        upload_to="catchcoins/redcard/",
+        blank=True,
+        help_text="The back of a face-down card in /redcard run. Leave empty for a drawn one.",
+    )
+    extreme_card_back_image = models.ImageField(
+        upload_to="catchcoins/redcard/",
+        blank=True,
+        help_text="The back of a face-down card in /redcard run-extreme. Leave empty to use the normal card back.",
+    )
+
+    class Meta:
+        verbose_name = "red card run settings"
+        verbose_name_plural = "red card run settings"
+
+    def __str__(self):
+        return "Red card run settings"
+
+
+class RedCardPrize(models.Model):
+    """One prize that can be behind a card in /redcard run and /redcard run-extreme."""
+
+    name = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text="Optional name shown under the card (for example Mega pot). Leave empty to use the automatic name.",
+    )
+    enabled = models.BooleanField(default=True, help_text="Untick to stop this prize from appearing without deleting it.")
+    mode = models.CharField(
+        max_length=10,
+        choices=RED_CARD_MODES,
+        default="normal",
+        help_text="Which run this prize can appear in.",
+    )
+    weight = models.PositiveIntegerField(
+        default=10,
+        validators=[MinValueValidator(1)],
+        help_text="How often it shows up compared with the other prizes of that run. A prize with weight 20 shows up twice as "
+        "often as one with weight 10.",
+    )
+    reward_type = models.CharField(
+        max_length=10,
+        choices=RED_CARD_PRIZE_TYPES,
+        default="coins",
+        help_text="What this prize gives. Fill in only the fields for that type.",
+    )
+    coins = models.PositiveIntegerField(default=0, help_text="Coins prize: how many coins.")
+    club = models.ForeignKey(
+        "catchcoins.Club",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="red_card_prizes",
+        help_text="Club prize: which club.",
+    )
+    club_variant = models.CharField(
+        max_length=10,
+        choices=PASS_VARIANTS,
+        default="normal",
+        help_text="Club prize: which version the player gets (normal, shiny, prismatic, cosmic or eclipse). Duplicates are fine.",
+    )
+    club_quantity = models.PositiveIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)],
+        help_text="Club prize: how many copies of that club.",
+    )
+    item = models.CharField(
+        max_length=20,
+        choices=RED_CARD_ITEMS,
+        blank=True,
+        help_text="Item prize: which shop item (it goes into the player's inventory).",
+    )
+    item_quantity = models.PositiveIntegerField(default=1, help_text="Item prize: how many.")
+    image = models.ImageField(
+        upload_to="catchcoins/redcard/",
+        blank=True,
+        help_text="Picture shown on the card when it is turned over (a club draws itself). Leave empty for a simple built-in picture.",
+    )
+    emoji = models.CharField(
+        max_length=16,
+        blank=True,
+        help_text="Emoji shown for this prize in text and messages (leave empty for a default).",
+    )
+    compensation_coins = models.PositiveIntegerField(
+        default=0,
+        help_text="Coins given instead when the prize can't be given (for example the player already holds a Spotlight token). 0 means nothing.",
+    )
+
+    class Meta:
+        ordering = ["mode", "-weight", "id"]
+
+    def __str__(self):
+        return self.name or f"{self.get_reward_type_display()} prize #{self.pk}"
+
+    def clean(self):
+        kind = self.reward_type
+        problems = {}
+        if kind == "club" and self.club_id is None:
+            problems["club"] = "Pick a club."
+        if kind == "coins" and not self.coins:
+            problems["coins"] = "Enter how many coins."
+        if kind == "item":
+            if not self.item:
+                problems["item"] = "Pick an item."
+            if not self.item_quantity:
+                problems["item_quantity"] = "Enter how many."
+        if problems:
+            raise ValidationError(problems)
