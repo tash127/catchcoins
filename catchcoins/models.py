@@ -528,8 +528,8 @@ RED_CARD_MODES = [
 ]
 RED_CARD_PRIZE_TYPES = [
     ("coins", "Coins"),
-    ("club", "A specific club"),
     ("item", "A shop item (pack, ticket or token)"),
+    ("random_club", "A random club (chosen like /guesstheclub)"),
 ]
 RED_CARD_ITEMS = [
     ("club_pack", "Club pack"),
@@ -594,7 +594,8 @@ class RedCardPrize(models.Model):
     name = models.CharField(
         max_length=100,
         blank=True,
-        help_text="Optional name shown under the card (for example Mega pot). Leave empty to use the automatic name.",
+        help_text="Optional name shown under the card (for example Mega pot). Leave empty to use the automatic name. "
+        "Not used for random clubs: their card shows the club's own name.",
     )
     enabled = models.BooleanField(default=True, help_text="Untick to stop this prize from appearing without deleting it.")
     mode = models.CharField(
@@ -610,31 +611,14 @@ class RedCardPrize(models.Model):
         "often as one with weight 10.",
     )
     reward_type = models.CharField(
-        max_length=10,
+        max_length=12,
         choices=RED_CARD_PRIZE_TYPES,
         default="coins",
-        help_text="What this prize gives. Fill in only the fields for that type.",
+        help_text="What this prize gives. Fill in only the fields for that type. A random club needs nothing else: the bot "
+        "picks it from ALL enabled clubs with the same odds as /guesstheclub (legacy, featured and shiny/prismatic/cosmic/eclipse "
+        "copies are as likely as when a club spawns). Its weight decides how many cards hold a club.",
     )
     coins = models.PositiveIntegerField(default=0, help_text="Coins prize: how many coins.")
-    club = models.ForeignKey(
-        "catchcoins.Club",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="red_card_prizes",
-        help_text="Club prize: which club.",
-    )
-    club_variant = models.CharField(
-        max_length=10,
-        choices=PASS_VARIANTS,
-        default="normal",
-        help_text="Club prize: which version the player gets (normal, shiny, prismatic, cosmic or eclipse). Duplicates are fine.",
-    )
-    club_quantity = models.PositiveIntegerField(
-        default=1,
-        validators=[MinValueValidator(1)],
-        help_text="Club prize: how many copies of that club.",
-    )
     item = models.CharField(
         max_length=20,
         choices=RED_CARD_ITEMS,
@@ -645,7 +629,7 @@ class RedCardPrize(models.Model):
     image = models.ImageField(
         upload_to="catchcoins/redcard/",
         blank=True,
-        help_text="Picture shown on the card when it is turned over (a club draws itself). Leave empty for a simple built-in picture.",
+        help_text="Picture shown on the card when it is turned over. Leave empty for a simple built-in picture (random clubs draw themselves).",
     )
     emoji = models.CharField(
         max_length=16,
@@ -666,8 +650,6 @@ class RedCardPrize(models.Model):
     def clean(self):
         kind = self.reward_type
         problems = {}
-        if kind == "club" and self.club_id is None:
-            problems["club"] = "Pick a club."
         if kind == "coins" and not self.coins:
             problems["coins"] = "Enter how many coins."
         if kind == "item":
