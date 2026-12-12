@@ -170,6 +170,8 @@ SHOP_ITEM_CHOICES = [
     ("family_fragment", "League fragment"),
     ("xp_boost", "XP boost"),
     ("penalty_pass", "Penalty pass"),
+    ("redcard_run", "Red Card Run"),
+    ("redcard_extreme", "Extreme extra try"),
 ]
 
 
@@ -194,12 +196,12 @@ class ShopItem(models.Model):
     position = models.IntegerField(
         null=True,
         blank=True,
-        help_text="Where it appears in the shop (lower first). The normal order uses 10, 20, 30... in this order: club pack, legacy pack, shiny pack, prismatic pack, lottery ticket, gold ticket, quest reroll, streak revive, league fragment, XP boost, penalty pass. Leave blank to keep its normal spot.",
+        help_text="Where it appears in the shop (lower first). The normal order uses 10, 20, 30... in this order: club pack, legacy pack, shiny pack, prismatic pack, lottery ticket, gold ticket, quest reroll, streak revive, league fragment, XP boost, penalty pass, Red Card Run, Extreme extra try. Leave blank to keep its normal spot.",
     )
     limit = models.PositiveIntegerField(
         null=True,
         blank=True,
-        help_text="Only for the League fragment and the Quest reroll: how many a player can buy / use per week. Leave blank for the normal limit.",
+        help_text="Only for the League fragment and the Quest reroll (how many a player can buy / use per week) and the Red Card Run and Extreme extra try (how many a player can buy per day). Leave blank for the normal limit.",
     )
     sale_price = models.PositiveIntegerField(
         null=True,
@@ -259,6 +261,8 @@ PASS_ITEMS = [
     ("lottery_ticket", "Lottery ticket"),
     ("gold_ticket", "Gold lottery ticket"),
     ("penalty_pass", "Penalty pass"),
+    ("rc_ticket", "Red Card Run ticket"),
+    ("rc_extreme_ticket", "Extreme run ticket"),
 ]
 PASS_FRAMES = [
     ("shiny", "Shiny"),
@@ -538,6 +542,8 @@ RED_CARD_ITEMS = [
     ("lottery_ticket", "Lottery ticket"),
     ("gold_ticket", "Gold lottery ticket"),
     ("spotlight_token", "Spotlight club token"),
+    ("rc_ticket", "Red Card Run ticket"),
+    ("rc_extreme_ticket", "Extreme run ticket"),
 ]
 
 
