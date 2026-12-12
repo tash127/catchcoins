@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Auction, AuctionSettings, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, ShopItem, SpotlightClub
+from .models import Auction, AuctionSettings, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, RedCardPrize, RedCardSettings, ShopItem, SpotlightClub
 
 
 @admin.register(ClubFamily)
@@ -118,3 +118,24 @@ class AuctionAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(RedCardSettings)
+class RedCardSettingsAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "enabled", "normal_red_cards", "extreme_red_cards", "normal_cooldown_minutes", "extreme_daily_limit")
+
+    def has_add_permission(self, request):
+        return not RedCardSettings.objects.exists()  # one row only
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(RedCardPrize)
+class RedCardPrizeAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "mode", "reward_type", "coins", "club", "club_variant", "item", "item_quantity", "weight", "enabled")
+    list_editable = ("mode", "weight", "enabled")
+    list_filter = ("mode", "reward_type", "enabled")
+    list_select_related = ("club",)
+    raw_id_fields = ("club",)
+    search_fields = ("name", "club__name")
