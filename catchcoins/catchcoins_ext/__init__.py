@@ -8355,22 +8355,60 @@ def inventory_items_embed(extra_data, money: int) -> discord.Embed:
     return embed
 
 
-async def top_clubs_embed(user_id: int) -> discord.Embed:
-    """The Top clubs page of /club inventory: the clubs you have caught the most."""
+# The "Your clubs" page of /club inventory: one list for everything, plus a separate list for each kind of club.
+YOUR_CLUBS_FILTERS = (
+    ("all", "All clubs", "🏆", "Your most caught clubs"),
+    ("legacy", "Legacy clubs", "⭐", "The legacy clubs you have"),
+    ("shiny", "Shiny clubs", "💎", "The clubs you have as shiny"),
+    ("prismatic", "Prismatic clubs", "🌈", "The clubs you have as prismatic"),
+    ("cosmic", "Cosmic clubs", "🌌", "The clubs you have as cosmic"),
+    ("eclipse", "Eclipse clubs", "🌑", "The clubs you have as eclipse"),
+)
+YOUR_CLUBS_SHOWN = 10
+YOUR_CLUBS_SHOWN_FILTERED = 20
+
+
+async def top_clubs_embed(user_id: int, kind: str = "all") -> discord.Embed:
+    """The Your clubs page of /club inventory: your most caught clubs, or only your legacy / shiny / prismatic / cosmic / eclipse ones."""
     player, _ = await Player.objects.aget_or_create(discord_id=user_id)
     owned = ClubOwnership.objects.filter(player=player, club__enabled=True)
-    rows = [row async for row in owned.select_related("club").order_by("-count", "club__name")[:10]]
+    label = {key: (name, emoji) for key, name, emoji, _ in YOUR_CLUBS_FILTERS}
+    if kind not in label:
+        kind = "all"
+    word, emoji = label[kind]
+    if kind == "legacy":
+        owned = owned.filter(club__is_legacy=True)
+        order = ("-count", "club__name")
+    elif kind != "all":
+        owned = owned.filter(**{f"{kind}_count__gt": 0})
+        order = (f"-{kind}_count", "-count", "club__name")
+    else:
+        order = ("-count", "club__name")
+    shown = YOUR_CLUBS_SHOWN if kind == "all" else YOUR_CLUBS_SHOWN_FILTERED
+    rows = [row async for row in owned.select_related("club").order_by(*order)[:shown]]
     if not rows:
-        return discord.Embed(title="🏆 Your top clubs", description="You haven't found any clubs yet.", color=GOLD)
+        text = "You haven't found any clubs yet." if kind == "all" else f"You don't have any {word.lower()} yet."
+        return discord.Embed(title=f"{emoji} Your {word.lower()}" if kind != "all" else "🏆 Your top clubs", description=text, color=GOLD)
     lines = []
     for index, row in enumerate(rows):
         marker = BOARD_MEDALS[index] if index < 3 else f"**{index + 1}.**"
-        star = f"{LEGACY_MARK} " if row.club.is_legacy else ""
-        extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count)
-        extras = f" ({extras})" if extras else ""
-        lines.append(f"{marker} {star}{row.club.name} - x{row.count}{extras}")
-    embed = discord.Embed(title="🏆 Your top 10 most caught clubs", description="\n".join(lines), color=GOLD)
-    embed.set_footer(text=f"{await owned.acount()} different clubs found")
+        star = f"{LEGACY_MARK} " if row.club.is_legacy and kind != "legacy" else ""
+        if kind in ("all", "legacy"):
+            extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count)
+            extras = f" ({extras})" if extras else ""
+            lines.append(f"{marker} {star}{row.club.name} - x{row.count}{extras}")
+        else:
+            amount = getattr(row, f"{kind}_count")
+            total = f" (x{row.count} copies in total)" if row.count != amount else ""
+            lines.append(f"{marker} {star}{row.club.name} - x{amount} {emoji}{total}")
+    if kind == "all":
+        title, footer = f"🏆 Your top {YOUR_CLUBS_SHOWN} most caught clubs", f"{await owned.acount()} different clubs found"
+    else:
+        found = await owned.acount()
+        title = f"{emoji} Your {word.lower()}"
+        footer = f"{found} {word.lower()} found" + (f" - showing your top {shown}" if found > shown else "")
+    embed = discord.Embed(title=title, description="\n".join(lines), color=GOLD)
+    embed.set_footer(text=footer)
     return embed
 
 
@@ -8383,6 +8421,7 @@ class InventoryView(discord.ui.View):
         self.money = money
         self.extra_data = extra_data
         self.page = "items"
+        self.top_filter = "all"
         self.origin: discord.Interaction | None = None
         self.sync()
 
@@ -8409,12 +8448,19 @@ class InventoryView(discord.ui.View):
         if self.page == "items":
             for button in (self.open_club, self.open_legacy, self.open_shiny, self.open_prismatic, self.ticket_button, self.gold_button):
                 self.add_item(button)
+        else:
+            self.kind_select.options = [
+                discord.SelectOption(label=name, value=key, emoji=emoji, description=text, default=key == self.top_filter)
+                for key, name, emoji, text in YOUR_CLUBS_FILTERS
+            ]
+            self.kind_select.row = 0  # sits at the top of the page (row 3 only while the view is first built)
+            self.add_item(self.kind_select)
         self.add_item(self.items_button)
         self.add_item(self.top_button)
 
     async def make_embed(self) -> discord.Embed:
         if self.page == "top":
-            return await top_clubs_embed(self.user_id)
+            return await top_clubs_embed(self.user_id, self.top_filter)
         return inventory_items_embed(self.extra_data, self.money)
 
     async def reload(self):
@@ -8503,8 +8549,13 @@ class InventoryView(discord.ui.View):
     async def items_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.switch(interaction, "items")
 
-    @discord.ui.button(label="Top clubs", emoji="🏆", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="Your clubs", emoji="🏆", style=discord.ButtonStyle.secondary, row=2)
     async def top_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.switch(interaction, "top")
+
+    @discord.ui.select(placeholder="Which clubs?", options=[discord.SelectOption(label="-", value="all")], row=3)
+    async def kind_select(self, interaction: discord.Interaction, select: discord.ui.Select):
+        self.top_filter = select.values[0] if select.values[0] in {key for key, *_ in YOUR_CLUBS_FILTERS} else "all"
         await self.switch(interaction, "top")
 
 
@@ -11430,6 +11481,39 @@ async def place_bid(user_id: int, auction_id: int, amount: int):
     return None, info
 
 
+async def withdraw_bid(user_id: int, auction_id: int):
+    """Take back your bid on the weekly bot auction. The auction goes back to "no bids" at its starting price.
+    Returns (error text or None, info dict)."""
+    async with AUCTION_LOCK:
+        auction = await load_auction(auction_id)
+        if auction is None or auction.status != Auction.ACTIVE:
+            return "This auction is over.", None
+        if not auction.is_bot:
+            return "You can only take a bid back on the weekly bot auction.", None
+        if not auction.bidder_id or auction.bidder.discord_id != user_id:
+            return "You aren't the highest bidder on it, so there's no bid of yours to take back.", None
+        amount = auction.bid
+        await pay_coins(user_id, amount)
+        auction.bid = 0
+        auction.bidder = None
+        auction.bid_count = 0
+        await auction.asave(update_fields=["bid", "bidder", "bid_count"])
+    return None, {"auction_id": auction_id, "amount": amount, "user_id": user_id}
+
+
+async def announce_withdrawal(bot, info: dict):
+    auction = await load_auction(info["auction_id"])
+    if auction is None:
+        return
+    await announce(
+        bot,
+        f"↩️ <@{info['user_id']}> took back their bid of **{info['amount']:,}** {money_name()} on this week's bot auction "
+        f"({auction_label(auction.club, auction.tier)}). It's back to **{auction.start_price:,}**, so bid again!",
+        [],
+    )
+    await refresh_listing(bot, auction.id)
+
+
 async def end_auction(auction_id: int, how: str, by_user_id: int | None = None):
     """End an auction. Returns (error text or None, result dict). by_user_id is the seller for "accepted" and "cancelled"."""
     async with AUCTION_LOCK:
@@ -11549,7 +11633,8 @@ async def auction_channel(bot, channel_id: int | None = None):
 
 
 async def announce(bot, text: str, ping_ids=()) -> bool:
-    """Say something in the auction channel, pinging these players. If the channel can't be used, they get a DM instead."""
+    """Say something in the auction channel, pinging only these players. Auctions never send DMs: if the channel can't be used
+    the message is only written to the bot's log."""
     ids = [i for i in dict.fromkeys(ping_ids) if i]
     try:
         channel = await auction_channel(bot)
@@ -11558,13 +11643,7 @@ async def announce(bot, text: str, ping_ids=()) -> bool:
         await channel.send(content=text, allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=i) for i in ids]))
         return True
     except Exception:
-        log.warning("Could not post in the auction channel", exc_info=True)
-    for user_id in ids:
-        try:
-            user = bot.get_user(user_id) or await bot.fetch_user(user_id)
-            await user.send(text)
-        except Exception:
-            log.warning("Could not DM %s about an auction", user_id)
+        log.warning("Could not post in the auction channel: %s", text, exc_info=True)
     return False
 
 
@@ -11620,8 +11699,7 @@ async def announce_bid(bot, info: dict):
     text = f"💰 {seller}<@{bidder_id}> bid **{info['amount']:,}** {money_name()} on {club_text} (auction #{auction.id})."
     pings = [auction.seller.discord_id if auction.seller_id else None, bidder_id]
     if info["outbid"]:
-        text += f"\n<@{info['outbid']}>, you were outbid! Your {info['outbid_amount']:,} {money_name()} are back in your balance."
-        pings.append(info["outbid"])
+        text += f"\n<@{info['outbid']}> was outbid and their {info['outbid_amount']:,} {money_name()} have been refunded."  # named, not pinged
     await announce(bot, text, pings)
     await refresh_listing(bot, auction.id)
 
@@ -11643,8 +11721,7 @@ async def announce_result(bot, auction, result: dict, full_price: bool = False, 
         if seller:
             text += f"\n<@{seller}> got the coins."
         if outbid and outbid[0]:
-            pings.append(outbid[0])
-            text += f"\n<@{outbid[0]}>, you were outbid (your {outbid[1]:,} {money_name()} are back)."
+            text += f"\n<@{outbid[0]}> was outbid and their {outbid[1]:,} {money_name()} have been refunded."  # named, not pinged
     elif result["kind"] == "cancelled":
         text = f"↩️ <@{seller}> withdrew {club_text} from the auction."
     else:
@@ -12200,10 +12277,19 @@ class AuctionGroup(commands.GroupCog, name=AUCTION_GROUP):
         if current:
             rows = rows.filter(club__name__icontains=current)
         choices = []
+        if not with_bids:
+            # the weekly bot auction you're winning: you can take your bid back
+            mine = Auction.objects.select_related("club").filter(is_bot=True, status=Auction.ACTIVE, bidder=player)
+            if current:
+                mine = mine.filter(club__name__icontains=current)
+            async for a in mine:
+                choices.append(
+                    app_commands.Choice(name=f"#{a.id} Weekly bot auction: take back your bid of {a.bid:,} ({a.club.name})"[:100], value=str(a.id))
+                )
         async for a in rows.order_by("id")[:25]:
             now = f"highest bid {a.bid:,}" if a.bid_count else "no bids"
             choices.append(app_commands.Choice(name=f"#{a.id} {a.club.name} ({tier_label(a.tier)}) - {now}"[:100], value=str(a.id)))
-        return choices
+        return choices[:25]
 
     @app_commands.command(name="accept")
     @app_commands.describe(auction="Which of your auctions to end now")
@@ -12237,15 +12323,35 @@ class AuctionGroup(commands.GroupCog, name=AUCTION_GROUP):
         return await self.own_auction_choices(interaction, current, True)
 
     @app_commands.command(name="cancel")
-    @app_commands.describe(auction="Which of your auctions to take back")
+    @app_commands.describe(auction="Your auction to take back, or the weekly bot auction you want your bid back from")
     async def cancel(self, interaction: discord.Interaction, auction: str):
-        """Take your club back from an auction nobody has bid on yet (the 100 coin fee isn't refunded)."""
+        """Take your club back (before any bid), or take back your bid on the weekly bot auction."""
         try:
             auction_id = int(auction)
         except ValueError:
             await interaction.response.send_message("Please pick one of your auctions from the list.", ephemeral=True)
             return
         found = await load_auction(auction_id)
+        if found is not None and found.is_bot and found.status == Auction.ACTIVE:
+            if not found.bidder_id or found.bidder.discord_id != interaction.user.id:
+                await interaction.response.send_message("You aren't the highest bidder on the weekly bot auction, so there's no bid of yours to take back.", ephemeral=True)
+                return
+
+            async def do_withdraw(button_interaction: discord.Interaction):
+                error, info = await withdraw_bid(interaction.user.id, auction_id)
+                if error:
+                    await button_interaction.edit_original_response(content=error)
+                    return
+                await button_interaction.edit_original_response(content=f"↩️ Your bid is taken back and your **{info['amount']:,}** {money_name()} have been refunded.")
+                await announce_withdrawal(interaction.client, info)
+
+            await interaction.response.send_message(
+                f"Take back your bid of **{found.bid:,}** {money_name()} on {auction_label(found.club, found.tier)}? "
+                f"You'll get your coins back and the auction goes back to {found.start_price:,} with no bids. You can bid again later.",
+                view=AuctionConfirmView(interaction.user.id, do_withdraw, "Take it back"),
+                ephemeral=True,
+            )
+            return
         if found is None or found.status != Auction.ACTIVE or not found.seller_id or found.seller.discord_id != interaction.user.id:
             await interaction.response.send_message("That isn't one of your running auctions.", ephemeral=True)
             return
