@@ -429,21 +429,24 @@ HARDPUZZLE_GENERIC = {  # words that never count as a guess on their own (they a
 
 # Lottery (/club lottery): pick a box, one of them holds a random club.
 LOTTERY_KEY = "catchcoins_lottery"  # saved per player: {"day": UK date, "plain": plays today, "gold": gold plays today, "free": free plays today}
-LOTTERY_PRICE = 90  # coins for one play of the normal lottery (a Lottery ticket pays for a play too)
+LOTTERY_PRICE = 75  # coins for one play of the normal lottery (a Lottery ticket pays for a play too)
 LOTTERY_BOXES = 3  # boxes in the normal lottery: 1 club, the rest empty
 LOTTERY_DAILY = 10  # normal lottery plays a day (coins and tickets together)
 LOTTERY_FREE_DAILY = 1  # free normal plays a day for everyone (they don't count towards LOTTERY_DAILY)
-GOLD_TICKET_PRICE = 200  # price of a Gold lottery ticket in /club shop
+GOLD_TICKET_PRICE = 250  # price of a Gold lottery ticket in /club shop
 GOLD_BOXES = 5  # boxes in the gold lottery: every box has a club and one of them is always shiny (or better)
 GOLD_DAILY = 5  # gold lottery plays a day
 
 QUESTS_KEY = "catchcoins_quests"
 QUEST_REWARDS = {"easy": 100, "medium": 250, "hard": 500}  # coins per finished quest
+AUCTION_SELL_QUEST_PRICE = 1000  # the "sell a club for ..." quest
 QUEST_BONUS = 1000  # extra coins for finishing all of a week's quests
-QUEST_COUNTS = (("easy", 2), ("medium", 2), ("hard", 2))  # quests each player gets every week
+QUEST_BONUS_ITEMS = (("shiny_pack", 1), ("legacy_pack", 1))  # ...plus these stored items
+QUEST_COUNTS = (("easy", 4), ("medium", 3), ("hard", 3))  # quests each player gets every week
 DAILY_QUESTS_KEY = "catchcoins_daily_quests"  # saved per player: {"day": UK date, "quests": [...], "bonus": bool}
-DAILY_QUEST_COUNTS = (("easy", 2), ("medium", 1))  # quests each player gets every day (same coins per quest as the weekly ones)
+DAILY_QUEST_COUNTS = (("easy", 3), ("medium", 2))  # quests each player gets every day (same coins per quest as the weekly ones)
 DAILY_QUEST_BONUS = 250  # extra coins for finishing all of a day's quests
+DAILY_QUEST_BONUS_ITEMS = (("club_pack", 1),)  # ...plus these stored items
 QUEST_REROLL_PRICE = 500  # price of a reroll token in /club shop
 QUEST_REROLL_LIMIT = 2  # rerolls a player can use per week
 QUEST_SPEED = {"easy": 10, "medium": 7, "hard": 5}  # seconds for the "catch a club fast" quests (the quest ids speed5/4/3 are old names, kept so saved quests still work)
@@ -490,7 +493,7 @@ SHOP_ITEMS = {
         "name": "Quest reroll",
         "emoji": "🔄",
         "price": QUEST_REROLL_PRICE,
-        "info": f"swap one unfinished weekly quest in /club quests-weekly (max {QUEST_REROLL_LIMIT} a week)",
+        "info": f"swap one unfinished weekly quest in /quests weekly (max {QUEST_REROLL_LIMIT} a week)",
     },
     "streak_revive": {
         "name": "Streak revive token",
@@ -531,6 +534,40 @@ SHOP_ITEMS = {
             "Lucky club in /penalty freeplay: 1 in 30 per goal (instead of 1 in 50)",
         ],
     },
+    "redcard_run": {
+        "name": "Red Card Run",
+        "emoji": "🟥",
+        "price": 50,
+        "info": "Start a normal Red Card Run right now, no cooldown wait (max 5 a day)",
+        "run_mode": "normal",
+        "limit_day": 5,
+    },
+    "redcard_extreme": {
+        "name": "Extreme extra try",
+        "emoji": "🔥",
+        "price": 200,
+        "info": "Start an extra EXTREME Red Card Run right now (max 1 a day)",
+        "run_mode": "extreme",
+        "limit_day": 1,
+    },
+    "rc_ticket": {
+        "name": "Red Card Run ticket",
+        "emoji": "🟥",
+        "price": 0,
+        "info": "Starts a normal Red Card Run, no cooldown wait",
+        "unavailable": True,
+        "noshop": True,
+        "run_mode": "normal",
+    },
+    "rc_extreme_ticket": {
+        "name": "Extreme run ticket",
+        "emoji": "🔥",
+        "price": 0,
+        "info": "Starts an EXTREME Red Card Run, on top of your daily one",
+        "unavailable": True,
+        "noshop": True,
+        "run_mode": "extreme",
+    },
     "spotlight_token": {
         "name": "Spotlight club token",
         "emoji": "🌟",
@@ -540,9 +577,10 @@ SHOP_ITEMS = {
     },
 }
 
-SPOTLIGHT_MAX = min(SPOTLIGHT_MAX, 25 - len(SHOP_ITEMS))  # the shop menu holds 25 choices; every other item takes one
+SPOTLIGHT_MAX = min(SPOTLIGHT_MAX, 25 - len([item for item in SHOP_ITEMS.values() if not item.get("noshop")]))  # the shop menu holds 25 choices; every other item takes one
 
 CLUB_GROUP = "club"  # the /club command group
+QUESTS_GROUP = "quests"  # the /quests command group (weekly and daily quests)
 GUESS_COMMAND = "guesstheclub"
 
 
@@ -2408,7 +2446,7 @@ async def frame_lock_reason(player: Player, key: str) -> str | None:
             need = f"own {'an' if tier == 'eclipse' else 'a'} {TIER_NAME[tier]} {TIER_EMOJI[tier]} club"
         return None if unlocked else need
     if key == "questmaster":
-        return None if stats.get("quest_master") else f"finish all of a week's quests in /{CLUB_GROUP} quests-weekly"
+        return None if stats.get("quest_master") else f"finish all of a week's quests in /{QUESTS_GROUP} weekly"
     if key == "hotstreak":
         best = extra.get(ENDLESS_BEST_KEY, 0)
         if isinstance(best, int) and best >= FRAME_HOT_STREAK:
@@ -2868,7 +2906,11 @@ def _build_quest_pool():
     _quest("winlong1", "easy", "longwin", "Win a long game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
     _quest("puzzle1", "easy", "puzzle", "Win a puzzle with /club puzzle", 1, _event("puzzle", lambda e, q: e["win"]))
     _quest("scout1", "easy", "scout", "Finish a scouting mission with /club scout or /club scout-gold", 1, _event("scout"))
-    _quest("redcard1", "easy", "redcard", "Cash out a Red Card Run with /redcard run or /redcard run-extreme", 1, _event("redcard"))
+    _quest("redcardplay1", "easy", "redcard", "Play a Red Card Run with /redcard run or /redcard run-extreme (a red card counts too)", 1, _event("redcard_play"))
+    # The old cash-out quest: no longer handed out (replaced by the play quest), but kept so quests players already have still work.
+    _quest("redcard1", "easy", "redcard", "Cash out a Red Card Run with /redcard run or /redcard run-extreme", 1, _event("redcard"), hidden=True)
+    _quest("auctionbid1", "easy", "auctionbid", "Place a bid on an auction with /auction bid", 1, _event("auction_bid"))
+    _quest("blur3", "easy", "blur", "Win {target} rounds of /guesstheclubblur", 3, _event("catch", lambda e, q: bool(e.get("blur"))))
     _quest("auctionlist1", "easy", "auction", "List a club for auction with /auction sell", 1, _event("auction_list"))
     _quest("qmplay1", "easy", "qmplay", "Play a quick match with /club quickmatch (any mode, a draw or a loss counts too)", 1, _event("quickmatch"))
     _quest("qmwin1", "easy", "qmwin", "Win a quick match with /club quickmatch (any mode)", 1, _event("quickmatch", lambda e, q: e["win"]))
@@ -2941,12 +2983,17 @@ def _build_quest_pool():
     _quest("gkwin3", "medium", "keeperwin", "Win {target} games of /penalty goalkeeper", 3, _keeper_win)
     _quest("scoutgold1", "medium", "goldscout", "Finish a gold scouting mission with /club scout-gold", 1, _event("scout", lambda e, q: e["gold"]))
     _quest("scout3", "medium", "scoutmany", "Finish {target} scouting missions (normal or gold)", 3, _event("scout"))
+    _quest("auctionwin1", "medium", "auctionwin", "Win an auction with /auction", 1, _event("auction_won"))
+    _quest("redcardcash3", "medium", "redcardmany", "Cash out {target} Red Card Runs (any mode)", 3, _event("redcard"))
+    _quest("blur5", "medium", "blur", "Win {target} rounds of /guesstheclubblur", 5, _event("catch", lambda e, q: bool(e.get("blur"))))
     _quest("redcardx1", "medium", "redcardx", "Cash out a Red Card Run with /redcard run-extreme", 1, _event("redcard", lambda e, q: e["extreme"]))
     _quest("qmwin3", "medium", "qmwinmany", "Win {target} quick matches (any mode, draws don't count)", 3, _event("quickmatch", lambda e, q: e["win"]))
     _quest("hardpuzzle1", "medium", "hardpuzzle", "Win a hard puzzle with /club puzzle-hard", 1, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
     _quest("buyticket5", "medium", "lottery", "Buy {target} lottery tickets", 5, _event("buy_ticket", lambda e, q: not e["gold"], amount=lambda e, q: e["n"]))
 
     # ---- hard
+    _quest("auctionsell1000", "hard", "auctionsell", f"Sell a club for {AUCTION_SELL_QUEST_PRICE:,}+ coins with /auction sell", 1, _event("auction_sold", lambda e, q: e["price"] >= AUCTION_SELL_QUEST_PRICE))
+    _quest("scoutgoldwin1", "hard", "goldscoutwin", "Complete a successful gold scouting mission with /club scout-gold", 1, _event("scout", lambda e, q: e["gold"] and e["success"]))
     _quest("rankup_prismatic", "hard", "rankup", "Rank up a club to prismatic", 1, _event("rankup", lambda e, q: e["tier"] == "prismatic"))
     _quest("cosmic1", "hard", "cosmic", "Catch a cosmic club", 1, _event("catch", lambda e, q: e["tier"] == "cosmic"), luck=True)
     _quest("daily6", "hard", "daily", "Claim /earn-coins daily {target} times", 6, _event("daily"))
@@ -3055,10 +3102,11 @@ def family_group(club) -> str | None:
     return None
 
 
-def catch_event(club: Club, tier: str, is_new: bool, hard: bool, seconds: float | None) -> dict:
+def catch_event(club: Club, tier: str, is_new: bool, hard: bool, seconds: float | None, blur: bool = False) -> dict:
     return {
         "kind": "catch",
         "hard": hard,
+        "blur": blur,
         "tier": tier,
         "legacy": bool(club.is_legacy),
         "featured": bool(club.featured),
@@ -3124,7 +3172,7 @@ def make_quest_entry(qid: str) -> dict:
 
 
 def choose_quests(rng: random.Random, allowed: set[str], counts=QUEST_COUNTS) -> list[str]:
-    """Pick a set of quests (a week's: 2 easy, 2 medium, 2 hard). No two share a group, and at most one is luck based."""
+    """Pick a set of quests (a week's: 4 easy, 3 medium, 3 hard). No two share a group, and at most one is luck based."""
     chosen: list[str] = []
     groups: set[str] = set()
     luck = False
@@ -3365,7 +3413,7 @@ def quest_popup_embeds(finished: list, done: int, total: int, quest_master: bool
         )
         embed.add_field(
             name=f"{q['tier'].title()} reward",
-            value=f"**{coins_text(QUEST_REWARDS.get(q['tier'], 0))}**\nPress **Claim rewards** in /{CLUB_GROUP} quests-weekly",
+            value=f"**{coins_text(QUEST_REWARDS.get(q['tier'], 0))}**\nPress **Claim rewards** in /{QUESTS_GROUP} weekly",
             inline=False,
         )
         embed.set_footer(text=f"{done} of {total} quests finished this week")
@@ -3376,7 +3424,7 @@ def quest_popup_embeds(finished: list, done: int, total: int, quest_master: bool
             description="You finished **every** quest this week. Amazing work!",
             color=GOLD,
         )
-        embed.add_field(name="Bonus reward", value=f"**{coins_text(QUEST_BONUS)}** when you claim everything", inline=False)
+        embed.add_field(name="Bonus reward", value=f"**{bonus_text(QUEST_BONUS, QUEST_BONUS_ITEMS)}** when you claim everything", inline=False)
         if not quest_master:
             embed.add_field(name="Quest Master frame", value="Claim them all to unlock it!", inline=False)
         embed.set_footer(text=f"{done} of {total} quests finished this week")
@@ -3395,7 +3443,7 @@ def daily_popup_embeds(finished: list, done: int, total: int) -> list[discord.Em
         )
         embed.add_field(
             name=f"{q['tier'].title()} reward",
-            value=f"**{coins_text(QUEST_REWARDS.get(q['tier'], 0))}**\nPress **Claim rewards** in /{CLUB_GROUP} quests-daily",
+            value=f"**{coins_text(QUEST_REWARDS.get(q['tier'], 0))}**\nPress **Claim rewards** in /{QUESTS_GROUP} daily",
             inline=False,
         )
         embed.set_footer(text=f"{done} of {total} daily quests finished today")
@@ -3406,7 +3454,7 @@ def daily_popup_embeds(finished: list, done: int, total: int) -> list[discord.Em
             description="You finished **every** daily quest today. Nice one!",
             color=GOLD,
         )
-        embed.add_field(name="Bonus reward", value=f"**{coins_text(DAILY_QUEST_BONUS)}** when you claim everything", inline=False)
+        embed.add_field(name="Bonus reward", value=f"**{bonus_text(DAILY_QUEST_BONUS, DAILY_QUEST_BONUS_ITEMS)}** when you claim everything", inline=False)
         embeds.append(embed)
     return embeds
 
@@ -3758,6 +3806,27 @@ def inventory_line(extra_data) -> str:
     return "🎒 Inventory: " + ", ".join(parts) if parts else ""
 
 
+def items_text(items) -> str:
+    """'1x 💎 Shiny pack and 1x ⭐ Legacy pack'."""
+    parts = [f"{amount}x {SHOP_ITEMS[key]['emoji']} {SHOP_ITEMS[key]['name']}" for key, amount in items]
+    return " and ".join(parts)
+
+
+def bonus_text(coins: int, items) -> str:
+    """'1,000 coins + 1x 💎 Shiny pack + 1x ⭐ Legacy pack'."""
+    return " + ".join([coins_text(coins)] + [f"{amount}x {SHOP_ITEMS[key]['emoji']} {SHOP_ITEMS[key]['name']}" for key, amount in items])
+
+
+def add_items_in_memory(player: Player, items):
+    """Put stored items into a player's inventory without saving (the caller saves right after, inside the same lock)."""
+    data = dict(player.extra_data or {})
+    inventory = get_inventory(data)
+    for key, amount in items:
+        inventory[key] = inventory.get(key, 0) + amount
+    data[INVENTORY_KEY] = inventory
+    player.extra_data = data
+
+
 async def claim_quests(user_id: int):
     """Claim the finished quests. Returns (message, frame keys unlocked just now, extra data for drawing the pop-up)."""
     unlocked: list[str] = []
@@ -3782,6 +3851,7 @@ async def claim_quests(user_id: int):
             return "You have no finished quests to claim yet.", [], None
         first_clear = False
         if bonus:
+            add_items_in_memory(player, QUEST_BONUS_ITEMS)  # saved together with the quests just below
             raw = (player.extra_data or {}).get(QSTATS_KEY)
             stats = dict(raw) if isinstance(raw, dict) else {}
             if not stats.get("quest_master"):
@@ -3799,6 +3869,7 @@ async def claim_quests(user_id: int):
     text = f"You claimed {coins_text(total)} for {done} finished quest{'s' if done != 1 else ''}!"
     if bonus:
         text += f"\n🎉 That includes the {coins_text(QUEST_BONUS)} bonus for finishing all of this week's quests!"
+        text += f"\n🎁 You also got {items_text(QUEST_BONUS_ITEMS)} - they're in your inventory (/{CLUB_GROUP} inventory)."
     if first_clear:
         text += f"\n🖼️ You unlocked the **Quest Master** frame! Wear it with /{CLUB_GROUP} frame."
     return text, unlocked, dict(player.extra_data or {})
@@ -3825,12 +3896,15 @@ async def claim_daily_quests(user_id: int) -> str:
             if created:
                 await save_daily(player, state)
             return "You have no finished daily quests to claim yet."
+        if bonus:
+            add_items_in_memory(player, DAILY_QUEST_BONUS_ITEMS)
         await save_daily(player, state)
         if settings.currency_name and total:
             await player.add_money(total)
     text = f"You claimed {coins_text(total)} for {done} finished daily quest{'s' if done != 1 else ''}!"
     if bonus:
         text += f"\n🎉 That includes the {coins_text(DAILY_QUEST_BONUS)} bonus for finishing all of today's quests!"
+        text += f"\n🎁 You also got {items_text(DAILY_QUEST_BONUS_ITEMS)} - it's in your inventory (/{CLUB_GROUP} inventory)."
     return text
 
 
@@ -4294,7 +4368,7 @@ async def give_pass_reward(player: Player, stats: dict, tier) -> dict:
         quantity = max(1, int(tier.item_quantity or 1))
         data = dict(player.extra_data or {})
         inventory = get_inventory(data)
-        if spec is None or spec.get("limit_week") or spec.get("spotlight") or spec.get("instant"):
+        if spec is None or spec.get("limit_week") or spec.get("limit_day") or spec.get("spotlight") or spec.get("instant"):
             result["note"] = "That item isn't available."
         elif spec.get("once") and inventory.get(tier.item):
             result["note"] = f"You already own the {spec['name']}."
@@ -4413,7 +4487,7 @@ async def reward_message(item: dict, theme: dict, old: bool):
         if tier.reward_type == "frame":
             text += f"\nWear it with /{CLUB_GROUP} frame."
         elif tier.reward_type == "item":
-            where = "lottery" if tier.item in ("lottery_ticket", "gold_ticket") else "shop"
+            where = "lottery" if tier.item in ("lottery_ticket", "gold_ticket") else "inventory" if tier.item in RC_TICKET_KEYS.values() else "shop"
             text += f"\nIt's in your inventory. Use it from /{CLUB_GROUP} {where}."
     else:
         text = f"{name}\n{result['note'] or 'This reward could not be given.'}"
@@ -4825,7 +4899,7 @@ class AnswerModal(discord.ui.Modal, title="Which club is this?"):
             await quiz.close(quiz.embed)
             await fire_quest(
                 user.id,
-                catch_event(quiz.club, quiz.tier, is_new, quiz.hard, answer_seconds(interaction, quiz.message)),
+                catch_event(quiz.club, quiz.tier, is_new, quiz.hard, answer_seconds(interaction, quiz.message), blur=isinstance(quiz, BlurQuizView)),
                 interaction,
             )
         else:
@@ -5682,6 +5756,8 @@ def build_shop_catalog(rows: dict, now: datetime | None = None) -> dict[str, dic
     now = now or timezone.now()
     entries = []
     for index, (key, base) in enumerate(SHOP_ITEMS.items()):
+        if base.get("noshop"):  # stored tickets are never sold
+            continue
         item = dict(base)
         position = (index + 1) * 10
         row = rows.get(key)
@@ -5695,6 +5771,10 @@ def build_shop_catalog(rows: dict, now: datetime | None = None) -> dict[str, dic
             if row.get("name"):
                 item["name"] = row["name"]
             limit = row.get("limit")
+            if limit is not None and key in RC_SHOP_KEYS.values():
+                default = RC_SHOP_LIMITS["normal" if key == "redcard_run" else "extreme"]
+                item["info"] = item["info"].replace(f"max {default} a day", f"max {int(limit)} a day")
+                item["limit_day"] = int(limit)
             if limit is not None and key in ("family_fragment", "quest_reroll"):
                 default = FRAGMENT_SHOP_LIMIT if key == "family_fragment" else QUEST_REROLL_LIMIT
                 item["info"] = item["info"].replace(f"max {default} a week", f"max {int(limit)} a week")
@@ -5738,7 +5818,8 @@ class ShopView(discord.ui.View):
         self.boost_until = xp_boost_end(extra_data)
         self.selected = "club_pack"
         self.origin: discord.Interaction | None = None
-        self.items = dict(catalog if catalog is not None else SHOP_ITEMS)
+        self.items = dict(catalog if catalog is not None else {k: v for k, v in SHOP_ITEMS.items() if not v.get("noshop")})
+        self.run_left = {mode: rc_buys_left(extra_data, mode) for mode in RC_SHOP_KEYS}
         if self.selected not in self.items:
             self.selected = next(iter(self.items), "club_pack")
         for spot in (spotlights or [])[:SPOTLIGHT_MAX]:
@@ -5796,6 +5877,11 @@ class ShopView(discord.ui.View):
                 have = self.inventory.get(self.selected, 0) >= item["hold_max"]
                 button.disabled = qty != 1 or have or self.money < item["price"]
                 button.label = ("✅ You have one" if have else f"Buy ({item['price']})") if qty == 1 else f"Buy x{qty}"
+            elif item.get("run_mode"):  # a Red Card Run: starts at once, one at a time, a few a day, never while one is open
+                left = self.run_left.get(item["run_mode"], 0)
+                busy = self.user_id in RC_ACTIVE
+                button.disabled = qty != 1 or left <= 0 or busy or self.money < item["price"]
+                button.label = ("Sold out today" if left <= 0 else "Run in progress" if busy else f"Buy ({item['price']})") if qty == 1 else f"Buy x{qty}"
             elif item.get("limit_week"):  # one at a time, and only a few every week
                 left = self.fragment_left
                 button.disabled = qty != 1 or left <= 0 or self.money < item["price"]
@@ -5841,6 +5927,8 @@ class ShopView(discord.ui.View):
                 owned = " ✅ **You have one**"
             if item.get("limit_week"):
                 owned = f" ({self.fragment_left}/{item['limit_week']} left this week)"
+            if item.get("limit_day"):
+                owned = f" ({self.run_left.get(item['run_mode'], 0)}/{item['limit_day']} left today)"
             line = f"{pointer}{item['emoji']} **{item['name']}**: {shop_price_text(item)}{owned}\n{item['info']}"
             if key == self.selected and item.get("details"):
                 line += "\n" + "\n".join(f"• {detail}" for detail in item["details"])
@@ -6057,6 +6145,68 @@ class ShopView(discord.ui.View):
         await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename=filename))
         await fire_quest(self.user_id, {"kind": "pack_open"}, interaction)  # so frames that need clubs are checked
 
+    async def buy_run(self, interaction: discord.Interaction, qty: int):
+        """A Red Card Run from the shop: the run starts at once (not stored), a few a day. It leaves the free cooldown alone."""
+        key = self.selected
+        item = self.items[key]
+        mode = item["run_mode"]
+        cost = item["price"]
+        if qty != 1:
+            await interaction.response.send_message(f"You can only buy one {item['name']} at a time.", ephemeral=True)
+            return
+        error, cfg, prizes = await rc_check(self.user_id, mode)  # nothing is charged if the run can't start
+        if error:
+            await interaction.response.send_message(error, ephemeral=True)
+            return
+        async with user_lock(self.user_id):
+            player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            if rc_buys_left(player.extra_data, mode) <= 0:
+                error = f"You've already bought {rc_shop_limit(mode)} of these today. It resets at midnight UK time."
+            else:
+                try:
+                    await player.remove_money(cost)
+                except ValueError:
+                    error = f"That costs {cost} {settings.currency_name}, and you have {player.money}."
+                else:
+                    try:
+                        rc_set_buys(player, mode, 1)
+                        await player.asave(update_fields=["extra_data"])
+                    except Exception:
+                        log.exception("Could not count a bought Red Card Run")
+                        await player.add_money(cost)
+                        error = "Something went wrong, so you were refunded."
+            self.money = player.money
+            self.inventory = get_inventory(player.extra_data)
+            self.run_left = {m: rc_buys_left(player.extra_data, m) for m in RC_SHOP_KEYS}
+        if error:
+            RC_ACTIVE.discard(self.user_id)
+            self.sync()
+            await interaction.response.edit_message(**await self.payload())
+            await interaction.followup.send(error, ephemeral=True)
+            return
+        self.sync()
+        await interaction.response.edit_message(**await self.payload())
+        ok = await rc_launch(
+            interaction, mode, cfg, prizes, free=False, tell=False,
+            intro=f"🟥 {interaction.user.mention} bought a **{item['name']}** for {cost} {settings.currency_name}!",
+        )
+        if not ok:  # give the money and the daily try back
+            async with user_lock(self.user_id):
+                player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+                await player.add_money(cost)
+                rc_set_buys(player, mode, -1)
+                await player.asave(update_fields=["extra_data"])
+                self.money = player.money
+                self.run_left = {m: rc_buys_left(player.extra_data, m) for m in RC_SHOP_KEYS}
+            self.sync()
+            try:
+                await interaction.edit_original_response(**await self.payload())
+            except discord.HTTPException:
+                pass
+            await interaction.followup.send("Something went wrong starting your run, so you were refunded.", ephemeral=True)
+            return
+        await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost}, interaction)
+
     async def buy_fragment(self, interaction: discord.Interaction, qty: int):
         """The League fragment: gives a random new logo fragment right away, a few a week."""
         item = self.items["family_fragment"]
@@ -6136,6 +6286,9 @@ class ShopView(discord.ui.View):
             return
         if item.get("spotlight"):
             await self.buy_spotlight(interaction, qty)
+            return
+        if item.get("run_mode"):
+            await self.buy_run(interaction, qty)
             return
         if item.get("instant"):
             await self.buy_boost(interaction, qty)
@@ -6270,7 +6423,7 @@ class RerollView(discord.ui.View):
 
 
 class QuestView(discord.ui.View):
-    """/club quests-weekly: this week's quests with a Claim button and a Reroll button."""
+    """/quests weekly: this week's quests with a Claim button and a Reroll button."""
 
     def __init__(self, user_id: int, state: dict, tokens: int):
         super().__init__(timeout=300)
@@ -6302,7 +6455,7 @@ class QuestView(discord.ui.View):
                 line += " • 🎁 Ready to claim!"
             blocks.append(f"{QUEST_TIER_EMOJI.get(q['tier'], '▫️')} **{quest_title(q)}**\n{line}")
         text = "\n\n".join(blocks) if blocks else "No quests yet."
-        bonus = f"🏆 Finish all {len(quests)} for a **{coins_text(QUEST_BONUS)}** bonus"
+        bonus = f"🏆 Finish all {len(quests)} for a **{bonus_text(QUEST_BONUS, QUEST_BONUS_ITEMS)}** bonus"
         if self.state.get("bonus"):
             bonus += " • ✅ Claimed"
         text += f"\n\n{bonus}\n-# New quests <t:{int(reset.timestamp())}:R>"
@@ -6357,7 +6510,7 @@ class QuestView(discord.ui.View):
 
 
 class DailyQuestView(discord.ui.View):
-    """/club quests-daily: today's quests with a Claim button."""
+    """/quests daily: today's quests with a Claim button."""
 
     def __init__(self, user_id: int, state: dict):
         super().__init__(timeout=300)
@@ -6382,12 +6535,12 @@ class DailyQuestView(discord.ui.View):
                 line += " • 🎁 Ready to claim!"
             blocks.append(f"{QUEST_TIER_EMOJI.get(q['tier'], '▫️')} **{quest_title(q)}**\n{line}")
         text = "\n\n".join(blocks) if blocks else "No quests yet."
-        bonus = f"🏆 Finish all {len(quests)} for a **{coins_text(DAILY_QUEST_BONUS)}** bonus"
+        bonus = f"🏆 Finish all {len(quests)} for a **{bonus_text(DAILY_QUEST_BONUS, DAILY_QUEST_BONUS_ITEMS)}** bonus"
         if self.state.get("bonus"):
             bonus += " • ✅ Claimed"
         text += f"\n\n{bonus}\n-# New quests <t:{int(lottery_reset().timestamp())}:R>"
         embed = discord.Embed(title="Daily quests", description=text, color=GOLD)
-        embed.set_footer(text=f"Your bigger quests are in /{CLUB_GROUP} quests-weekly")
+        embed.set_footer(text=f"Your bigger quests are in /{QUESTS_GROUP} weekly")
         return embed
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -8186,7 +8339,7 @@ class LotteryBoxView(discord.ui.View):
             except Exception:
                 log.exception("Could not send the lottery result")
                 await interaction.followup.send(f"{self.user.mention} got {lottery_box_text(club, tier)}!")
-        if self.mode == "coins":  # paying 90 coins is the same as buying a ticket and using it
+        if self.mode == "coins":  # paying 75 coins is the same as buying a ticket and using it
             await fire_quest(self.user.id, {"kind": "buy_ticket", "gold": False, "n": 1}, interaction)
         if picked is not None:
             await fire_quest(self.user.id, {"kind": "pack_open"}, interaction)  # so frames that need clubs are checked
@@ -8326,15 +8479,30 @@ class Scudettini(commands.GroupCog, name="earn-coins"):
 
 GIVE_ITEMS = (
     "club_pack", "legacy_pack", "shiny_pack", "prismatic_pack", "lottery_ticket", "gold_ticket",
-    "quest_reroll", "streak_revive", "spotlight_token", "penalty_pass",
+    "quest_reroll", "streak_revive", "spotlight_token", "penalty_pass", "rc_ticket", "rc_extreme_ticket",
 )  # what /club itemgive can hand out: the stored shop items (never clubs, never spotlight clubs)
 GIVE_MAX = 100  # most items one /club itemgive can give
 INVENTORY_NOTES = {
-    "lottery_ticket": "use it below",
-    "gold_ticket": "use it below",
-    "quest_reroll": f"use it in /{CLUB_GROUP} quests-weekly",
+    "lottery_ticket": "use it with the menu below",
+    "gold_ticket": "use it with the menu below",
+    "rc_ticket": "use it with the menu below",
+    "rc_extreme_ticket": "use it with the menu below",
+    "quest_reroll": f"use it in /{QUESTS_GROUP} weekly",
     "streak_revive": "used automatically when you would lose your streak",
     "spotlight_token": f"use it in /{CLUB_GROUP} shop",
+}
+
+
+USE_ITEMS = ("club_pack", "legacy_pack", "shiny_pack", "prismatic_pack", "lottery_ticket", "gold_ticket", "rc_ticket", "rc_extreme_ticket")  # in the "Use an item" menu
+USE_ITEM_TEXT = {
+    "club_pack": "Open it: you get a random club",
+    "legacy_pack": "Open it: you get a legacy club",
+    "shiny_pack": "Open it: you get a shiny club",
+    "prismatic_pack": "Open it: you get a prismatic club",
+    "lottery_ticket": "Play the normal lottery for free",
+    "gold_ticket": "Play the gold lottery for free",
+    "rc_ticket": "Start a Red Card Run now (no cooldown)",
+    "rc_extreme_ticket": "Start an EXTREME Red Card Run now",
 }
 
 
@@ -8358,7 +8526,7 @@ def inventory_items_embed(extra_data, money: int) -> discord.Embed:
     if settings.currency_name:
         text += f"\n💰 Balance: **{money} {settings.currency_name}**"
     embed = discord.Embed(title="🎒 Your inventory", description=text, color=GOLD)
-    embed.set_footer(text=f"Buy more in /{CLUB_GROUP} shop. Packs you open are shown to everyone.")
+    embed.set_footer(text=f"Buy more in /{CLUB_GROUP} shop. Packs you open and runs you start are shown to everyone.")
     return embed
 
 
@@ -8432,29 +8600,47 @@ class InventoryView(discord.ui.View):
         self.origin: discord.Interaction | None = None
         self.sync()
 
-    def sync(self):
+    def usable_items(self) -> list[tuple[str, int, str]]:
+        """What you can use from here: (item key, how many you have, a note when it can't be used right now). Only items you own."""
         inventory = get_inventory(self.extra_data)
         plain_left, gold_left = lottery_left(self.extra_data)
-        for button, key, name in (
-            (self.open_club, "club_pack", "club"),
-            (self.open_legacy, "legacy_pack", "legacy"),
-            (self.open_shiny, "shiny_pack", "shiny"),
-            (self.open_prismatic, "prismatic_pack", "prismatic"),
-        ):
+        rows = []
+        for key in USE_ITEMS:
             have = inventory.get(key, 0)
-            button.label = f"Open a {name} pack ({have})"
-            button.disabled = have <= 0
-        tickets, golds = inventory.get("lottery_ticket", 0), inventory.get("gold_ticket", 0)
-        self.ticket_button.label = f"Use a ticket ({tickets})"
-        self.ticket_button.disabled = tickets <= 0 or plain_left <= 0
-        self.gold_button.label = f"Use a gold ticket ({golds})"
-        self.gold_button.disabled = golds <= 0 or gold_left <= 0
+            if have <= 0:
+                continue
+            note = ""
+            if key == "lottery_ticket" and plain_left <= 0:
+                note = "No normal lottery plays left today"
+            elif key == "gold_ticket" and gold_left <= 0:
+                note = "No gold lottery plays left today"
+            rows.append((key, have, note))
+        return rows
+
+    def sync(self):
         self.items_button.disabled = self.page == "items"
         self.top_button.disabled = self.page == "top"
         self.clear_items()
         if self.page == "items":
-            for button in (self.open_club, self.open_legacy, self.open_shiny, self.open_prismatic, self.ticket_button, self.gold_button):
-                self.add_item(button)
+            usable = self.usable_items()
+            if usable:
+                self.use_select.disabled = False
+                self.use_select.placeholder = "Use an item"
+                self.use_select.options = [
+                    discord.SelectOption(
+                        label=f"{SHOP_ITEMS[key]['name']} ({have})"[:100],
+                        value=key,
+                        emoji=SHOP_ITEMS[key]["emoji"],
+                        description=(note or USE_ITEM_TEXT.get(key, ""))[:100] or None,
+                    )
+                    for key, have, note in usable
+                ]
+            else:  # nothing to use: a greyed-out menu so you can see why
+                self.use_select.disabled = True
+                self.use_select.placeholder = "Nothing to use yet - buy items in /club shop"
+                self.use_select.options = [discord.SelectOption(label="Nothing to use", value="none")]
+            self.use_select.row = 0
+            self.add_item(self.use_select)
         else:
             self.kind_select.options = [
                 discord.SelectOption(label=name, value=key, emoji=emoji, description=text, default=key == self.top_filter)
@@ -8528,29 +8714,45 @@ class InventoryView(discord.ui.View):
         self.sync()
         await interaction.edit_original_response(embed=await self.make_embed(), view=self)
 
-    @discord.ui.button(label="Open a club pack", emoji="📦", style=discord.ButtonStyle.primary, row=0)
-    async def open_club(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.open_pack(interaction, "club_pack")
+    @discord.ui.select(placeholder="Use an item", options=[discord.SelectOption(label="-", value="none")], row=0)
+    async def use_select(self, interaction: discord.Interaction, select: discord.ui.Select):
+        """One menu for everything you can use: open a pack, play the lottery, start a Red Card Run."""
+        key = select.values[0]
+        if key in STORED_PACKS:
+            await self.open_pack(interaction, key)
+            return
+        inventory = get_inventory(self.extra_data)
+        plain_left, gold_left = lottery_left(self.extra_data)
+        if key not in USE_ITEMS or not inventory.get(key):
+            await self.reload()
+            self.sync()
+            await interaction.response.edit_message(embed=await self.make_embed(), view=self)
+            await interaction.followup.send("You don't have one of those to use.", ephemeral=True)
+            return
+        if key == "lottery_ticket" and plain_left <= 0:
+            await interaction.response.send_message(f"You've used all {LOTTERY_DAILY} normal lottery plays for today. They come back at midnight UK time.", ephemeral=True)
+        elif key == "gold_ticket" and gold_left <= 0:
+            await interaction.response.send_message(f"You've used all {GOLD_DAILY} gold lottery plays for today. They come back at midnight UK time.", ephemeral=True)
+        elif key == "lottery_ticket":
+            await self.use_ticket(interaction, "ticket")
+        elif key == "gold_ticket":
+            await self.use_ticket(interaction, "gold")
+        elif key in RC_TICKET_KEYS.values():
+            mode = SHOP_ITEMS[key]["run_mode"]
 
-    @discord.ui.button(label="Open a legacy pack", emoji="⭐", style=discord.ButtonStyle.primary, row=0)
-    async def open_legacy(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.open_pack(interaction, "legacy_pack")
+            async def refresh():  # show the inventory without the ticket, then the run follows as a new message
+                await self.reload()
+                self.sync()
+                await interaction.response.edit_message(embed=await self.make_embed(), view=self)
 
-    @discord.ui.button(label="Open a shiny pack", emoji="💎", style=discord.ButtonStyle.primary, row=0)
-    async def open_shiny(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.open_pack(interaction, "shiny_pack")
-
-    @discord.ui.button(label="Open a prismatic pack", emoji="🌈", style=discord.ButtonStyle.primary, row=0)
-    async def open_prismatic(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.open_pack(interaction, "prismatic_pack")
-
-    @discord.ui.button(label="Use a ticket", emoji="🎫", style=discord.ButtonStyle.success, row=1)
-    async def ticket_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.use_ticket(interaction, "ticket")
-
-    @discord.ui.button(label="Use a gold ticket", emoji="🥇", style=discord.ButtonStyle.success, row=1)
-    async def gold_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.use_ticket(interaction, "gold")
+            ok = await use_run_ticket(interaction, mode, before_start=refresh)
+            if not ok and interaction.response.is_done():
+                await self.reload()
+                self.sync()
+                try:
+                    await interaction.edit_original_response(embed=await self.make_embed(), view=self)
+                except discord.HTTPException:
+                    pass
 
     @discord.ui.button(label="Items", emoji="🎒", style=discord.ButtonStyle.secondary, row=2)
     async def items_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -8804,7 +9006,7 @@ GOLD_SCOUT_PRICE = 500
 GOLD_SCOUT_FAMILY_CLUBS = 4  # one of them is at least shiny
 GOLD_SCOUT_RANDOM_CLUBS = 1
 GOLD_SCOUT_FAIL_CLUBS = 1  # a failed gold mission still brings one random club (and no coins)
-SCOUT_SUCCESS_CHANCE = 0.6  # for both kinds of mission
+SCOUT_SUCCESS_CHANCE = 0.65  # for both kinds of mission
 SCOUT_CHECK_SECONDS = 60  # how often the bot looks for scouts that have come back
 SCOUT_ANNOUNCE_TRIES = 3  # how often it tries to post a report before leaving it for /club scout
 
@@ -9832,22 +10034,6 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         rows = [club async for club in clubs.order_by("name")[:25]]
         return [app_commands.Choice(name=club.name[:100], value=str(club.id)) for club in rows]
 
-    @app_commands.command(name="quests-weekly")
-    async def quests_weekly(self, interaction: discord.Interaction):
-        """See your weekly quests and claim your rewards."""
-        await interaction.response.defer()
-        state, tokens = await quest_snapshot(interaction.user.id)
-        view = QuestView(interaction.user.id, state, tokens)
-        view.message = await interaction.followup.send(embed=view.make_embed(), view=view, wait=True)
-
-    @app_commands.command(name="quests-daily")
-    async def quests_daily(self, interaction: discord.Interaction):
-        """See today's quests and claim your rewards. New ones every day."""
-        await interaction.response.defer()
-        state = await daily_snapshot(interaction.user.id)
-        view = DailyQuestView(interaction.user.id, state)
-        view.message = await interaction.followup.send(embed=view.make_embed(), view=view, wait=True)
-
     @app_commands.command(name="shop")
     async def shop(self, interaction: discord.Interaction):
         """Buy packs, spotlight clubs, tokens, logo fragments and the Penalty pass, and open your stored packs."""
@@ -10082,12 +10268,12 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
     @app_commands.command(name="scout")
     async def scout(self, interaction: discord.Interaction):
-        """Free: send scouts to a league. Back in 4 hours with coins and clubs (60% success)."""
+        """Free: send scouts to a league. Back in 4 hours with coins and clubs (65% success)."""
         await scout_command(interaction, False)
 
     @app_commands.command(name="scout-gold")
     async def scout_gold(self, interaction: discord.Interaction):
-        """500 coins: send gold scouts for 5 clubs, one shiny or better (60% success). Back in 12 hours."""
+        """500 coins: send gold scouts for 5 clubs, one shiny or better (65% success). Back in 12 hours."""
         await scout_command(interaction, True)
 
     @app_commands.command(name="quickmatch")
@@ -11762,6 +11948,8 @@ async def announce_result(bot, auction, result: dict, full_price: bool = False, 
             result["winner"],
             {"kind": "auction_won", "tier": auction.tier, "xp": club_xp(bool(club.is_legacy), auction.tier)},
         )
+        if seller:
+            await fire_quest(seller, {"kind": "auction_sold", "price": int(result["price"])})
 
 
 async def bid_flow(interaction: discord.Interaction, auction_id: int, amount: int):
@@ -11776,6 +11964,7 @@ async def bid_flow(interaction: discord.Interaction, auction_id: int, amount: in
     else:
         await interaction.followup.send(f"✅ You're the highest bidder with **{amount:,}** {money_name()}. They're held until you're outbid or the auction ends.", ephemeral=True)
     await announce_bid(interaction.client, info)
+    await fire_quest(interaction.user.id, {"kind": "auction_bid", "amount": amount}, interaction)
 
 
 async def finish_auction(bot, auction_id: int, how: str, by_user_id: int | None = None):
@@ -12506,7 +12695,7 @@ def rc_prize_usable(prize) -> bool:
         return True  # whether there are clubs to pick is checked in load_redcard_prizes
     if prize.reward_type == "item":
         spec = SHOP_ITEMS.get(prize.item)
-        return spec is not None and not (spec.get("limit_week") or spec.get("spotlight") or spec.get("instant"))
+        return spec is not None and not (spec.get("limit_week") or spec.get("limit_day") or spec.get("spotlight") or spec.get("instant"))
     return False
 
 
@@ -12827,10 +13016,11 @@ def build_redcard_image(board: list, flipped, theme: dict, images: dict, mode: s
 class RedCardRunView(discord.ui.View):
     """One Red Card Run: ten numbered buttons, a Cash out button, and the board drawn above them. Only the player who started it can press."""
 
-    def __init__(self, user_id: int, mode: str, board: list, images: dict, theme: dict, cfg):
+    def __init__(self, user_id: int, mode: str, board: list, images: dict, theme: dict, cfg, free: bool = True):
         super().__init__(timeout=RC_IDLE_SECONDS)
         self.user_id = user_id
         self.mode = mode
+        self.free = free  # a run from the shop or from a ticket never touches the free cooldown
         self.board = board
         self.images = images
         self.theme = theme
@@ -12957,7 +13147,8 @@ class RedCardRunView(discord.ui.View):
             final = {"title": f"🟩 {RC_TITLES[self.mode]} - cashed out", "text": text, "color": GREEN, "status": "Cashed out",
                      "footer": f"{len(won)} prize{'s' if len(won) != 1 else ''} won" + (f" - {leftover} safe card{'s' if leftover != 1 else ''} left behind" if leftover > 0 else "")}
         RC_ACTIVE.discard(self.user_id)
-        await rc_end_cooldown(self.user_id, self.mode)
+        if self.free:
+            await rc_end_cooldown(self.user_id, self.mode)
         try:
             embed, file = await self.render(final)
             if interaction is not None:
@@ -12982,7 +13173,8 @@ class RedCardRunView(discord.ui.View):
                 return
             self.finished = True
             RC_ACTIVE.discard(self.user_id)
-            await rc_end_cooldown(self.user_id, self.mode)
+            if self.free:
+                await rc_end_cooldown(self.user_id, self.mode)
             self.sync_buttons(over=True)
             try:
                 final = {"title": f"🟥 {RC_TITLES[self.mode]} - ended", "text": "You didn't turn over any card, so the run ended with nothing won.", "color": ORANGE, "status": "Run ended"}
@@ -12993,42 +13185,165 @@ class RedCardRunView(discord.ui.View):
                 log.warning("Could not show the end of an idle Red Card Run", exc_info=True)
 
 
-async def start_redcard(interaction: discord.Interaction, mode: str):
-    """/redcard run and /redcard run-extreme."""
-    user_id = interaction.user.id
+RC_BUYS_KEY = "catchcoins_rc_buys"  # per player: {"day": UK date, "normal": runs bought that day, "extreme": ...}
+RC_SHOP_LIMITS = {"normal": 5, "extreme": 1}  # most Red Card Runs a player can buy from /club shop per UK day
+RC_SHOP_KEYS = {"normal": "redcard_run", "extreme": "redcard_extreme"}  # the shop items
+RC_TICKET_KEYS = {"normal": "rc_ticket", "extreme": "rc_extreme_ticket"}  # the stored tickets
+
+
+def rc_shop_limit(mode: str) -> int:
+    return shop_limit(RC_SHOP_KEYS[mode], RC_SHOP_LIMITS[mode])
+
+
+def rc_buys_today(extra_data, mode: str) -> int:
+    raw = (extra_data or {}).get(RC_BUYS_KEY)
+    if isinstance(raw, dict) and raw.get("day") == uk_today():
+        try:
+            return max(0, int(raw.get(mode, 0) or 0))
+        except (TypeError, ValueError):
+            return 0
+    return 0
+
+
+def rc_buys_left(extra_data, mode: str) -> int:
+    return max(0, rc_shop_limit(mode) - rc_buys_today(extra_data, mode))
+
+
+def rc_set_buys(player: Player, mode: str, change: int):
+    """Add (or take back) one bought run in today's count. The caller saves."""
+    today = uk_today()
+    raw = (player.extra_data or {}).get(RC_BUYS_KEY)
+    record = dict(raw) if isinstance(raw, dict) and raw.get("day") == today else {"day": today}
+    record[mode] = max(0, int(record.get(mode, 0) or 0) + change)
+    player.extra_data = {**(player.extra_data or {}), RC_BUYS_KEY: record}
+
+
+async def rc_check(user_id: int, mode: str):
+    """Everything that has to be true before a run can start (nothing is charged and no cooldown is used here).
+
+    Returns (error text or None, settings, prizes). On success the player is marked as having a run open (RC_ACTIVE):
+    the caller must then start the run with rc_launch, or call RC_ACTIVE.discard(user_id).
+    """
     try:
         cfg = await load_redcard_settings()
     except Exception:
         log.exception("Could not load the Red Card Run settings")
-        await interaction.response.send_message("Something went wrong. Try again in a moment.", ephemeral=True)
-        return
+        return "Something went wrong. Try again in a moment.", None, []
     if not cfg.enabled:
-        await interaction.response.send_message("Red Card Run is switched off right now.", ephemeral=True)
-        return
+        return "Red Card Run is switched off right now.", cfg, []
     if user_id in RC_ACTIVE:
-        await interaction.response.send_message("You already have a Red Card Run going - finish it first!", ephemeral=True)
-        return
+        return "You already have a Red Card Run going - finish it first!", cfg, []
     prizes = await load_redcard_prizes(mode)
     if not prizes:
-        await interaction.response.send_message("This run has no prizes yet. An admin needs to add some in the admin panel (Red card prizes).", ephemeral=True)
-        return
+        return "This run has no prizes yet. An admin needs to add some in the admin panel (Red card prizes).", cfg, []
     RC_ACTIVE.add(user_id)
+    return None, cfg, prizes
+
+
+class RunTicketView(discord.ui.View):
+    """Under the "your next run is ready at ..." message: use a Red Card Run ticket instead of waiting."""
+
+    def __init__(self, user_id: int, mode: str, have: int):
+        super().__init__(timeout=120)
+        self.user_id = user_id
+        self.mode = mode
+        button = discord.ui.Button(label=f"Use a ticket ({have})", emoji="🎟️", style=discord.ButtonStyle.success)
+        button.callback = self.pressed
+        self.add_item(button)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your run. Start your own with /redcard run!", ephemeral=True)
+            return False
+        return True
+
+    async def pressed(self, interaction: discord.Interaction):
+        self.stop()
+        ok = await use_run_ticket(interaction, self.mode)
+        if ok:
+            try:
+                await interaction.edit_original_response(content="🎟️ Ticket used - your run has started below!", view=None)
+            except discord.HTTPException:
+                pass
+
+
+async def use_run_ticket(interaction: discord.Interaction, mode: str, before_start=None) -> bool:
+    """Use a stored Red Card Run ticket (normal or extreme): the run starts now and the cooldown is left alone.
+
+    `before_start` is an optional async function that answers the interaction with the new inventory (the inventory page);
+    without it the run answers the interaction itself. Returns True when the run started.
+    """
+    user_id = interaction.user.id
+    key = RC_TICKET_KEYS[mode]
+    error, cfg, prizes = await rc_check(user_id, mode)
+    if error:
+        await interaction.response.send_message(error, ephemeral=True)
+        return False
+    _player, found = await take_stored_item(user_id, key)
+    if not found:
+        RC_ACTIVE.discard(user_id)
+        await interaction.response.send_message(f"You don't have a {SHOP_ITEMS[key]['name']}.", ephemeral=True)
+        return False
+    if before_start is not None:
+        await before_start()
+    ok = await rc_launch(
+        interaction, mode, cfg, prizes, free=False, tell=False,
+        intro=f"🎟️ {interaction.user.mention} used a **{SHOP_ITEMS[key]['name']}**!",
+    )
+    if not ok:
+        await return_stored_item(user_id, key)
+        text = "Something went wrong starting your run, so your ticket is back in your inventory."
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(text, ephemeral=True)
+            else:
+                await interaction.response.send_message(text, ephemeral=True)
+        except Exception:
+            log.warning("Could not tell the player a ticket run failed", exc_info=True)
+    return ok
+
+
+async def rc_cooldown_reply(interaction: discord.Interaction, mode: str, error: str):
+    """The 'not ready yet' message, with a button to use a ticket if the player has one."""
+    view = None
+    try:
+        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        have = get_inventory(player.extra_data).get(RC_TICKET_KEYS[mode], 0)
+        if have > 0:
+            view = RunTicketView(interaction.user.id, mode, have)
+    except Exception:
+        log.warning("Could not look for Red Card Run tickets", exc_info=True)
+    if view is not None:
+        await interaction.response.send_message(error, view=view, ephemeral=True)
+    else:
+        await interaction.response.send_message(error, ephemeral=True)
+
+
+async def rc_launch(interaction: discord.Interaction, mode: str, cfg, prizes: list, free: bool = True, intro: str | None = None, tell: bool = True) -> bool:
+    """Deal the board and post the run (RC_ACTIVE was set by rc_check). Returns True when it started.
+
+    free: a normal /redcard run that uses the cooldown (or the extreme daily limit). A bought run or a ticket run is not free: it
+    leaves both alone. On failure the run is released again; the player is told only when `tell` is on.
+    """
+    user_id = interaction.user.id
     started = False
     before: dict = {}
     try:
-        error, before = await rc_begin(user_id, mode, cfg)
-        if error:
-            RC_ACTIVE.discard(user_id)
-            await interaction.response.send_message(error, ephemeral=True)
-            return
-        started = True
-        await interaction.response.defer()
+        if free:
+            error, before = await rc_begin(user_id, mode, cfg)
+            if error:
+                RC_ACTIVE.discard(user_id)
+                await rc_cooldown_reply(interaction, mode, error)
+                return False
+            started = True
+        if not interaction.response.is_done():
+            await interaction.response.defer()
         player, _ = await Player.objects.aget_or_create(discord_id=user_id)
         board = await deal_redcard_board(prizes, rc_red_count(cfg, mode))
         images = await asyncio.to_thread(rc_read_images, board, cfg, mode)
-        view = RedCardRunView(user_id, mode, board, images, get_theme(player.extra_data), cfg)
+        view = RedCardRunView(user_id, mode, board, images, get_theme(player.extra_data), cfg, free=free)
         embed, file = await view.render()
-        view.message = await interaction.followup.send(embed=embed, file=file, view=view, wait=True)
+        view.message = await interaction.followup.send(content=intro, embed=embed, file=file, view=view, wait=True)
     except Exception:
         log.exception("Could not start a Red Card Run")
         RC_ACTIVE.discard(user_id)
@@ -13037,13 +13352,47 @@ async def start_redcard(interaction: discord.Interaction, mode: str):
                 await rc_set_state(user_id, before)
             except Exception:
                 log.exception("Could not undo a Red Card Run that failed to start")
-        try:
-            if interaction.response.is_done():
-                await interaction.followup.send("Something went wrong starting your run, so it didn't count. Try again!", ephemeral=True)
-            else:
-                await interaction.response.send_message("Something went wrong starting your run, so it didn't count. Try again!", ephemeral=True)
-        except Exception:
-            log.warning("Could not tell the player a Red Card Run failed", exc_info=True)
+        if tell:
+            try:
+                if interaction.response.is_done():
+                    await interaction.followup.send("Something went wrong starting your run, so it didn't count. Try again!", ephemeral=True)
+                else:
+                    await interaction.response.send_message("Something went wrong starting your run, so it didn't count. Try again!", ephemeral=True)
+            except Exception:
+                log.warning("Could not tell the player a Red Card Run failed", exc_info=True)
+        return False
+    await fire_quest(user_id, {"kind": "redcard_play", "extreme": mode == "extreme"}, interaction)
+    return True
+
+
+async def start_redcard(interaction: discord.Interaction, mode: str):
+    """/redcard run and /redcard run-extreme."""
+    error, cfg, prizes = await rc_check(interaction.user.id, mode)
+    if error:
+        await interaction.response.send_message(error, ephemeral=True)
+        return
+    await rc_launch(interaction, mode, cfg, prizes, free=True)
+
+
+class QuestsGroup(commands.GroupCog, name=QUESTS_GROUP):
+    """/quests weekly and /quests daily."""
+
+    def __init__(self, bot):
+        self.bot = bot
+
+    @app_commands.command(name="weekly", description="See your weekly quests and claim your rewards.")
+    async def weekly(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        state, tokens = await quest_snapshot(interaction.user.id)
+        view = QuestView(interaction.user.id, state, tokens)
+        view.message = await interaction.followup.send(embed=view.make_embed(), view=view, wait=True)
+
+    @app_commands.command(name="daily", description="See today's quests and claim your rewards. New ones every day.")
+    async def daily(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        state = await daily_snapshot(interaction.user.id)
+        view = DailyQuestView(interaction.user.id, state)
+        view.message = await interaction.followup.send(embed=view.make_embed(), view=view, wait=True)
 
 
 class RedCardGroup(commands.GroupCog, name=REDCARD_GROUP):
@@ -13069,7 +13418,7 @@ async def setup(bot):
         await bot.add_cog(Scudettini(bot))
     except Exception:
         log.exception("Could not add the daily coins commands")
-    for cog in (ClubGroup, ClubGame, PenaltyGroup, ScoutTrips, AuctionGroup, RedCardGroup):
+    for cog in (ClubGroup, ClubGame, PenaltyGroup, ScoutTrips, AuctionGroup, RedCardGroup, QuestsGroup):
         try:
             await bot.add_cog(cog(bot))
         except Exception:
