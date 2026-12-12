@@ -24,7 +24,7 @@ from django.utils import timezone
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from bd_models.models import BallInstance, Player
-from catchcoins.models import Auction, AuctionSettings, Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, ShopItem, SpotlightClub
+from catchcoins.models import Auction, AuctionSettings, Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, RedCardPrize, RedCardSettings, ShopItem, SpotlightClub
 from settings.models import settings
 
 CATCH_REWARD = 5  # coins for catching a ball
@@ -2868,6 +2868,7 @@ def _build_quest_pool():
     _quest("winlong1", "easy", "longwin", "Win a long game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
     _quest("puzzle1", "easy", "puzzle", "Win a puzzle with /club puzzle", 1, _event("puzzle", lambda e, q: e["win"]))
     _quest("scout1", "easy", "scout", "Finish a scouting mission with /club scout or /club scout-gold", 1, _event("scout"))
+    _quest("redcard1", "easy", "redcard", "Cash out a Red Card Run with /redcard run or /redcard run-extreme", 1, _event("redcard"))
     _quest("auctionlist1", "easy", "auction", "List a club for auction with /auction sell", 1, _event("auction_list"))
     _quest("qmplay1", "easy", "qmplay", "Play a quick match with /club quickmatch (any mode, a draw or a loss counts too)", 1, _event("quickmatch"))
     _quest("qmwin1", "easy", "qmwin", "Win a quick match with /club quickmatch (any mode)", 1, _event("quickmatch", lambda e, q: e["win"]))
@@ -2940,6 +2941,7 @@ def _build_quest_pool():
     _quest("gkwin3", "medium", "keeperwin", "Win {target} games of /penalty goalkeeper", 3, _keeper_win)
     _quest("scoutgold1", "medium", "goldscout", "Finish a gold scouting mission with /club scout-gold", 1, _event("scout", lambda e, q: e["gold"]))
     _quest("scout3", "medium", "scoutmany", "Finish {target} scouting missions (normal or gold)", 3, _event("scout"))
+    _quest("redcardx1", "medium", "redcardx", "Cash out a Red Card Run with /redcard run-extreme", 1, _event("redcard", lambda e, q: e["extreme"]))
     _quest("qmwin3", "medium", "qmwinmany", "Win {target} quick matches (any mode, draws don't count)", 3, _event("quickmatch", lambda e, q: e["win"]))
     _quest("hardpuzzle1", "medium", "hardpuzzle", "Win a hard puzzle with /club puzzle-hard", 1, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
     _quest("buyticket5", "medium", "lottery", "Buy {target} lottery tickets", 5, _event("buy_ticket", lambda e, q: not e["gold"], amount=lambda e, q: e["n"]))
@@ -3271,6 +3273,11 @@ def update_stats(stats: dict, ev: dict) -> bool:
             stats["scouts_gold"] = int(stats.get("scouts_gold", 0) or 0) + 1
         if ev.get("success"):
             stats["scout_wins"] = int(stats.get("scout_wins", 0) or 0) + 1
+        return True
+    if kind == "redcard":
+        stats["rc_cashouts"] = int(stats.get("rc_cashouts", 0) or 0) + 1
+        if ev.get("extreme"):
+            stats["rc_extreme_cashouts"] = int(stats.get("rc_extreme_cashouts", 0) or 0) + 1
         return True
     if kind == "quickmatch":
         stats["qm_played"] = int(stats.get("qm_played", 0) or 0) + 1
@@ -8572,6 +8579,7 @@ CLUB_BOARD_PAGES = (
     ("scouting", "Scouting missions", "🔭", "Missions finished with /club scout and /club scout-gold (failed ones count too)"),
     ("quickmatch", "Quick match wins", "⚔️", "Quick matches won with /club quickmatch, in any mode (draws don't count)"),
     ("auctions", "Auctions won", "💰", "Auctions won as the buyer with /auction, the weekly bot auction included"),
+    ("redcard", "Red Card cash-outs", "🟥", "Red Card Runs cashed out with /redcard, in both modes"),
 )
 CLUB_BOARD_CACHE_SECONDS = 60
 _club_board_cache: dict = {"at": 0.0, "boards": None}
@@ -8594,7 +8602,7 @@ def club_board_values(row: dict) -> dict[str, int]:
     }
 
 
-def build_club_boards(rows: list[dict], fragment_rows=(), scout_rows=(), quickmatch_rows=(), auction_rows=()) -> dict[str, list[tuple[int, int]]]:
+def build_club_boards(rows: list[dict], fragment_rows=(), scout_rows=(), quickmatch_rows=(), auction_rows=(), redcard_rows=()) -> dict[str, list[tuple[int, int]]]:
     """{page key: [(discord id, number), ...] best first}. Players with 0 are left out. Ties: more different clubs, then who joined first.
 
     `fragment_rows` holds (discord id, fragments owned, player id) for the League fragments page (ties: who joined first).
@@ -8603,7 +8611,7 @@ def build_club_boards(rows: list[dict], fragment_rows=(), scout_rows=(), quickma
     for row in rows:
         values = club_board_values(row)
         for key in boards:
-            if key not in ("fragments", "scouting", "quickmatch", "auctions") and values[key] > 0:
+            if key not in ("fragments", "scouting", "quickmatch", "auctions", "redcard") and values[key] > 0:
                 boards[key].append((row["player__discord_id"], values[key], values["kinds"], row["player_id"]))
     for discord_id, amount, player_id in fragment_rows:
         if amount > 0:
@@ -8620,6 +8628,9 @@ def build_club_boards(rows: list[dict], fragment_rows=(), scout_rows=(), quickma
     for discord_id, amount, player_id in auction_rows:  # (discord id, auctions won, player id)
         if amount > 0:
             boards["auctions"].append((discord_id, amount, 0, player_id))
+    for discord_id, amount, player_id in redcard_rows:  # (discord id, Red Card Runs cashed out, player id)
+        if amount > 0:
+            boards["redcard"].append((discord_id, amount, 0, player_id))
     result = {}
     for key, entries in boards.items():
         entries.sort(key=lambda e: (-e[1], -e[2], e[3]))
@@ -8653,6 +8664,20 @@ async def load_quickmatch_rows() -> list[tuple[int, int, int]]:
                 rows.append((player["discord_id"], wins, player["id"]))
     except Exception:
         log.exception("Could not load the quick match leaderboard")
+    return rows
+
+
+async def load_redcard_rows() -> list[tuple[int, int, int]]:
+    """(discord id, Red Card Runs cashed out, player id) for every player who has cashed one out."""
+    rows: list[tuple[int, int, int]] = []
+    try:
+        async for player in Player.objects.filter(extra_data__has_key=RC_KEY).values("id", "discord_id", "extra_data"):
+            raw = (player["extra_data"] or {}).get(QSTATS_KEY)
+            done = int(raw.get("rc_cashouts", 0) or 0) if isinstance(raw, dict) else 0
+            if done > 0:
+                rows.append((player["discord_id"], done, player["id"]))
+    except Exception:
+        log.exception("Could not load the Red Card Run leaderboard")
     return rows
 
 
@@ -8691,7 +8716,7 @@ async def load_club_boards() -> dict[str, list[tuple[int, int]]]:
         )
     )
     rows = [row async for row in query]
-    boards = build_club_boards(rows, await load_fragment_rows(), await load_scout_rows(), await load_quickmatch_rows(), await load_auction_rows())
+    boards = build_club_boards(rows, await load_fragment_rows(), await load_scout_rows(), await load_quickmatch_rows(), await load_auction_rows(), await load_redcard_rows())
     _club_board_cache["boards"] = boards
     _club_board_cache["at"] = now
     return boards
@@ -11226,7 +11251,7 @@ BOT_AUCTION_DAYS = 7  # the weekly bot auction runs this long
 BOT_AUCTION_START = 100
 BOT_AUCTION_COSMIC_CHANCE = 0.25  # the weekly club is prismatic, or cosmic with this chance
 AUCTION_CHECK_SECONDS = 60  # how often finished auctions are settled and the weekly auction is started
-AUCTION_PER_PAGE = 6  # auctions per page of /auction market
+AUCTION_PER_PAGE = 5  # auctions per page of /auction market
 AUCTION_LOCK = asyncio.Lock()  # one auction change at a time (bids, endings), so coins and clubs never get mixed up
 AUCTION_TIERS = ("normal", "shiny", "prismatic", "cosmic", "eclipse")
 KEPT_FRAMES_KEY = "kept_frames"  # inside the player's progress numbers: frames earned by owning clubs, kept forever
@@ -11862,10 +11887,20 @@ def seller_text(a, names: dict) -> str:
     return f"Seller: @{name}" if name else "Seller: unknown"
 
 
+def leader_text(a, viewer_id: int, names: dict) -> str:
+    """Who is winning an auction, as the market picture says it: "you're winning", their real username, or nothing."""
+    if not a.bid_count or not a.bidder_id or a.bidder is None:
+        return ""
+    if a.bidder.discord_id == viewer_id:
+        return "you're winning!"
+    name = names.get(a.bidder.discord_id)
+    return f"@{name}" if name else "unknown"
+
+
 def build_market_image(entries) -> bytes:
     """One strip per auction, stacked under each other. Every club is drawn on the same background as when it spawns, so you can
     tell at a glance whether it is legacy, shiny, prismatic, cosmic or eclipse.
-    entries: (club picture bytes, auction, seller text)."""
+    entries: (club picture bytes, auction, seller text, who is leading - optional)."""
     theme = THEMES["dark"]
     pad, strip_h, gap, tile = 24, 170, 16, 150
     width = 1120
@@ -11883,7 +11918,9 @@ def build_market_image(entries) -> bytes:
         ends = f"ends in {time_left_text(auction.ends_at)}"
         draw.text((width - pad - 26 - draw.textlength(ends, font=mid), pad + 20), ends, font=mid, fill=(60, 40, 5))
         top = pad + banner + gap
-    for index, (data, a, seller) in enumerate(entries):
+    for index, entry in enumerate(entries):
+        data, a, seller = entry[:3]
+        leading = entry[3] if len(entry) > 3 else ""
         y = top + index * (strip_h + gap)
         border = (214, 170, 50, 255) if a.is_bot else (70, 72, 92, 255)
         draw.rounded_rectangle([pad, y, width - pad, y + strip_h], radius=24, fill=theme["slot"], outline=border, width=3)
@@ -11910,8 +11947,13 @@ def build_market_image(entries) -> bytes:
         # price and progress towards the target (right side)
         price = f"{a.bid:,} coins" if a.bid_count else f"from {a.start_price:,}"
         caption = "highest bid" if a.bid_count else "starting bid"
+        colour = (170, 172, 190)
+        if leading:
+            caption = f"highest bid - {leading}"
+            colour = (120, 224, 150) if leading == "you're winning!" else (200, 204, 224)
+        caption = fit_text(draw, caption, small, 420)
         draw.text((right - draw.textlength(price, font=huge), y + 14), price, font=huge, fill=(238, 196, 70))
-        draw.text((right - draw.textlength(caption, font=small), y + 62), caption, font=small, fill=(170, 172, 190))
+        draw.text((right - draw.textlength(caption, font=small), y + 62), caption, font=small, fill=colour)
         if a.target_price:
             bar_w, bar_x = 300, right - 300
             done = min(1.0, (a.bid or 0) / a.target_price)
@@ -11933,7 +11975,7 @@ async def load_market() -> list:
 
 
 class AuctionMarketView(PagedView):
-    """/auction market: the running auctions, six to a page, one strip each. Pick one in the list to bid on it or look closer."""
+    """/auction market: the running auctions, five to a page, one strip each. Pick one in the list to bid on it or look closer."""
 
     def __init__(self, user_id: int, auctions: list, bot):
         super().__init__(user_id, -(-len(auctions) // AUCTION_PER_PAGE), {})
@@ -11986,6 +12028,9 @@ class AuctionMarketView(PagedView):
         for a in items:
             if a.seller_id and a.seller.discord_id not in names:
                 names[a.seller.discord_id] = await lookup_username(self.bot, a.seller.discord_id)
+        for a in items:
+            if a.bid_count and a.bidder_id and a.bidder is not None and a.bidder.discord_id not in names and a.bidder.discord_id != self.user_id:
+                names[a.bidder.discord_id] = await lookup_username(self.bot, a.bidder.discord_id)
         entries = []
         for a in items:
             try:
@@ -11993,7 +12038,7 @@ class AuctionMarketView(PagedView):
             except Exception:
                 log.exception("Could not read a club picture for the market")
                 data = b""
-            entries.append((data, a, seller_text(a, names)))
+            entries.append((data, a, seller_text(a, names), leader_text(a, self.user_id, names)))
         png = await asyncio.to_thread(build_market_image, entries)
         return self.make_embed(), discord.File(io.BytesIO(png), filename="market.png")
 
@@ -12045,6 +12090,13 @@ class AuctionMarketView(PagedView):
             return
         await interaction.response.defer(ephemeral=True)
         embed = auction_embed(auction)
+        if auction.bid_count and auction.bidder_id and auction.bidder is not None:
+            if auction.bidder.discord_id == interaction.user.id:
+                leader = "You - you're winning!"
+            else:
+                handle = await lookup_username(self.bot, auction.bidder.discord_id)
+                leader = f"@{handle}" if handle else "unknown"
+            embed.add_field(name="Highest bidder", value=leader, inline=False)
         try:
             data = await asyncio.to_thread(read_image, auction.club)
             image = await asyncio.to_thread(build_spawn_image, data, club_kind(auction.club, auction.tier), auction.tier)
@@ -12397,6 +12449,574 @@ class AuctionGroup(commands.GroupCog, name=AUCTION_GROUP):
         await interaction.response.send_message(f"✅ Auctions will be posted in {channel.mention}.", ephemeral=True)
 
 
+# ---------------------------------------------------------------------------
+# Red Card Run: /redcard run and /redcard run-extreme
+# ---------------------------------------------------------------------------
+
+REDCARD_GROUP = "redcard"
+RC_KEY = "catchcoins_redcard"  # per player: {"last_normal": ISO time, "extreme_day": UK date, "extreme_used": runs started that day}
+RC_CARDS = 10  # cards on the board
+RC_IDLE_SECONDS = 300  # a run nobody touches for this long is cashed out for the player
+RC_DEFAULT_RED = {"normal": 1, "extreme": 5}  # used when the settings can't be read
+RC_TITLES = {"normal": "Red Card Run", "extreme": "EXTREME Red Card Run"}
+RC_ACTIVE: set[int] = set()  # players who have a run open right now (a player has one run at a time)
+
+
+def rc_state(extra_data) -> dict:
+    raw = (extra_data or {}).get(RC_KEY)
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+async def load_redcard_settings():
+    row = await RedCardSettings.objects.afirst()
+    if row is None:
+        row = await RedCardSettings.objects.acreate()
+    return row
+
+
+def rc_prize_usable(prize) -> bool:
+    """Can this prize really be handed out? (A prize that can't is simply never put on the board.)"""
+    if prize.weight < 1:
+        return False
+    if prize.reward_type == "coins":
+        return bool(prize.coins) and bool(settings.currency_name)
+    if prize.reward_type == "club":
+        return prize.club is not None and bool(prize.club.enabled)
+    if prize.reward_type == "item":
+        spec = SHOP_ITEMS.get(prize.item)
+        return spec is not None and not (spec.get("limit_week") or spec.get("spotlight") or spec.get("instant"))
+    return False
+
+
+async def load_redcard_prizes(mode: str) -> list:
+    rows = RedCardPrize.objects.select_related("club").filter(enabled=True, mode__in=(mode, "both"))
+    return [prize async for prize in rows if rc_prize_usable(prize)]
+
+
+def rc_red_count(cfg, mode: str) -> int:
+    try:
+        wanted = int(cfg.extreme_red_cards if mode == "extreme" else cfg.normal_red_cards)
+    except (TypeError, ValueError):
+        wanted = RC_DEFAULT_RED[mode]
+    return max(1, min(RC_CARDS - 1, wanted))
+
+
+def deal_redcard_board(prizes: list, red_cards: int) -> list:
+    """The 10 cards, dealt before anything is flipped: None is a red card, anything else is the prize behind that card."""
+    reds = set(random.sample(range(RC_CARDS), red_cards))
+    weights = [max(1, int(prize.weight)) for prize in prizes]
+    return [None if index in reds else random.choices(prizes, weights=weights, k=1)[0] for index in range(RC_CARDS)]
+
+
+def rc_prize_title(prize) -> str:
+    return (prize.name or "").strip() or reward_name(prize)
+
+
+def rc_prize_line(prize) -> str:
+    return f"{reward_emoji(prize)} {rc_prize_title(prize)}"
+
+
+def rc_pot_lines(prizes: list) -> list[str]:
+    """What you have won so far, one line per kind of prize (coins are added up)."""
+    coins = sum(int(prize.coins or 0) for prize in prizes if prize.reward_type == "coins" and not (prize.name or "").strip())
+    lines = [f"🪙 {coins} {money_name()}"] if coins else []
+    counts: dict[str, int] = {}
+    for prize in prizes:
+        if prize.reward_type == "coins" and not (prize.name or "").strip():
+            continue
+        line = rc_prize_line(prize)
+        counts[line] = counts.get(line, 0) + 1
+    lines += [f"{line}" + (f" x{count}" if count > 1 else "") for line, count in counts.items()]
+    return lines
+
+
+async def rc_begin(user_id: int, mode: str, cfg):
+    """Check the cooldown (normal) or the daily limit (extreme) and start the run.
+
+    Returns (error text or None, what the player's record looked like before, so a run that can't be drawn can be undone).
+    """
+    now = timezone.now()
+    async with user_lock(user_id):
+        player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        data = dict(player.extra_data or {})
+        before = rc_state(data)
+        state = dict(before)
+        if mode == "normal":
+            last = scout_time(state.get("last_normal"))
+            wait = timedelta(minutes=max(0, int(cfg.normal_cooldown_minutes or 0)))
+            if last is not None and last + wait > now:
+                return f"Your next **/{REDCARD_GROUP} run** is ready <t:{int((last + wait).timestamp())}:R>.", before
+            state["last_normal"] = now.isoformat()
+        else:
+            today = uk_today()
+            used = int(state.get("extreme_used", 0) or 0) if state.get("extreme_day") == today else 0
+            if used >= max(1, int(cfg.extreme_daily_limit or 1)):
+                return f"You've used your **/{REDCARD_GROUP} run-extreme** for today. It comes back <t:{int(lottery_reset().timestamp())}:R> (midnight UK time).", before
+            state["extreme_day"] = today
+            state["extreme_used"] = used + 1
+        data[RC_KEY] = state
+        player.extra_data = data
+        await player.asave(update_fields=["extra_data"])
+    return None, before
+
+
+async def rc_set_state(user_id: int, state: dict):
+    async with user_lock(user_id):
+        player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        player.extra_data = {**(player.extra_data or {}), RC_KEY: state}
+        await player.asave(update_fields=["extra_data"])
+
+
+async def rc_end_cooldown(user_id: int, mode: str):
+    """A normal run's cooldown counts from the moment the run ends."""
+    if mode != "normal":
+        return
+    try:
+        async with user_lock(user_id):
+            player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+            state = rc_state(player.extra_data)
+            state["last_normal"] = timezone.now().isoformat()
+            player.extra_data = {**(player.extra_data or {}), RC_KEY: state}
+            await player.asave(update_fields=["extra_data"])
+    except Exception:
+        log.exception("Could not start the Red Card Run cooldown")
+
+
+async def rc_give_prizes(user_id: int, won: list) -> list:
+    """Hand over everything a run won. Returns [(prize, result)] in the same order."""
+    results = []
+    async with user_lock(user_id):
+        player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        raw = (player.extra_data or {}).get(QSTATS_KEY)
+        stats = dict(raw) if isinstance(raw, dict) else {}
+        for prize in won:
+            try:
+                result = await give_pass_reward(player, stats, prize)
+            except Exception:
+                log.exception("Could not give a Red Card Run prize")
+                result = {"given": False, "note": "Something went wrong giving this.", "xp": 0, "club": None, "new": False, "coins": 0, "extra": ""}
+            results.append((prize, result))
+        await player.asave(update_fields=["extra_data"])
+    return results
+
+
+def rc_result_lines(results: list) -> list[str]:
+    lines = []
+    for prize, result in results:
+        text = rc_prize_line(prize)
+        if result.get("given"):
+            if result.get("new"):
+                text += " 🆕"
+        else:
+            text += f" - {result.get('note') or 'could not be given'}"
+            if result.get("coins"):
+                text += f" (+{result['coins']} {money_name()} instead)"
+        lines.append(text)
+    return lines
+
+
+def read_field_file(field) -> bytes | None:
+    """The bytes of an uploaded picture field, or None if there is none (or it can't be read)."""
+    try:
+        if not field:
+            return None
+        with field.open("rb") as f:
+            return f.read()
+    except Exception:
+        log.exception("Could not read a Red Card Run picture")
+        return None
+
+
+def rc_read_images(board: list, cfg, mode: str) -> dict:
+    """Every picture a run needs, read once: {"red", "back", prize.id: picture}."""
+    images: dict = {"red": read_field_file(cfg.red_card_image)}
+    back = read_field_file(cfg.extreme_card_back_image) if mode == "extreme" else None
+    images["back"] = back or read_field_file(cfg.card_back_image)
+    for prize in board:
+        if prize is None or prize.id in images:
+            continue
+        data = None
+        try:
+            if prize.reward_type == "club":
+                data = read_image(prize.club) if prize.club is not None else None
+            else:
+                data = read_field_file(prize.image)
+        except Exception:
+            log.exception("Could not read a prize picture")
+        images[prize.id] = data
+    return images
+
+
+def rc_paste_cover(canvas, data: bytes, box, radius: int):
+    """An uploaded picture filling a rounded box."""
+    x0, y0, x1, y1 = box
+    with Image.open(io.BytesIO(data)) as source:
+        art = ImageOps.fit(source.convert("RGBA"), (x1 - x0, y1 - y0), Image.Resampling.LANCZOS)
+    mask = Image.new("L", art.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, art.width - 1, art.height - 1], radius=radius, fill=255)
+    canvas.paste(art, (x0, y0), mask)
+
+
+def draw_red_card_picture(draw, box, fill=(210, 30, 40)):
+    """A plain red card (used when no picture was uploaded)."""
+    x0, y0, x1, y1 = box
+    w, h = x1 - x0, y1 - y0
+    cw = int(min(w * 0.55, h * 0.42))
+    ch = int(cw * 1.4)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    draw.rounded_rectangle([cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2], radius=14, fill=fill, outline=(255, 255, 255), width=4)
+
+
+def build_redcard_image(board: list, flipped, theme: dict, images: dict, mode: str, status: str, reveal: bool = False) -> bytes:
+    """The board, drawn like a /club gallery page: two rows of five slots. Face-down cards show their number, turned-over cards
+    show the prize (or the red card). `reveal` turns everything over at the end, dimming the cards you hadn't flipped."""
+    cols, rows = 5, 2
+    sw, sh, pad, header = GALLERY_SLOT_W, GALLERY_SLOT_H, GALLERY_PAD, GALLERY_HEADER
+    width = cols * sw + (cols + 1) * pad
+    height = header + rows * sh + (rows + 1) * pad
+    canvas = Image.new("RGB", (width, height), theme["bg"])
+    draw = ImageDraw.Draw(canvas, "RGBA")
+    flipped = set(flipped)
+    small_font, title_font, count_font = get_font(30), get_font(58), get_font(44)
+    name_font, number_font, mark_font = get_font(23), get_font(30), get_font(100)
+    reds = sum(1 for card in board if card is None)
+    count_text = f"{len(flipped)}/{RC_CARDS - reds}"
+    count_width = draw.textlength(count_text, font=count_font)
+    draw.text((pad, 14), f"{RC_TITLES.get(mode, 'Red Card Run').upper()}  -  {reds} RED CARD{'S' if reds != 1 else ''} IN {RC_CARDS}", font=small_font, fill=theme["accent"])
+    draw.text((pad, 52), fit_text(draw, status.upper(), title_font, int(width - count_width - 3 * pad)), font=title_font, fill=theme["text"])
+    draw.text((width - pad - count_width, 62), count_text, font=count_font, fill=theme["accent"])
+    draw.line([(pad, header - 8), (width - pad, header - 8)], fill=theme["line"], width=4)
+    back_fill = tuple(int(a * 0.72 + b * 0.28) for a, b in zip(theme["slot"], theme["accent"]))
+    if mode == "extreme":
+        back_fill = tuple(int(a * 0.6 + b * 0.4) for a, b in zip(theme["slot"], (200, 40, 50)))
+
+    for index, prize in enumerate(board):
+        x = pad + (index % cols) * (sw + pad)
+        y = header + pad + (index // cols) * (sh + pad)
+        box = [x, y, x + sw, y + sh]
+        face_up = index in flipped or reveal
+        if not face_up:  # a face-down card
+            if images.get("back"):
+                try:
+                    rc_paste_cover(canvas, images["back"], (x, y, x + sw, y + sh), 22)
+                except Exception:
+                    log.exception("Could not draw a card back")
+                    draw.rounded_rectangle(box, radius=22, fill=back_fill)
+                draw.rounded_rectangle(box, radius=22, outline=theme["accent"], width=4)
+                badge = str(index + 1)
+                badge_w = draw.textlength(badge, font=number_font)
+                draw.rounded_rectangle([x + 12, y + 12, x + 12 + badge_w + 24, y + 54], radius=14, fill=(0, 0, 0, 170))
+                draw.text((x + 24, y + 14), badge, font=number_font, fill=(255, 255, 255, 255))
+            else:
+                draw.rounded_rectangle(box, radius=22, fill=back_fill, outline=theme["accent"], width=4)
+                draw.rounded_rectangle([x + 14, y + 14, x + sw - 14, y + sh - 14], radius=16, outline=theme["line"], width=2)
+                mark_w = draw.textlength("?", font=mark_font)
+                draw.text((x + (sw - mark_w) / 2, y + 58), "?", font=mark_font, fill=theme["line"])
+                label = f"CARD {index + 1}"
+                draw.text((x + (sw - draw.textlength(label, font=number_font)) / 2, y + sh - 56), label, font=number_font, fill=theme["text"])
+            continue
+        picked = index in flipped
+        if prize is None:  # the red card
+            draw.rounded_rectangle(box, radius=22, fill=(96, 18, 24), outline=(236, 54, 66), width=6 if picked else 3)
+            if images.get("red"):
+                try:
+                    with Image.open(io.BytesIO(images["red"])) as source:
+                        art = ImageOps.contain(source.convert("RGBA"), (sw - 40, sh - 100))
+                    canvas.paste(art, (x + (sw - art.width) // 2, y + 24 + (sh - 100 - art.height) // 2), art)
+                except Exception:
+                    log.exception("Could not draw the red card")
+                    draw_red_card_picture(draw, (x, y + 20, x + sw, y + sh - 60))
+            else:
+                draw_red_card_picture(draw, (x, y + 20, x + sw, y + sh - 60))
+            label = "RED CARD"
+            draw.text((x + (sw - draw.textlength(label, font=name_font)) / 2, y + sh - 44), label, font=name_font, fill=(255, 205, 205))
+        else:
+            outline = theme["accent"] if picked else theme["line"]
+            draw.rounded_rectangle(box, radius=22, fill=theme["slot"], outline=outline, width=6 if picked else 2)
+            data = images.get(prize.id)
+            name = fit_text(draw, rc_prize_title(prize), name_font, sw - 24)
+            if prize.reward_type == "club" and prize.club is not None:
+                tier = prize.club_variant if prize.club_variant in TIER_NAME else "normal"
+                on_art = tier in ART_TIERS
+                if on_art:
+                    art = slot_art(tier, sw + 1, sh + 1, 22, (sw - 40, sh - 100), 36 + (sh - 100) // 2, True)
+                    canvas.paste(art, (x, y), art)
+                    draw.rounded_rectangle(box, radius=22, outline=TIER_OUTLINE[tier] if picked else theme["line"], width=6 if picked else 2)
+                if data:
+                    try:
+                        with Image.open(io.BytesIO(data)) as source:
+                            logo = ImageOps.contain(source.convert("RGBA"), (sw - 40, sh - 100))
+                        logo = apply_tier(logo, tier)
+                        canvas.paste(logo, (x + (sw - logo.width) // 2, y + 36 + (sh - 100 - logo.height) // 2), logo)
+                    except Exception:
+                        log.exception("Could not draw a club prize")
+                if on_art:
+                    draw.text((x + (sw - draw.textlength(name, font=name_font)) / 2, y + sh - 44), name, font=name_font, fill=(250, 250, 255, 255), stroke_width=2, stroke_fill=(0, 0, 0, 210))
+                else:
+                    draw.text((x + (sw - draw.textlength(name, font=name_font)) / 2, y + sh - 44), name, font=name_font, fill=theme["text"])
+                if tier != "normal":
+                    add_sparkles(draw, (x + 14, y + 40, x + sw - 14, y + sh - 60), 4, 6, 12, TIER_SPARKS[tier])
+            else:
+                drawn = False
+                if data:
+                    try:
+                        with Image.open(io.BytesIO(data)) as source:
+                            art = ImageOps.contain(source.convert("RGBA"), (sw - 60, sh - 110))
+                        canvas.paste(art, (x + (sw - art.width) // 2, y + 28 + (sh - 100 - art.height) // 2), art)
+                        drawn = True
+                    except Exception:
+                        log.exception("Could not draw a prize picture")
+                if not drawn:
+                    draw_reward_icon(canvas, (x + 20, y + 24, x + sw - 20, y + sh - 56), prize, theme)
+                draw.text((x + (sw - draw.textlength(name, font=name_font)) / 2, y + sh - 44), name, font=name_font, fill=theme["text"])
+        if reveal and not picked:
+            draw.rounded_rectangle(box, radius=22, fill=(0, 0, 0, 125))
+        badge = str(index + 1)
+        badge_w = draw.textlength(badge, font=get_font(22))
+        draw.rounded_rectangle([x + 10, y + 10, x + 10 + badge_w + 16, y + 36], radius=10, fill=(0, 0, 0, 150))
+        draw.text((x + 18, y + 12), badge, font=get_font(22), fill=(255, 255, 255, 255))
+    out = io.BytesIO()
+    canvas.save(out, format="PNG")
+    return out.getvalue()
+
+
+class RedCardRunView(discord.ui.View):
+    """One Red Card Run: ten numbered buttons, a Cash out button, and the board drawn above them. Only the player who started it can press."""
+
+    def __init__(self, user_id: int, mode: str, board: list, images: dict, theme: dict, cfg):
+        super().__init__(timeout=RC_IDLE_SECONDS)
+        self.user_id = user_id
+        self.mode = mode
+        self.board = board
+        self.images = images
+        self.theme = theme
+        self.cfg = cfg
+        self.flipped: list[int] = []
+        self.finished = False
+        self.lock = asyncio.Lock()
+        self.message = None
+        self.number_buttons: list[discord.ui.Button] = []
+        for index in range(RC_CARDS):
+            button = discord.ui.Button(label=str(index + 1), style=discord.ButtonStyle.secondary, row=index // 5)
+            button.callback = self.make_flip(index)
+            self.number_buttons.append(button)
+            self.add_item(button)
+        self.cash_button = discord.ui.Button(label="Cash out", emoji="💰", style=discord.ButtonStyle.success, row=2, disabled=True)
+        self.cash_button.callback = self.cash_pressed
+        self.add_item(self.cash_button)
+
+    # ---- what is on the board
+    def won(self) -> list:
+        return [self.board[i] for i in self.flipped if self.board[i] is not None]
+
+    def reds_left(self) -> int:
+        return sum(1 for i, card in enumerate(self.board) if card is None and i not in self.flipped)
+
+    def cards_left(self) -> int:
+        return RC_CARDS - len(self.flipped)
+
+    def safe_left(self) -> int:
+        return self.cards_left() - self.reds_left()
+
+    def sync_buttons(self, over: bool = False):
+        for index, button in enumerate(self.number_buttons):
+            if index in self.flipped:
+                button.style = discord.ButtonStyle.danger if self.board[index] is None else discord.ButtonStyle.success
+            button.disabled = over or index in self.flipped
+        self.cash_button.disabled = over or not self.won()
+        self.cash_button.label = "Cash out"
+
+    def make_embed(self, final: dict | None = None) -> discord.Embed:
+        reds = sum(1 for card in self.board if card is None)
+        title = RC_TITLES[self.mode]
+        if final is None:
+            pot = rc_pot_lines(self.won())
+            chance = round(self.reds_left() / max(1, self.cards_left()) * 100)
+            text = (
+                f"**{reds}** of the {RC_CARDS} cards {'is' if reds == 1 else 'are'} a 🟥 red card. Turn cards over with the numbered buttons. "
+                "A red card ends the run and you **lose everything** you won in it. Press **Cash out** to keep it.\n\n"
+                + ("**Won so far:**\n" + "\n".join(pot) if pot else "Nothing won yet - turn a card over!")
+                + f"\n\n🎲 Chance the next card is red: **{chance}%** ({self.reds_left()} red in {self.cards_left()} cards left)"
+            )
+            embed = discord.Embed(title=f"🟥 {title}", description=text, color=ORANGE)
+            embed.set_footer(text=f"Only the player who started the run can press the buttons. A run nobody touches for {RC_IDLE_SECONDS // 60} minutes is cashed out for you.")
+        else:
+            embed = discord.Embed(title=final["title"], description=final["text"], color=final["color"])
+            embed.set_footer(text=final.get("footer") or "")
+        embed.set_image(url="attachment://redcard.png")
+        return embed
+
+    async def render(self, final: dict | None = None):
+        status = final["status"] if final else "Pick a card"
+        png = await asyncio.to_thread(
+            build_redcard_image, self.board, self.flipped, self.theme, self.images, self.mode, status, bool(final)
+        )
+        return self.make_embed(final), discord.File(io.BytesIO(png), filename="redcard.png")
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(f"This isn't your run. Start your own with /{REDCARD_GROUP} run!", ephemeral=True)
+            return False
+        return True
+
+    # ---- playing
+    def make_flip(self, index: int):
+        async def flip(interaction: discord.Interaction):
+            await self.flip_card(interaction, index)
+
+        return flip
+
+    async def flip_card(self, interaction: discord.Interaction, index: int):
+        async with self.lock:
+            if self.finished or index in self.flipped:
+                await interaction.response.defer()
+                return
+            self.flipped.append(index)
+            if self.board[index] is None:
+                await self.finish(interaction, "lost")
+            elif self.safe_left() == 0:
+                await self.finish(interaction, "cleared")
+            else:
+                self.sync_buttons()
+                await interaction.response.defer()
+                embed, file = await self.render()
+                await interaction.edit_original_response(embed=embed, attachments=[file], view=self)
+
+    async def cash_pressed(self, interaction: discord.Interaction):
+        async with self.lock:
+            if self.finished or not self.won():
+                await interaction.response.defer()
+                return
+            await self.finish(interaction, "cashed")
+
+    async def finish(self, interaction, how: str):
+        """End the run. how: lost, cashed, cleared or auto (nobody pressed anything for a while). The caller holds the lock."""
+        self.finished = True
+        self.stop()
+        won = self.won()
+        self.sync_buttons(over=True)
+        results = []
+        if interaction is not None and not interaction.response.is_done():
+            await interaction.response.defer()  # the prizes and the picture can take a moment
+        if how == "lost":
+            lost = rc_pot_lines(won)
+            text = "You turned over the 🟥 **red card**!\n" + (
+                "You lose everything this run won:\n" + "\n".join(lost) if lost else "You hadn't won anything yet, so there's nothing to lose."
+            )
+            final = {"title": f"🟥 {RC_TITLES[self.mode]} - red card!", "text": text, "color": RED, "status": "Red card!"}
+        else:
+            results = await rc_give_prizes(self.user_id, won) if won else []
+            lines = rc_result_lines(results)
+            intro = {"cleared": "🏆 You turned over every safe card!", "auto": "⌛ Nobody pressed anything for a while, so the run was cashed out for you.", "cashed": "💰 You cashed out!"}[how]
+            text = intro + ("\n\n**You won:**\n" + "\n".join(lines) if lines else "\n\nYou hadn't won anything.")
+            leftover = self.cards_left() - self.reds_left()
+            final = {"title": f"🟩 {RC_TITLES[self.mode]} - cashed out", "text": text, "color": GREEN, "status": "Cashed out",
+                     "footer": f"{len(won)} prize{'s' if len(won) != 1 else ''} won" + (f" - {leftover} safe card{'s' if leftover != 1 else ''} left behind" if leftover > 0 else "")}
+        RC_ACTIVE.discard(self.user_id)
+        await rc_end_cooldown(self.user_id, self.mode)
+        try:
+            embed, file = await self.render(final)
+            if interaction is not None:
+                await interaction.edit_original_response(embed=embed, attachments=[file], view=self)
+            elif self.message is not None:
+                await self.message.edit(embed=embed, attachments=[file], view=self)
+        except Exception:
+            log.warning("Could not show the end of a Red Card Run", exc_info=True)
+        if how != "lost" and won:
+            xp = sum(int(result.get("xp", 0) or 0) for _prize, result in results)
+            event = {"kind": "redcard", "extreme": self.mode == "extreme", "prizes": len(won)}
+            if xp:
+                event["xp"] = xp
+            await fire_quest(self.user_id, event, interaction)
+
+    async def on_timeout(self):
+        async with self.lock:
+            if self.finished:
+                return
+            if self.won():
+                await self.finish(None, "auto")
+                return
+            self.finished = True
+            RC_ACTIVE.discard(self.user_id)
+            await rc_end_cooldown(self.user_id, self.mode)
+            self.sync_buttons(over=True)
+            try:
+                final = {"title": f"🟥 {RC_TITLES[self.mode]} - ended", "text": "You didn't turn over any card, so the run ended with nothing won.", "color": ORANGE, "status": "Run ended"}
+                embed, file = await self.render(final)
+                if self.message is not None:
+                    await self.message.edit(embed=embed, attachments=[file], view=self)
+            except Exception:
+                log.warning("Could not show the end of an idle Red Card Run", exc_info=True)
+
+
+async def start_redcard(interaction: discord.Interaction, mode: str):
+    """/redcard run and /redcard run-extreme."""
+    user_id = interaction.user.id
+    try:
+        cfg = await load_redcard_settings()
+    except Exception:
+        log.exception("Could not load the Red Card Run settings")
+        await interaction.response.send_message("Something went wrong. Try again in a moment.", ephemeral=True)
+        return
+    if not cfg.enabled:
+        await interaction.response.send_message("Red Card Run is switched off right now.", ephemeral=True)
+        return
+    if user_id in RC_ACTIVE:
+        await interaction.response.send_message("You already have a Red Card Run going - finish it first!", ephemeral=True)
+        return
+    prizes = await load_redcard_prizes(mode)
+    if not prizes:
+        await interaction.response.send_message("This run has no prizes yet. An admin needs to add some in the admin panel (Red card prizes).", ephemeral=True)
+        return
+    RC_ACTIVE.add(user_id)
+    started = False
+    before: dict = {}
+    try:
+        error, before = await rc_begin(user_id, mode, cfg)
+        if error:
+            RC_ACTIVE.discard(user_id)
+            await interaction.response.send_message(error, ephemeral=True)
+            return
+        started = True
+        await interaction.response.defer()
+        player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        board = deal_redcard_board(prizes, rc_red_count(cfg, mode))
+        images = await asyncio.to_thread(rc_read_images, board, cfg, mode)
+        view = RedCardRunView(user_id, mode, board, images, get_theme(player.extra_data), cfg)
+        embed, file = await view.render()
+        view.message = await interaction.followup.send(embed=embed, file=file, view=view, wait=True)
+    except Exception:
+        log.exception("Could not start a Red Card Run")
+        RC_ACTIVE.discard(user_id)
+        if started:
+            try:
+                await rc_set_state(user_id, before)
+            except Exception:
+                log.exception("Could not undo a Red Card Run that failed to start")
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send("Something went wrong starting your run, so it didn't count. Try again!", ephemeral=True)
+            else:
+                await interaction.response.send_message("Something went wrong starting your run, so it didn't count. Try again!", ephemeral=True)
+        except Exception:
+            log.warning("Could not tell the player a Red Card Run failed", exc_info=True)
+
+
+class RedCardGroup(commands.GroupCog, name=REDCARD_GROUP):
+    """Red Card Run: turn cards over for prizes, but don't find the red card!"""
+
+    def __init__(self, bot):
+        self.bot = bot
+
+    @app_commands.command(name="run", description="Turn over cards for prizes. A red card loses it all, so cash out in time!")
+    async def run(self, interaction: discord.Interaction):
+        await start_redcard(interaction, "normal")
+
+    @app_commands.command(name="run-extreme", description="Lots of red cards but much better prizes. Limited to once a day.")
+    async def run_extreme(self, interaction: discord.Interaction):
+        await start_redcard(interaction, "extreme")
+
+
 async def setup(bot):
     post_save.connect(give_coin, sender=BallInstance, dispatch_uid=UID)
     # Each cog is added on its own, so one that fails is logged and skipped instead of taking the
@@ -12405,7 +13025,7 @@ async def setup(bot):
         await bot.add_cog(Scudettini(bot))
     except Exception:
         log.exception("Could not add the daily coins commands")
-    for cog in (ClubGroup, ClubGame, PenaltyGroup, ScoutTrips, AuctionGroup):
+    for cog in (ClubGroup, ClubGame, PenaltyGroup, ScoutTrips, AuctionGroup, RedCardGroup):
         try:
             await bot.add_cog(cog(bot))
         except Exception:
