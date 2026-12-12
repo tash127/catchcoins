@@ -436,3 +436,86 @@ class ClubPassTier(models.Model):
             )
             self.position = (last or 0) + 1
         super().save(*args, **kwargs)
+
+
+class AuctionSettings(models.Model):
+    """The settings of /auction. There is only one row."""
+
+    channel_id = models.BigIntegerField(
+        null=True,
+        blank=True,
+        help_text="The channel where every auction, bid and result is posted. Set it in Discord with /auction channel "
+        "(or type the channel's ID here). Nobody can list a club until a channel is set.",
+    )
+    bot_auctions = models.BooleanField(
+        default=True,
+        help_text="Tick to run the weekly bot auction: every Monday the bot puts a random prismatic or cosmic club up for "
+        "auction (starts at 100 coins, runs 7 days). Untick to stop new ones.",
+    )
+
+    class Meta:
+        verbose_name = "auction settings"
+        verbose_name_plural = "auction settings"
+
+    def __str__(self):
+        return "Auction settings"
+
+
+class Auction(models.Model):
+    ACTIVE = "active"
+    SOLD = "sold"
+    ENDED = "ended"
+    CANCELLED = "cancelled"
+    STATUS_CHOICES = [
+        (ACTIVE, "Running"),
+        (SOLD, "Sold"),
+        (ENDED, "Ended with no bids"),
+        (CANCELLED, "Withdrawn by the seller"),
+    ]
+
+    seller = models.ForeignKey(
+        "bd_models.Player",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="auctions_listed",
+        help_text="Who listed it. Empty for the weekly bot auction.",
+    )
+    club = models.ForeignKey(Club, on_delete=models.CASCADE, related_name="auctions")
+    tier = models.CharField(
+        max_length=10,
+        default="normal",
+        help_text="Which copy of the club is for sale: normal, shiny, prismatic, cosmic or eclipse.",
+    )
+    start_price = models.PositiveIntegerField(default=100, help_text="The lowest first bid, in coins.")
+    target_price = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="The price the seller hopes to get. It is only shown to bidders as a guide; reaching it doesn't end the auction.",
+    )
+    bid = models.PositiveIntegerField(default=0, help_text="The highest bid so far (these coins are held until the auction ends).")
+    bidder = models.ForeignKey(
+        "bd_models.Player",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="auctions_leading",
+        help_text="Who is winning right now. They get the club when the auction ends.",
+    )
+    bid_count = models.PositiveIntegerField(default=0)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=ACTIVE, db_index=True)
+    is_bot = models.BooleanField(default=False, help_text="Is this the weekly bot auction?")
+    created_at = models.DateTimeField(auto_now_add=True)
+    ends_at = models.DateTimeField(
+        help_text="When it ends by itself: the highest bidder wins, or the club goes back to the seller if nobody bid. "
+        "Player auctions last at most a month (the seller can end them sooner), the bot auction a week."
+    )
+    finished_at = models.DateTimeField(null=True, blank=True)
+    channel_id = models.BigIntegerField(null=True, blank=True, help_text="Where the auction message was posted.")
+    message_id = models.BigIntegerField(null=True, blank=True, help_text="The auction message in that channel.")
+
+    class Meta:
+        ordering = ["-id"]
+
+    def __str__(self):
+        return f"{self.club} ({self.tier}) - {self.get_status_display()}"
