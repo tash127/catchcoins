@@ -24,7 +24,7 @@ from django.utils import timezone
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from bd_models.models import BallInstance, Player
-from catchcoins.models import Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, ShopItem, SpotlightClub
+from catchcoins.models import Auction, AuctionSettings, Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, ShopItem, SpotlightClub
 from settings.models import settings
 
 CATCH_REWARD = 5  # coins for catching a ball
@@ -2392,6 +2392,9 @@ async def frame_lock_reason(player: Player, key: str) -> str | None:
     granted = stats.get("pass_frames")
     if isinstance(granted, list) and key in granted:
         return None
+    kept = stats.get("kept_frames")  # frames earned by owning clubs stay unlocked, even after the club is sold
+    if isinstance(kept, list) and key in kept:
+        return None
     if key in PASS_FRAMES:
         return f"reach the club pass tier that rewards it (/{CLUB_GROUP} pass)"
     field = FRAME_UNLOCKS.get(key)
@@ -2865,6 +2868,7 @@ def _build_quest_pool():
     _quest("winlong1", "easy", "longwin", "Win a long game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
     _quest("puzzle1", "easy", "puzzle", "Win a puzzle with /club puzzle", 1, _event("puzzle", lambda e, q: e["win"]))
     _quest("scout1", "easy", "scout", "Finish a scouting mission with /club scout or /club scout-gold", 1, _event("scout"))
+    _quest("auctionlist1", "easy", "auction", "List a club for auction with /auction sell", 1, _event("auction_list"))
     _quest("qmplay1", "easy", "qmplay", "Play a quick match with /club quickmatch (any mode, a draw or a loss counts too)", 1, _event("quickmatch"))
     _quest("qmwin1", "easy", "qmwin", "Win a quick match with /club quickmatch (any mode)", 1, _event("quickmatch", lambda e, q: e["win"]))
     _quest("frag1", "easy", "fragment", "Find a league logo fragment", 1, _event("fragment"), luck=True, needs="fragments")
@@ -3288,7 +3292,7 @@ TRACKED_FRAMES = (
     "shiny", "legacy", "prismatic", "cosmic", "eclipse", "questmaster", "hotstreak", "pitch", "midnight",
     "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass", "goldengloves", "cloud",
 )  # frames that get a "frame unlocked" pop-up
-OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle", "pack_open", "spotlight", "pass_claim", "xp"}  # events after which you may own new clubs
+OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle", "pack_open", "spotlight", "pass_claim", "xp", "auction_won"}  # events after which you may own new clubs
 POPUP_TIER_COLOR = {"easy": GREEN, "medium": ORANGE, "hard": RED}
 
 
@@ -8216,6 +8220,8 @@ class ResetView(discord.ui.View):
             data.pop(FAVOURITES_KEY, None)
             if data.get(FRAME_KEY) in OWNERSHIP_FRAMES:
                 data.pop(FRAME_KEY, None)
+            if isinstance(data.get(QSTATS_KEY), dict):
+                data[QSTATS_KEY] = {k: v for k, v in data[QSTATS_KEY].items() if k != "kept_frames"}  # a reset also wipes the frames you kept
             player.extra_data = data
             await player.asave(update_fields=["extra_data"])
 
@@ -8514,6 +8520,7 @@ CLUB_BOARD_PAGES = (
     ("fragments", "League fragments", "🧩", "Logo fragments owned across every league"),
     ("scouting", "Scouting missions", "🔭", "Missions finished with /club scout and /club scout-gold (failed ones count too)"),
     ("quickmatch", "Quick match wins", "⚔️", "Quick matches won with /club quickmatch, in any mode (draws don't count)"),
+    ("auctions", "Auctions won", "🔨", "Auctions won as the buyer with /auction, the weekly bot auction included"),
 )
 CLUB_BOARD_CACHE_SECONDS = 60
 _club_board_cache: dict = {"at": 0.0, "boards": None}
@@ -8536,7 +8543,7 @@ def club_board_values(row: dict) -> dict[str, int]:
     }
 
 
-def build_club_boards(rows: list[dict], fragment_rows=(), scout_rows=(), quickmatch_rows=()) -> dict[str, list[tuple[int, int]]]:
+def build_club_boards(rows: list[dict], fragment_rows=(), scout_rows=(), quickmatch_rows=(), auction_rows=()) -> dict[str, list[tuple[int, int]]]:
     """{page key: [(discord id, number), ...] best first}. Players with 0 are left out. Ties: more different clubs, then who joined first.
 
     `fragment_rows` holds (discord id, fragments owned, player id) for the League fragments page (ties: who joined first).
@@ -8545,7 +8552,7 @@ def build_club_boards(rows: list[dict], fragment_rows=(), scout_rows=(), quickma
     for row in rows:
         values = club_board_values(row)
         for key in boards:
-            if key not in ("fragments", "scouting", "quickmatch") and values[key] > 0:
+            if key not in ("fragments", "scouting", "quickmatch", "auctions") and values[key] > 0:
                 boards[key].append((row["player__discord_id"], values[key], values["kinds"], row["player_id"]))
     for discord_id, amount, player_id in fragment_rows:
         if amount > 0:
@@ -8559,6 +8566,9 @@ def build_club_boards(rows: list[dict], fragment_rows=(), scout_rows=(), quickma
     for discord_id, amount, player_id in quickmatch_rows:  # (discord id, quick matches won, player id)
         if amount > 0:
             boards["quickmatch"].append((discord_id, amount, 0, player_id))
+    for discord_id, amount, player_id in auction_rows:  # (discord id, auctions won, player id)
+        if amount > 0:
+            boards["auctions"].append((discord_id, amount, 0, player_id))
     result = {}
     for key, entries in boards.items():
         entries.sort(key=lambda e: (-e[1], -e[2], e[3]))
@@ -8595,6 +8605,22 @@ async def load_quickmatch_rows() -> list[tuple[int, int, int]]:
     return rows
 
 
+async def load_auction_rows() -> list[tuple[int, int, int]]:
+    """(discord id, auctions won, player id) for every player who has won an auction."""
+    rows: list[tuple[int, int, int]] = []
+    try:
+        query = (
+            Auction.objects.filter(status=Auction.SOLD, bidder__isnull=False)
+            .values("bidder_id", "bidder__discord_id")
+            .annotate(won=Count("id"))
+        )
+        async for row in query:
+            rows.append((row["bidder__discord_id"], row["won"], row["bidder_id"]))
+    except Exception:
+        log.exception("Could not load the auction leaderboard")
+    return rows
+
+
 async def load_club_boards() -> dict[str, list[tuple[int, int]]]:
     """Every leaderboard page (kept for a minute, so many people opening it doesn't hit the database every time)."""
     now = time.monotonic()
@@ -8614,7 +8640,7 @@ async def load_club_boards() -> dict[str, list[tuple[int, int]]]:
         )
     )
     rows = [row async for row in query]
-    boards = build_club_boards(rows, await load_fragment_rows(), await load_scout_rows(), await load_quickmatch_rows())
+    boards = build_club_boards(rows, await load_fragment_rows(), await load_scout_rows(), await load_quickmatch_rows(), await load_auction_rows())
     _club_board_cache["boards"] = boards
     _club_board_cache["at"] = now
     return boards
@@ -10428,9 +10454,11 @@ class QuickMatchView(discord.ui.View):
         self.last_interaction = None
         if vs_bot:
             self.remove_item(self.pick_button)
+            self.direct_buttons = {}
             for direction in QM_DIRS:
                 button = discord.ui.Button(label=QM_LABEL[direction], emoji=QM_EMOJI[direction], style=discord.ButtonStyle.primary)
                 button.callback = self.make_direct(direction)
+                self.direct_buttons[direction] = button
                 self.add_item(button)
         for player in self.players:
             if player.id:
@@ -10458,13 +10486,21 @@ class QuickMatchView(discord.ui.View):
             text += f"\n{self.last}\n"
         attacker = self.players[engine.attacker]
         defender = self.players[engine.defender]
-        text += f"\n⚔️ **{attacker.display_name}** attacks, 🛡️ **{defender.display_name}** defends.\n"
+        text += f"\n⚔️ **ATTACKING:** {attacker.display_name}\n🛡️ **DEFENDING:** {defender.display_name}\n"
         text += f"Attack: {qm_bar(engine.step, steps)} (needs {steps} steps in a row)\n"
         if self.vs_bot:
-            text += f"Pick **Left**, **Centre** or **Right** in {QM_PICK_TIME} seconds."
+            you_attack = engine.attacker == 0
+            for direction, button in self.direct_buttons.items():
+                button.label = f"{'Attack' if you_attack else 'Guard'} {QM_LABEL[direction]}"
+            text += (
+                f"**Your turn to {'⚔️ ATTACK' if you_attack else '🛡️ DEFEND'}!** "
+                f"Pick where to {'go' if you_attack else 'guard'} in {QM_PICK_TIME} seconds."
+            )
         else:
             text += f"Both of you press **Pick your move**. You have {QM_PICK_TIME} seconds."
         embed = discord.Embed(title=f"Quick match: {a.display_name} vs {b.display_name}", description=text)
+        if self.vs_bot:
+            embed.color = discord.Color.blue() if engine.attacker == 0 else discord.Color.orange()  # blue: you attack, orange: you defend
         embed.set_footer(text=f"First to {goals} goals, or the higher score after {self.rules['max_attacks']} attacks each")
         return embed
 
@@ -10565,7 +10601,7 @@ class QuickMatchView(discord.ui.View):
         elif info["outcome"] == "goal":
             self.last = f"{pair}: through for the third time! ⚽ **GOAL for {attacker.display_name}!**" if steps == 3 else f"{pair}: ⚽ **GOAL for {attacker.display_name}!**"
         else:
-            self.last = f"{pair}: 🧤 **intercepted!** {attacker.display_name}'s attack is over."
+            self.last = f"{pair}: 🚫 **Intercepted!** {attacker.display_name}'s attack is over."
         for player in self.players:
             if player.id not in self.auto and player.id:
                 self.misses[player.id] = 0
@@ -11126,6 +11162,1046 @@ class ClubGame(commands.Cog):
         self.rounds[interaction.channel_id] = view
 
 
+# ===================================================================== Auctions (/auction)
+AUCTION_GROUP = "auction"
+AUCTION_MIN_PRICE = 100  # lowest starting bid (and lowest target)
+AUCTION_MAX_BID = 50000  # no bid can go higher; a bid this high wins at once
+AUCTION_LIST_COST = 100  # coins it costs to put a club up (not refunded)
+AUCTION_MAX_ACTIVE = 3  # running auctions one player may have
+AUCTION_MAX_DAYS = 30  # a player auction ends by itself after this (the seller can end it sooner)
+AUCTION_RAISE_PERCENT = 5  # a new bid must beat the last one by this much...
+AUCTION_MIN_RAISE = 10  # ...and by at least this many coins
+BOT_AUCTION_DAYS = 7  # the weekly bot auction runs this long
+BOT_AUCTION_START = 100
+BOT_AUCTION_COSMIC_CHANCE = 0.25  # the weekly club is prismatic, or cosmic with this chance
+AUCTION_CHECK_SECONDS = 60  # how often finished auctions are settled and the weekly auction is started
+AUCTION_PER_PAGE = 6  # auctions per page of /auction market
+AUCTION_LOCK = asyncio.Lock()  # one auction change at a time (bids, endings), so coins and clubs never get mixed up
+AUCTION_TIERS = ("normal", "shiny", "prismatic", "cosmic", "eclipse")
+KEPT_FRAMES_KEY = "kept_frames"  # inside the player's progress numbers: frames earned by owning clubs, kept forever
+
+
+def money_name() -> str:
+    return settings.currency_name or "coins"
+
+
+def normal_copies(row) -> int:
+    return row.count - row.shiny_count - row.prismatic_count - row.cosmic_count - row.eclipse_count
+
+
+def copies_of(row, tier: str) -> int:
+    return normal_copies(row) if tier == "normal" else int(getattr(row, TIER_FIELD[tier], 0) or 0)
+
+
+def tier_label(tier: str) -> str:
+    return "Normal" if tier == "normal" else TIER_NAME[tier]
+
+
+def auction_label(club, tier: str) -> str:
+    """For example: (⭐) **Juventus** 💎 Shiny"""
+    marks = f"{LEGACY_MARK} " if club.is_legacy else ""
+    extra = f" {TIER_EMOJI[tier]} {TIER_NAME[tier]}" if tier != "normal" else ""
+    return f"{marks}**{club.name}**{extra}"
+
+
+def auction_next_min(a) -> int:
+    """The lowest bid that is allowed right now."""
+    if not a.bid_count:
+        return a.start_price
+    return min(AUCTION_MAX_BID, a.bid + max(AUCTION_MIN_RAISE, math.ceil(a.bid * AUCTION_RAISE_PERCENT / 100)))
+
+
+async def load_auction_settings():
+    row = await AuctionSettings.objects.afirst()
+    if row is None:
+        row = await AuctionSettings.objects.acreate()
+    return row
+
+
+async def load_auction(auction_id: int):
+    return await Auction.objects.select_related("club", "seller", "bidder").filter(id=auction_id).afirst()
+
+
+async def pay_coins(discord_id: int, amount: int):
+    if amount <= 0 or not settings.currency_name:
+        return
+    async with user_lock(discord_id):
+        player, _ = await Player.objects.aget_or_create(discord_id=discord_id)
+        await player.add_money(amount)
+
+
+async def charge_coins(discord_id: int, amount: int) -> bool:
+    """Take coins from a player. False (and nothing taken) if they don't have enough."""
+    if amount <= 0:
+        return True
+    async with user_lock(discord_id):
+        player, _ = await Player.objects.aget_or_create(discord_id=discord_id)
+        try:
+            await player.remove_money(amount)
+        except ValueError:
+            return False
+    return True
+
+
+async def take_copy(player: Player, club_id: int, tier: str) -> bool:
+    """Remove one copy of this version of a club from a player's collection. False if they don't have one.
+
+    When it was their last copy the whole entry goes, so the club is no longer "found" by them.
+    """
+    rows = ClubOwnership.objects.filter(player=player, club_id=club_id)
+    if tier == "normal":
+        changed = await rows.filter(
+            count__gt=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count")
+        ).aupdate(count=F("count") - 1)
+    else:
+        field = TIER_FIELD[tier]
+        changed = await rows.filter(**{f"{field}__gte": 1, "count__gte": 1}).aupdate(
+            count=F("count") - 1, **{field: F(field) - 1}
+        )
+    if not changed:
+        return False
+    await rows.filter(count__lte=0).adelete()
+    return True
+
+
+async def keep_unlocked_frames(player: Player):
+    """Frames you earn by owning clubs are yours forever: remember them before a club leaves the collection."""
+    extra = dict(player.extra_data or {})
+    raw = extra.get(QSTATS_KEY)
+    stats = dict(raw) if isinstance(raw, dict) else {}
+    kept = set(stats.get(KEPT_FRAMES_KEY) or [])
+    changed = False
+    for key in sorted(OWNERSHIP_FRAMES):
+        if key in kept:
+            continue
+        try:
+            if await frame_lock_reason(player, key) is None:
+                kept.add(key)
+                changed = True
+        except Exception:
+            log.exception("Could not check frame %s", key)
+    if changed:
+        stats[KEPT_FRAMES_KEY] = sorted(kept)
+        extra[QSTATS_KEY] = stats
+        player.extra_data = extra
+        await player.asave(update_fields=["extra_data"])
+
+
+async def drop_favourite(discord_id: int, club_id: int):
+    async with user_lock(discord_id):
+        player, _ = await Player.objects.aget_or_create(discord_id=discord_id)
+        data = dict(player.extra_data or {})
+        raw = data.get(FAVOURITES_KEY)
+        if isinstance(raw, list) and club_id in raw:
+            data[FAVOURITES_KEY] = [None if value == club_id else value for value in raw]
+            player.extra_data = data
+            await player.asave(update_fields=["extra_data"])
+
+
+async def active_auctions_of(player: Player) -> int:
+    return await Auction.objects.filter(seller=player, status=Auction.ACTIVE).acount()
+
+
+async def check_listing(user_id: int, club_id: int, tier: str):
+    """Can this player list this copy right now? Returns (error text or None, club, ownership row)."""
+    if not settings.currency_name:
+        return "Currency is not enabled, so there are no auctions.", None, None
+    config = await load_auction_settings()
+    if not config.channel_id:
+        return "Auctions aren't set up yet. An admin needs to pick the auction channel with /auction channel first.", None, None
+    if tier not in AUCTION_TIERS:
+        return "Please pick a club from the list that appears as you type.", None, None
+    player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+    row = await ClubOwnership.objects.filter(player=player, club_id=club_id, club__enabled=True).select_related("club").afirst()
+    if row is None or copies_of(row, tier) < 1:
+        return "You don't have that copy of the club (any more).", None, None
+    if await active_auctions_of(player) >= AUCTION_MAX_ACTIVE:
+        return f"You already have {AUCTION_MAX_ACTIVE} auctions running. End one first.", None, None
+    if player.money < AUCTION_LIST_COST:
+        return f"Listing costs {AUCTION_LIST_COST} {money_name()} and you have {player.money}.", None, None
+    return None, row.club, row
+
+
+async def create_listing(user_id: int, club_id: int, tier: str, start: int, target: int):
+    """List one copy. Returns (error text or None, auction). The 100 coins and the copy are taken here."""
+    async with AUCTION_LOCK:
+        error, club, _row = await check_listing(user_id, club_id, tier)
+        if error:
+            return error, None
+        if not AUCTION_MIN_PRICE <= start <= AUCTION_MAX_BID or not start <= target <= AUCTION_MAX_BID:
+            return f"The starting bid must be {AUCTION_MIN_PRICE}-{AUCTION_MAX_BID:,} and the target at least the starting bid.", None
+        if not await charge_coins(user_id, AUCTION_LIST_COST):
+            return f"Listing costs {AUCTION_LIST_COST} {money_name()}.", None
+        async with user_lock(user_id):
+            player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+            try:
+                await keep_unlocked_frames(player)  # before the club leaves: earned frames stay yours
+            except Exception:
+                log.exception("Could not keep the unlocked frames")
+            taken = await take_copy(player, club_id, tier)
+        if not taken:
+            await pay_coins(user_id, AUCTION_LIST_COST)
+            return "You don't have that copy of the club (any more).", None
+        player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        if not await ClubOwnership.objects.filter(player=player, club_id=club_id).aexists():
+            await drop_favourite(user_id, club_id)  # it was your last copy, so it can't stay a favourite
+        auction = await Auction.objects.acreate(
+            seller=player,
+            club=club,
+            tier=tier,
+            start_price=start,
+            target_price=target,
+            ends_at=timezone.now() + timedelta(days=AUCTION_MAX_DAYS),
+        )
+    return None, await load_auction(auction.id)
+
+
+async def abort_listing(auction_id: int):
+    """The listing message couldn't be posted: give the club and the listing fee back."""
+    async with AUCTION_LOCK:
+        auction = await load_auction(auction_id)
+        if auction is None or auction.status != Auction.ACTIVE:
+            return
+        auction.status = Auction.CANCELLED
+        auction.finished_at = timezone.now()
+        await auction.asave(update_fields=["status", "finished_at"])
+        if auction.seller_id:
+            seller, _ = await Player.objects.aget_or_create(discord_id=auction.seller.discord_id)
+            await record_find(seller, auction.club, auction.tier)
+            await pay_coins(auction.seller.discord_id, AUCTION_LIST_COST)
+
+
+async def settle_locked(auction, how: str) -> dict:
+    """Finish a running auction. The caller holds AUCTION_LOCK. how: "expired", "accepted" or "cancelled"."""
+    club = auction.club
+    seller_id = auction.seller.discord_id if auction.seller_id else None
+    if how != "cancelled" and auction.bid_count > 0 and auction.bidder_id:
+        winner_id = auction.bidder.discord_id
+        winner, _ = await Player.objects.aget_or_create(discord_id=winner_id)
+        await record_find(winner, club, auction.tier)
+        if seller_id:
+            await pay_coins(seller_id, auction.bid)  # the bidder's coins were already taken when they bid
+        auction.status = Auction.SOLD
+        result = {"kind": "sold", "winner": winner_id, "seller": seller_id, "price": auction.bid, "how": how}
+    else:
+        if seller_id:
+            seller, _ = await Player.objects.aget_or_create(discord_id=seller_id)
+            await record_find(seller, club, auction.tier)
+        auction.status = Auction.CANCELLED if how == "cancelled" else Auction.ENDED
+        result = {"kind": "cancelled" if how == "cancelled" else "ended", "seller": seller_id, "price": 0, "how": how}
+    auction.finished_at = timezone.now()
+    await auction.asave(update_fields=["status", "finished_at"])
+    return result
+
+
+async def place_bid(user_id: int, auction_id: int, amount: int):
+    """Place a bid. Returns (error text or None, info dict). The coins are taken now and refunded if someone outbids you."""
+    async with AUCTION_LOCK:
+        auction = await load_auction(auction_id)
+        if auction is None or auction.status != Auction.ACTIVE:
+            return "This auction is over.", None
+        if auction.seller_id and auction.seller.discord_id == user_id:
+            return "You can't bid on your own auction.", None
+        if auction.bidder_id and auction.bidder.discord_id == user_id:
+            return "You're already the highest bidder.", None
+        if amount > AUCTION_MAX_BID:
+            return f"Bids can't go above {AUCTION_MAX_BID:,} {money_name()}.", None
+        lowest = auction_next_min(auction)
+        if amount < lowest:
+            return f"Your bid has to be at least **{lowest:,}** {money_name()}.", None
+        if not settings.currency_name:
+            return "Currency is not enabled.", None
+        if not await charge_coins(user_id, amount):
+            return f"You need **{amount:,}** {money_name()} to bid that (it's held until you're outbid or the auction ends).", None
+        previous_id = auction.bidder.discord_id if auction.bidder_id else None
+        previous_bid = auction.bid
+        bidder, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        auction.bidder = bidder
+        auction.bid = amount
+        auction.bid_count += 1
+        await auction.asave(update_fields=["bidder", "bid", "bid_count"])
+        if previous_id is not None:
+            await pay_coins(previous_id, previous_bid)
+        result = None
+        if amount >= AUCTION_MAX_BID:
+            auction = await load_auction(auction_id)
+            result = await settle_locked(auction, "accepted")
+    info = {"auction_id": auction_id, "amount": amount, "outbid": previous_id, "outbid_amount": previous_bid, "result": result}
+    return None, info
+
+
+async def end_auction(auction_id: int, how: str, by_user_id: int | None = None):
+    """End an auction. Returns (error text or None, result dict). by_user_id is the seller for "accepted" and "cancelled"."""
+    async with AUCTION_LOCK:
+        auction = await load_auction(auction_id)
+        if auction is None or auction.status != Auction.ACTIVE:
+            return "This auction is already over.", None
+        if how in ("accepted", "cancelled"):
+            if not auction.seller_id or auction.seller.discord_id != by_user_id:
+                return "That isn't your auction.", None
+            if how == "accepted" and auction.bid_count < 1:
+                return "Nobody has bid yet, so there's nothing to accept. You can cancel it instead.", None
+            if how == "cancelled" and auction.bid_count > 0:
+                return "Someone has already bid, so you can't withdraw it. Accept the highest bid or let it run.", None
+        result = await settle_locked(auction, how)
+    return None, result
+
+
+# ---- the pictures and messages of an auction
+def auction_embed(a) -> discord.Embed:
+    club = a.club
+    marks = f"{LEGACY_MARK} " if club.is_legacy else ""
+    tier_text = f" ({TIER_NAME[a.tier]}{TIER_EMOJI[a.tier]})" if a.tier != "normal" else ""
+    seller = f"<@{a.seller.discord_id}>" if a.seller_id and a.seller else "**The bot** (weekly auction)"
+    coins = money_name()
+    lines = [f"Seller: {seller}"]
+    if a.status == Auction.ACTIVE:
+        if a.bid_count:
+            lines.append(f"💰 Highest bid: **{a.bid:,}** {coins} by <@{a.bidder.discord_id}> ({a.bid_count} {'bid' if a.bid_count == 1 else 'bids'})")
+        else:
+            lines.append(f"No bids yet. Starting bid: **{a.start_price:,}** {coins}")
+        if a.target_price:
+            lines.append(f"🎯 Seller's target: **{a.target_price:,}** {coins}")
+        lines.append(f"Next bid: at least **{auction_next_min(a):,}** {coins}. A bid of {AUCTION_MAX_BID:,} wins straight away.")
+        ends = int(a.ends_at.timestamp())
+        if a.is_bot:
+            lines.append(f"⏰ Ends <t:{ends}:R> - the highest bidder wins.")
+        else:
+            lines.append(f"Listed <t:{int(a.created_at.timestamp())}:R>. The seller can end it any time, or it ends <t:{ends}:R>.")
+        lines.append("Press **Bid** or use `/auction bid`.")
+        color = GOLD if a.is_bot else (TIER_COLOR[a.tier] if a.tier != "normal" else discord.Color.blurple())
+    elif a.status == Auction.SOLD:
+        lines.append(f"🏆 Sold to <@{a.bidder.discord_id}> for **{a.bid:,}** {coins} after {a.bid_count} {'bid' if a.bid_count == 1 else 'bids'}.")
+        color = GREEN
+    elif a.status == Auction.CANCELLED:
+        lines.append("↩️ Withdrawn by the seller.")
+        color = RED
+    else:
+        lines.append("⌛ Ended with no bids." + (" The club is back with the seller." if a.seller_id else ""))
+        color = RED
+    embed = discord.Embed(title=f"🔨 {marks}{club.name}{tier_text}", description="\n".join(lines), color=color)
+    embed.set_image(url="attachment://auction.png")
+    embed.set_footer(text=f"Auction #{a.id}" + (" - weekly bot auction" if a.is_bot else ""))
+    return embed
+
+
+class AuctionBidModal(discord.ui.Modal, title="Place a bid"):
+    amount = discord.ui.TextInput(label="Your bid in coins", placeholder="For example 500", max_length=12)
+
+    def __init__(self, auction_id: int):
+        super().__init__()
+        self.auction_id = auction_id
+
+    async def on_submit(self, interaction: discord.Interaction):
+        text = re.sub(r"[,\s_]", "", str(self.amount.value))
+        if not text.isdigit():
+            await interaction.response.send_message("Please type a whole number, like 500.", ephemeral=True)
+            return
+        await bid_flow(interaction, self.auction_id, int(text))
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception):
+        log.exception("Error in an auction bid", exc_info=error)
+        if not interaction.response.is_done():
+            await interaction.response.send_message("Something went wrong.", ephemeral=True)
+
+
+class AuctionBidButton(discord.ui.DynamicItem[discord.ui.Button], template=r"catchcoins:auction:bid:(?P<id>[0-9]+)"):
+    """The Bid button under an auction. It keeps working after the bot restarts."""
+
+    def __init__(self, auction_id: int):
+        super().__init__(
+            discord.ui.Button(label="Bid", emoji="🔨", style=discord.ButtonStyle.success, custom_id=f"catchcoins:auction:bid:{auction_id}")
+        )
+        self.auction_id = auction_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Button, match, /):
+        return cls(int(match["id"]))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await interaction.client.blacklist_check(interaction)
+
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.send_modal(AuctionBidModal(self.auction_id))
+
+
+def auction_view(auction_id: int) -> discord.ui.View:
+    view = discord.ui.View(timeout=None)
+    view.add_item(AuctionBidButton(auction_id))
+    return view
+
+
+async def auction_channel(bot, channel_id: int | None = None):
+    if channel_id is None:
+        channel_id = (await load_auction_settings()).channel_id
+    if not channel_id:
+        return None
+    channel = bot.get_channel(channel_id)
+    if channel is None:
+        try:
+            channel = await bot.fetch_channel(channel_id)
+        except Exception:
+            return None
+    return channel
+
+
+async def announce(bot, text: str, ping_ids=()) -> bool:
+    """Say something in the auction channel, pinging these players. If the channel can't be used, they get a DM instead."""
+    ids = [i for i in dict.fromkeys(ping_ids) if i]
+    try:
+        channel = await auction_channel(bot)
+        if channel is None:
+            raise RuntimeError("no auction channel")
+        await channel.send(content=text, allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=i) for i in ids]))
+        return True
+    except Exception:
+        log.warning("Could not post in the auction channel", exc_info=True)
+    for user_id in ids:
+        try:
+            user = bot.get_user(user_id) or await bot.fetch_user(user_id)
+            await user.send(text)
+        except Exception:
+            log.warning("Could not DM %s about an auction", user_id)
+    return False
+
+
+async def post_listing(bot, auction):
+    """Post the auction message (picture, details, Bid button). Raises if it can't."""
+    channel = await auction_channel(bot)
+    if channel is None:
+        raise RuntimeError("no auction channel")
+    club = auction.club
+    data = await asyncio.to_thread(read_image, club)
+    image = await asyncio.to_thread(build_spawn_image, data, club_kind(club, auction.tier), auction.tier)
+    if auction.is_bot:
+        content = "🌟 **This week's bot auction!** The highest bidder after 7 days wins it."
+    else:
+        content = f"🔨 New auction from <@{auction.seller.discord_id}>!"
+    message = await channel.send(
+        content=content,
+        embed=auction_embed(auction),
+        file=discord.File(io.BytesIO(image), filename="auction.png"),
+        view=auction_view(auction.id),
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+    auction.channel_id = channel.id
+    auction.message_id = message.id
+    await auction.asave(update_fields=["channel_id", "message_id"])
+
+
+async def refresh_listing(bot, auction_id: int):
+    """Update the auction message (new price, or marked as finished)."""
+    try:
+        auction = await load_auction(auction_id)
+        if auction is None or not auction.channel_id or not auction.message_id:
+            return
+        channel = await auction_channel(bot, auction.channel_id)
+        if channel is None:
+            return
+        view = auction_view(auction.id) if auction.status == Auction.ACTIVE else None
+        await channel.get_partial_message(auction.message_id).edit(embed=auction_embed(auction), view=view)
+    except Exception:
+        log.warning("Could not update an auction message", exc_info=True)
+
+
+async def announce_bid(bot, info: dict):
+    auction = await load_auction(info["auction_id"])
+    if auction is None:
+        return
+    club_text = auction_label(auction.club, auction.tier)
+    bidder_id = auction.bidder.discord_id if auction.bidder_id else None
+    if info["result"] is not None:
+        await announce_result(bot, auction, info["result"], full_price=True, outbid=(info["outbid"], info["outbid_amount"]))
+        return
+    seller = f"<@{auction.seller.discord_id}> " if auction.seller_id else ""
+    text = f"🔨 {seller}<@{bidder_id}> bid **{info['amount']:,}** {money_name()} on {club_text} (auction #{auction.id})."
+    pings = [auction.seller.discord_id if auction.seller_id else None, bidder_id]
+    if info["outbid"]:
+        text += f"\n<@{info['outbid']}>, you were outbid! Your {info['outbid_amount']:,} {money_name()} are back in your balance."
+        pings.append(info["outbid"])
+    await announce(bot, text, pings)
+    await refresh_listing(bot, auction.id)
+
+
+async def announce_result(bot, auction, result: dict, full_price: bool = False, outbid=None):
+    """Post how an auction ended and update its message. Also counts quests for the winner."""
+    club_text = auction_label(auction.club, auction.tier)
+    seller = result.get("seller")
+    pings = [seller]
+    if result["kind"] == "sold":
+        winner = result["winner"]
+        pings.append(winner)
+        if full_price:
+            text = f"💥 <@{winner}> paid the full **{result['price']:,}** {money_name()} and won {club_text}!"
+        elif result["how"] == "accepted":
+            text = f"🤝 {f'<@{seller}> accepted ' if seller else 'The highest bid was accepted: '}<@{winner}>'s bid of **{result['price']:,}** {money_name()} and sold {club_text}."
+        else:
+            text = f"🏆 <@{winner}> won {club_text} for **{result['price']:,}** {money_name()}!"
+        if seller:
+            text += f"\n<@{seller}> got the coins."
+        if outbid and outbid[0]:
+            pings.append(outbid[0])
+            text += f"\n<@{outbid[0]}>, you were outbid (your {outbid[1]:,} {money_name()} are back)."
+    elif result["kind"] == "cancelled":
+        text = f"↩️ <@{seller}> withdrew {club_text} from the auction."
+    else:
+        if seller:
+            text = f"⌛ Nobody bid on {club_text}, so the auction ended and the club is back with <@{seller}>."
+        else:
+            text = f"⌛ Nobody bid on this week's bot auction ({club_text}). A new one starts next Monday."
+    await announce(bot, text, pings)
+    await refresh_listing(bot, auction.id)
+    if result["kind"] == "sold":
+        club = auction.club
+        await fire_quest(
+            result["winner"],
+            {"kind": "auction_won", "tier": auction.tier, "xp": club_xp(bool(club.is_legacy), auction.tier)},
+        )
+
+
+async def bid_flow(interaction: discord.Interaction, auction_id: int, amount: int):
+    """A bid from the button or from /auction bid."""
+    await interaction.response.defer(ephemeral=True)
+    error, info = await place_bid(interaction.user.id, auction_id, amount)
+    if error:
+        await interaction.followup.send(error, ephemeral=True)
+        return
+    if info["result"] is not None:
+        await interaction.followup.send(f"💥 You paid the full {amount:,} {money_name()} and won it!", ephemeral=True)
+    else:
+        await interaction.followup.send(f"✅ You're the highest bidder with **{amount:,}** {money_name()}. They're held until you're outbid or the auction ends.", ephemeral=True)
+    await announce_bid(interaction.client, info)
+
+
+async def finish_auction(bot, auction_id: int, how: str, by_user_id: int | None = None):
+    """End an auction and tell the channel. Returns an error text, or None."""
+    error, result = await end_auction(auction_id, how, by_user_id)
+    if error:
+        return error
+    auction = await load_auction(auction_id)
+    await announce_result(bot, auction, result)
+    return None
+
+
+async def create_weekly_auction(bot):
+    """Start this week's bot auction if there isn't one yet (a random prismatic or cosmic club, from 100 coins, for 7 days)."""
+    config = await load_auction_settings()
+    if not config.bot_auctions or not config.channel_id:
+        return None
+    _key, reset = quest_week()
+    week_start = reset - timedelta(days=7)
+    async with AUCTION_LOCK:
+        if await Auction.objects.filter(is_bot=True, created_at__gte=week_start).aexists():
+            return None
+        ids = [club_id async for club_id in Club.objects.filter(enabled=True).values_list("id", flat=True)]
+        if not ids:
+            return None
+        club = await Club.objects.filter(id=random.choice(ids)).afirst()
+        tier = "cosmic" if random.random() < BOT_AUCTION_COSMIC_CHANCE else "prismatic"
+        auction = await Auction.objects.acreate(
+            club=club, tier=tier, start_price=BOT_AUCTION_START, is_bot=True,
+            ends_at=timezone.now() + timedelta(days=BOT_AUCTION_DAYS),
+        )
+    auction = await load_auction(auction.id)
+    try:
+        await post_listing(bot, auction)
+    except Exception:
+        log.exception("Could not post the weekly bot auction")
+        await Auction.objects.filter(id=auction.id).adelete()  # tried again next minute
+        return None
+    return auction
+
+
+async def run_auction_tick(bot):
+    """Settle auctions that ran out of time and start the weekly bot auction when it is due."""
+    due = [a async for a in Auction.objects.filter(status=Auction.ACTIVE, ends_at__lte=timezone.now()).values_list("id", flat=True)]
+    for auction_id in due:
+        try:
+            await finish_auction(bot, auction_id, "expired")
+        except Exception:
+            log.exception("Could not end auction %s", auction_id)
+    try:
+        await create_weekly_auction(bot)
+    except Exception:
+        log.exception("The weekly bot auction failed")
+
+
+# ---- the market picture
+def time_left_text(moment) -> str:
+    seconds = max(0, int((moment - timezone.now()).total_seconds()))
+    days, rest = divmod(seconds, 86400)
+    hours = rest // 3600
+    if days:
+        return f"{days}d {hours}h"
+    minutes = (rest % 3600) // 60
+    return f"{hours}h {minutes}m" if hours else f"{minutes}m"
+
+
+def kind_badge(club, tier: str) -> str:
+    if tier != "normal":
+        return TIER_NAME[tier].upper()
+    if club.featured:
+        return "FEATURED"
+    return "LEGACY" if club.is_legacy else "NORMAL"
+
+
+def build_market_image(entries) -> bytes:
+    """A grid of the auctions on one page. Every club is drawn on the same background as when it spawns, so you can tell
+    at a glance whether it is legacy, shiny, prismatic, cosmic or eclipse. entries: (club picture bytes, auction)."""
+    theme = THEMES["dark"]
+    cols, tile, pad, text_h = 3, 300, 30, 112
+    weekly = bool(entries) and entries[0][1].is_bot
+    banner = 74 if weekly else 0
+    rows = max(1, -(-len(entries) // cols))
+    width = cols * tile + (cols + 1) * pad
+    height = pad + (banner + pad if weekly else 0) + rows * (tile + text_h + pad)
+    canvas = Image.new("RGB", (width, height), theme["bg"])
+    draw = ImageDraw.Draw(canvas, "RGBA")
+    big, mid, small = get_font(34), get_font(27), get_font(22)
+    top = pad
+    if weekly:
+        auction = entries[0][1]
+        draw.rounded_rectangle([pad, pad, width - pad, pad + banner], radius=20, fill=(214, 170, 50), outline=(255, 226, 140), width=3)
+        draw.text((pad + 26, pad + 18), "WEEKLY BOT AUCTION", font=big, fill=(60, 40, 5))
+        ends = f"ends in {time_left_text(auction.ends_at)}"
+        draw.text((width - pad - 26 - draw.textlength(ends, font=mid), pad + 22), ends, font=mid, fill=(60, 40, 5))
+        top = pad + banner + pad
+    for index, (data, a) in enumerate(entries):
+        col, row = index % cols, index // cols
+        x = pad + col * (tile + pad)
+        y = top + row * (tile + text_h + pad)
+        picture = make_tile(data, (tile, tile), club_kind(a.club, a.tier), a.tier)
+        canvas.paste(picture, (x, y), picture)
+        label = kind_badge(a.club, a.tier)
+        icon = 22 if a.tier != "normal" else 0
+        label_w = draw.textlength(label, font=small)
+        pill_w = int(label_w + 24 + (icon + 8 if icon else 0))
+        draw.rounded_rectangle([x + 12, y + 12, x + 12 + pill_w, y + 12 + 36], radius=18, fill=(0, 0, 0, 170))
+        text_x = x + 24
+        if icon:
+            symbol = tier_icon(a.tier, icon)
+            canvas.paste(symbol, (x + 24, y + 19), symbol)
+            text_x += icon + 8
+        draw.text((text_x, y + 17), label, font=small, fill=(255, 255, 255))
+        number = f"#{a.id}"
+        number_w = draw.textlength(number, font=small)
+        draw.rounded_rectangle([x + tile - 12 - number_w - 24, y + 12, x + tile - 12, y + 48], radius=18, fill=(0, 0, 0, 170))
+        draw.text((x + tile - 24 - number_w, y + 17), number, font=small, fill=(255, 255, 255))
+        ty = y + tile + 8
+        draw.text((x + 4, ty), fit_text(draw, a.club.name, mid, tile - 8), font=mid, fill=theme["text"])
+        price = f"{a.bid:,} coins" if a.bid_count else f"from {a.start_price:,}"
+        draw.text((x + 4, ty + 36), price, font=big, fill=(238, 196, 70))
+        detail = f"{a.bid_count} bids" if a.bid_count else "no bids"
+        if a.target_price:
+            detail += f" - target {a.target_price:,}"
+        draw.text((x + 4, ty + 78), fit_text(draw, detail, small, tile - 8), font=small, fill=(170, 172, 190))
+    out = io.BytesIO()
+    canvas.save(out, format="PNG")
+    return out.getvalue()
+
+
+async def load_market() -> list:
+    """Running auctions: the weekly bot auction first, then the ones that end soonest."""
+    rows = [a async for a in Auction.objects.select_related("club", "seller", "bidder").filter(status=Auction.ACTIVE, club__enabled=True)]
+    rows.sort(key=lambda a: (not a.is_bot, a.ends_at, a.id))
+    return rows
+
+
+class AuctionMarketView(PagedView):
+    """/auction market: the running auctions, six to a page, drawn on their rarity backgrounds."""
+
+    def __init__(self, user_id: int, auctions: list, bot):
+        super().__init__(user_id, -(-len(auctions) // AUCTION_PER_PAGE), {})
+        self.auctions = auctions
+        self.bot = bot
+        self.look = discord.ui.Select(placeholder="Look closer at one auction...", options=[discord.SelectOption(label="-", value="0")], row=1)
+        self.look.callback = self.look_pressed
+        self.add_item(self.look)
+        self.sync_select()
+
+    def page_items(self) -> list:
+        start = self.page * AUCTION_PER_PAGE
+        return self.auctions[start : start + AUCTION_PER_PAGE]
+
+    def sync_select(self):
+        self.look.options = [
+            discord.SelectOption(
+                label=f"#{a.id} {a.club.name} ({tier_label(a.tier)})"[:100],
+                value=str(a.id),
+                description=(f"Highest bid {a.bid:,}" if a.bid_count else f"Starting bid {a.start_price:,}")[:100],
+            )
+            for a in self.page_items()
+        ] or [discord.SelectOption(label="-", value="0")]
+
+    async def render(self):
+        items = self.page_items()
+        pictures = []
+        for a in items:
+            try:
+                pictures.append((await asyncio.to_thread(read_image, a.club), a))
+            except Exception:
+                log.exception("Could not read a club picture for the market")
+                pictures.append((b"", a))
+        png = await asyncio.to_thread(build_market_image, pictures)
+        lines = []
+        for a in items:
+            seller = f"<@{a.seller.discord_id}>" if a.seller_id and a.seller else "the bot"
+            now = f"**{a.bid:,}** by <@{a.bidder.discord_id}>" if a.bid_count else f"from **{a.start_price:,}**"
+            target = f", target {a.target_price:,}" if a.target_price else ""
+            lines.append(f"`#{a.id}` {auction_label(a.club, a.tier)} - {now}{target} - seller {seller}")
+        embed = discord.Embed(
+            title="🔨 Auction market",
+            description="\n".join(lines) + "\n\nBid with the **Bid** button on the auction message, or `/auction bid`.",
+            color=GOLD,
+        )
+        embed.set_image(url="attachment://market.png")
+        embed.set_footer(text=f"Page {self.page + 1}/{self.pages} - {len(self.auctions)} running")
+        return embed, discord.File(io.BytesIO(png), filename="market.png")
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your market view. Run /auction market yourself!", ephemeral=True)
+            return False
+        return True
+
+    async def show(self, interaction: discord.Interaction):
+        self.update_buttons()
+        self.sync_select()
+        await interaction.response.defer()
+        embed, file = await self.render()
+        await interaction.edit_original_response(embed=embed, attachments=[file], view=self)
+
+    async def look_pressed(self, interaction: discord.Interaction):
+        auction_id = int(self.look.values[0])
+        auction = await load_auction(auction_id)
+        if auction is None:
+            await interaction.response.send_message("That auction isn't there any more.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        embed = auction_embed(auction)
+        try:
+            data = await asyncio.to_thread(read_image, auction.club)
+            image = await asyncio.to_thread(build_spawn_image, data, club_kind(auction.club, auction.tier), auction.tier)
+            file = discord.File(io.BytesIO(image), filename="auction.png")
+        except Exception:
+            log.exception("Could not draw the auction picture")
+            file = None
+        if auction.channel_id and auction.message_id and interaction.guild_id:
+            embed.add_field(
+                name="Bid here",
+                value=f"[Go to the auction message](https://discord.com/channels/{interaction.guild_id}/{auction.channel_id}/{auction.message_id})",
+                inline=False,
+            )
+        if file is not None:
+            await interaction.followup.send(embed=embed, file=file, ephemeral=True)
+        else:
+            embed.set_image(url=None)
+            await interaction.followup.send(embed=embed, ephemeral=True)
+
+
+class AuctionConfirmView(discord.ui.View):
+    """A Yes / No for something you can't take back. `action` is an async function that gets the button's interaction."""
+
+    def __init__(self, user_id: int, action, yes_label: str = "Confirm"):
+        super().__init__(timeout=60)
+        self.user_id = user_id
+        self.action = action
+        self.confirm_button.label = yes_label
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't for you.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Confirm", style=discord.ButtonStyle.success)
+    async def confirm_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        await interaction.response.edit_message(content="Working on it...", view=None)
+        await self.action(interaction)
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        await interaction.response.edit_message(content="Cancelled.", view=None)
+
+
+def parse_club_tier(value: str):
+    club_part, _, tier = value.partition(":")
+    try:
+        return int(club_part), (tier or "normal")
+    except ValueError:
+        return None, None
+
+
+class AuctionGroup(commands.GroupCog, name=AUCTION_GROUP):
+    """Auctions: sell clubs to other players, or bid on theirs."""
+
+    def __init__(self, bot):
+        self.bot = bot
+
+    async def cog_load(self):
+        self.bot.add_dynamic_items(AuctionBidButton)
+        self.auction_tick.start()
+
+    async def cog_unload(self):
+        self.auction_tick.cancel()
+        try:
+            self.bot.remove_dynamic_items(AuctionBidButton)
+        except Exception:
+            pass
+
+    @tasks.loop(seconds=AUCTION_CHECK_SECONDS)
+    async def auction_tick(self):
+        try:
+            await run_auction_tick(self.bot)
+        except Exception:
+            log.exception("The auction check failed")
+
+    @auction_tick.before_loop
+    async def before_tick(self):
+        await self.bot.wait_until_ready()
+
+    # ---- sell
+    @app_commands.command(name="sell")
+    @app_commands.describe(
+        club="Which copy of one of your clubs to sell",
+        start=f"The lowest first bid ({AUCTION_MIN_PRICE}-{AUCTION_MAX_BID:,} coins)",
+        target="The price you hope to get. Bidders see it as a guide (it must be at least the starting bid)",
+    )
+    async def sell(
+        self,
+        interaction: discord.Interaction,
+        club: str,
+        start: app_commands.Range[int, AUCTION_MIN_PRICE, AUCTION_MAX_BID],
+        target: app_commands.Range[int, AUCTION_MIN_PRICE, AUCTION_MAX_BID],
+    ):
+        """Put one of your clubs up for auction. It costs 100 coins to list."""
+        club_id, tier = parse_club_tier(club)
+        if club_id is None:
+            await interaction.response.send_message("Please pick a club from the list that appears as you type.", ephemeral=True)
+            return
+        if target < start:
+            await interaction.response.send_message("Your target can't be lower than your starting bid.", ephemeral=True)
+            return
+        error, found, row = await check_listing(interaction.user.id, club_id, tier)
+        if error:
+            await interaction.response.send_message(error, ephemeral=True)
+            return
+        last_copy = row.count <= 1
+        text = (
+            f"List {auction_label(found, tier)} for auction?\n"
+            f"Starting bid **{start:,}**, your target **{target:,}** {money_name()}.\n"
+            f"It costs **{AUCTION_LIST_COST} {money_name()}** (not refunded, even if you withdraw it). "
+            "The copy leaves your collection until it sells or you take it back.\n"
+            "End it any time with `/auction accept` (once someone has bid) or `/auction cancel` (before any bid). "
+            f"After {AUCTION_MAX_DAYS} days it ends by itself: the highest bidder wins, or it comes back to you."
+        )
+        if last_copy:
+            text += "\n⚠️ This is your **last copy**, so it will also leave your favourites."
+
+        async def do_list(button_interaction: discord.Interaction):
+            error, auction = await create_listing(interaction.user.id, club_id, tier, start, target)
+            if error:
+                await button_interaction.edit_original_response(content=error)
+                return
+            try:
+                await post_listing(interaction.client, auction)
+            except Exception:
+                log.exception("Could not post the auction")
+                await abort_listing(auction.id)
+                await button_interaction.edit_original_response(
+                    content="I couldn't post in the auction channel (is my access still there?), so nothing was listed and you weren't charged."
+                )
+                return
+            await button_interaction.edit_original_response(content=f"✅ Listed as auction **#{auction.id}** in <#{auction.channel_id}>.")
+            await fire_quest(interaction.user.id, {"kind": "auction_list"}, button_interaction)
+
+        await interaction.response.send_message(text, view=AuctionConfirmView(interaction.user.id, do_list, "List it"), ephemeral=True)
+
+    @sell.autocomplete("club")
+    async def sell_autocomplete(self, interaction: discord.Interaction, current: str):
+        player = await Player.objects.filter(discord_id=interaction.user.id).afirst()
+        if player is None:
+            return []
+        rows = ClubOwnership.objects.filter(player=player, club__enabled=True)
+        if current:
+            rows = rows.filter(club__name__icontains=current)
+        choices = []
+        async for row in rows.select_related("club").order_by("club__name")[:25]:
+            for tier in AUCTION_TIERS:
+                amount = copies_of(row, tier)
+                if amount > 0:
+                    extra = "" if tier == "normal" else f" - {TIER_EMOJI[tier]} {TIER_NAME[tier]}"
+                    choices.append(app_commands.Choice(name=f"{row.club.name}{extra} (x{amount})"[:100], value=f"{row.club_id}:{tier}"))
+            if len(choices) >= 25:
+                break
+        return choices[:25]
+
+    # ---- market
+    @app_commands.command(name="market")
+    async def market(self, interaction: discord.Interaction):
+        """See every running auction, with each club on its rarity background."""
+        await interaction.response.defer()
+        auctions = await load_market()
+        if not auctions:
+            await interaction.followup.send("No auctions are running right now. Start one with `/auction sell`!")
+            return
+        view = AuctionMarketView(interaction.user.id, auctions, interaction.client)
+        embed, file = await view.render()
+        view.message = await interaction.followup.send(
+            embed=embed, file=file, view=view, wait=True, allowed_mentions=discord.AllowedMentions.none()
+        )
+
+    # ---- bid
+    @app_commands.command(name="bid")
+    @app_commands.describe(auction="Which auction", amount=f"Your bid in coins (up to {AUCTION_MAX_BID:,})")
+    async def bid(self, interaction: discord.Interaction, auction: str, amount: app_commands.Range[int, 1, AUCTION_MAX_BID]):
+        """Bid on an auction. Your coins are held until you're outbid or it ends."""
+        try:
+            auction_id = int(auction)
+        except ValueError:
+            await interaction.response.send_message("Please pick an auction from the list that appears as you type.", ephemeral=True)
+            return
+        await bid_flow(interaction, auction_id, amount)
+
+    @bid.autocomplete("auction")
+    async def bid_autocomplete(self, interaction: discord.Interaction, current: str):
+        rows = Auction.objects.select_related("club").filter(status=Auction.ACTIVE)
+        if current:
+            number = current.lstrip("#")
+            rows = rows.filter(Q(club__name__icontains=current) | Q(id=int(number))) if number.isdigit() else rows.filter(club__name__icontains=current)
+        choices = []
+        async for a in rows.order_by("ends_at")[:25]:
+            now = f"{a.bid:,}" if a.bid_count else f"from {a.start_price:,}"
+            choices.append(app_commands.Choice(name=f"#{a.id} {a.club.name} ({tier_label(a.tier)}) - {now}"[:100], value=str(a.id)))
+        return choices
+
+    # ---- mine
+    @app_commands.command(name="mine")
+    async def mine(self, interaction: discord.Interaction):
+        """See your running auctions and the auctions you're winning."""
+        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        selling = [a async for a in Auction.objects.select_related("club", "bidder").filter(seller=player, status=Auction.ACTIVE).order_by("id")]
+        leading = [a async for a in Auction.objects.select_related("club").filter(bidder=player, status=Auction.ACTIVE).order_by("id")]
+        won = await Auction.objects.filter(bidder=player, status=Auction.SOLD).acount()
+        lines = []
+        if selling:
+            lines.append("**Selling**")
+            for a in selling:
+                now = f"highest bid **{a.bid:,}** by <@{a.bidder.discord_id}>" if a.bid_count else f"no bids (from {a.start_price:,})"
+                lines.append(f"`#{a.id}` {auction_label(a.club, a.tier)} - {now}, target {a.target_price:,}" if a.target_price else f"`#{a.id}` {auction_label(a.club, a.tier)} - {now}")
+        if leading:
+            lines.append("**You're winning**")
+            for a in leading:
+                lines.append(f"`#{a.id}` {auction_label(a.club, a.tier)} - your bid **{a.bid:,}** is the highest")
+        if not lines:
+            lines.append("You have no running auctions and no bids right now.")
+        embed = discord.Embed(title="🔨 Your auctions", description="\n".join(lines), color=GOLD)
+        embed.set_footer(text=f"Auctions won so far: {won}")
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    # ---- accept / cancel
+    async def own_auction_choices(self, interaction, current: str, with_bids: bool):
+        player = await Player.objects.filter(discord_id=interaction.user.id).afirst()
+        if player is None:
+            return []
+        rows = Auction.objects.select_related("club").filter(seller=player, status=Auction.ACTIVE)
+        rows = rows.filter(bid_count__gt=0) if with_bids else rows.filter(bid_count=0)
+        if current:
+            rows = rows.filter(club__name__icontains=current)
+        choices = []
+        async for a in rows.order_by("id")[:25]:
+            now = f"highest bid {a.bid:,}" if a.bid_count else "no bids"
+            choices.append(app_commands.Choice(name=f"#{a.id} {a.club.name} ({tier_label(a.tier)}) - {now}"[:100], value=str(a.id)))
+        return choices
+
+    @app_commands.command(name="accept")
+    @app_commands.describe(auction="Which of your auctions to end now")
+    async def accept(self, interaction: discord.Interaction, auction: str):
+        """End your auction now and sell to the highest bidder."""
+        try:
+            auction_id = int(auction)
+        except ValueError:
+            await interaction.response.send_message("Please pick one of your auctions from the list.", ephemeral=True)
+            return
+        found = await load_auction(auction_id)
+        if found is None or found.status != Auction.ACTIVE or not found.seller_id or found.seller.discord_id != interaction.user.id:
+            await interaction.response.send_message("That isn't one of your running auctions.", ephemeral=True)
+            return
+        if found.bid_count < 1:
+            await interaction.response.send_message("Nobody has bid yet, so there's nothing to accept. You can `/auction cancel` it instead.", ephemeral=True)
+            return
+
+        async def do_accept(button_interaction: discord.Interaction):
+            error = await finish_auction(interaction.client, auction_id, "accepted", interaction.user.id)
+            await button_interaction.edit_original_response(content=error or f"🤝 Sold to the highest bidder for **{found.bid:,}** {money_name()}.")
+
+        await interaction.response.send_message(
+            f"Sell {auction_label(found.club, found.tier)} to <@{found.bidder.discord_id}> for **{found.bid:,}** {money_name()} right now?",
+            view=AuctionConfirmView(interaction.user.id, do_accept, "Sell it"),
+            ephemeral=True,
+        )
+
+    @accept.autocomplete("auction")
+    async def accept_autocomplete(self, interaction: discord.Interaction, current: str):
+        return await self.own_auction_choices(interaction, current, True)
+
+    @app_commands.command(name="cancel")
+    @app_commands.describe(auction="Which of your auctions to take back")
+    async def cancel(self, interaction: discord.Interaction, auction: str):
+        """Take your club back from an auction nobody has bid on yet (the 100 coin fee isn't refunded)."""
+        try:
+            auction_id = int(auction)
+        except ValueError:
+            await interaction.response.send_message("Please pick one of your auctions from the list.", ephemeral=True)
+            return
+        found = await load_auction(auction_id)
+        if found is None or found.status != Auction.ACTIVE or not found.seller_id or found.seller.discord_id != interaction.user.id:
+            await interaction.response.send_message("That isn't one of your running auctions.", ephemeral=True)
+            return
+        if found.bid_count > 0:
+            await interaction.response.send_message("Someone has already bid, so you can't withdraw it. Accept the highest bid or let it run.", ephemeral=True)
+            return
+
+        async def do_cancel(button_interaction: discord.Interaction):
+            error = await finish_auction(interaction.client, auction_id, "cancelled", interaction.user.id)
+            await button_interaction.edit_original_response(content=error or "↩️ Withdrawn. The club is back in your collection.")
+
+        await interaction.response.send_message(
+            f"Take {auction_label(found.club, found.tier)} back? The {AUCTION_LIST_COST} {money_name()} listing fee isn't refunded.",
+            view=AuctionConfirmView(interaction.user.id, do_cancel, "Take it back"),
+            ephemeral=True,
+        )
+
+    @cancel.autocomplete("auction")
+    async def cancel_autocomplete(self, interaction: discord.Interaction, current: str):
+        return await self.own_auction_choices(interaction, current, False)
+
+    # ---- channel
+    @app_commands.command(name="channel")
+    @app_commands.describe(channel="Where auctions, bids and results are posted")
+    async def channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
+        """Admins: choose the channel for auctions and bids."""
+        allowed = await is_admin(interaction)
+        if not allowed and interaction.guild is not None:
+            allowed = bool(getattr(interaction.user, "guild_permissions", None) and interaction.user.guild_permissions.manage_guild)
+        if not allowed:
+            await interaction.response.send_message("Only admins (Manage Server) can set the auction channel.", ephemeral=True)
+            return
+        me = channel.guild.me if channel.guild is not None else None
+        if me is not None:
+            perms = channel.permissions_for(me)
+            missing = [name for name, ok in (("Send Messages", perms.send_messages), ("Embed Links", perms.embed_links), ("Attach Files", perms.attach_files)) if not ok]
+            if missing:
+                await interaction.response.send_message(f"I need these permissions in {channel.mention} first: {', '.join(missing)}.", ephemeral=True)
+                return
+        config = await load_auction_settings()
+        config.channel_id = channel.id
+        await config.asave(update_fields=["channel_id"])
+        await interaction.response.send_message(f"✅ Auctions will be posted in {channel.mention}.", ephemeral=True)
+
+
 async def setup(bot):
     post_save.connect(give_coin, sender=BallInstance, dispatch_uid=UID)
     # Each cog is added on its own, so one that fails is logged and skipped instead of taking the
@@ -11134,7 +12210,7 @@ async def setup(bot):
         await bot.add_cog(Scudettini(bot))
     except Exception:
         log.exception("Could not add the daily coins commands")
-    for cog in (ClubGroup, ClubGame, PenaltyGroup, ScoutTrips):
+    for cog in (ClubGroup, ClubGame, PenaltyGroup, ScoutTrips, AuctionGroup):
         try:
             await bot.add_cog(cog(bot))
         except Exception:
