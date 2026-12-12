@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, ShopItem, SpotlightClub
+from .models import Auction, AuctionSettings, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, ShopItem, SpotlightClub
 
 
 @admin.register(ClubFamily)
@@ -88,3 +88,33 @@ class ClubPassAdmin(admin.ModelAdmin):
     @admin.display(description="Tiers")
     def tier_count(self, obj):
         return obj.tiers.count()
+
+
+@admin.register(AuctionSettings)
+class AuctionSettingsAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "channel_id", "bot_auctions")
+
+    def has_add_permission(self, request):
+        return not AuctionSettings.objects.exists()  # one row only
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(Auction)
+class AuctionAdmin(admin.ModelAdmin):
+    list_display = ("club", "tier", "seller", "start_price", "target_price", "bid", "bidder", "bid_count", "status", "is_bot", "ends_at")
+    list_filter = ("status", "is_bot", "tier")
+    list_select_related = ("club", "seller", "bidder")
+    raw_id_fields = ("seller", "bidder", "club")
+    search_fields = ("club__name",)
+
+    # Auctions hold clubs and coins, so they are only changed by the bot. This page is for looking.
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
