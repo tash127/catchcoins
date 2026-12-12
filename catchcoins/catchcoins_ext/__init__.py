@@ -8520,7 +8520,7 @@ CLUB_BOARD_PAGES = (
     ("fragments", "League fragments", "🧩", "Logo fragments owned across every league"),
     ("scouting", "Scouting missions", "🔭", "Missions finished with /club scout and /club scout-gold (failed ones count too)"),
     ("quickmatch", "Quick match wins", "⚔️", "Quick matches won with /club quickmatch, in any mode (draws don't count)"),
-    ("auctions", "Auctions won", "🔨", "Auctions won as the buyer with /auction, the weekly bot auction included"),
+    ("auctions", "Auctions won", "💰", "Auctions won as the buyer with /auction, the weekly bot auction included"),
 )
 CLUB_BOARD_CACHE_SECONDS = 60
 _club_board_cache: dict = {"at": 0.0, "boards": None}
@@ -11479,7 +11479,7 @@ def auction_embed(a) -> discord.Embed:
     else:
         lines.append("⌛ Ended with no bids." + (" The club is back with the seller." if a.seller_id else ""))
         color = RED
-    embed = discord.Embed(title=f"🔨 {marks}{club.name}{tier_text}", description="\n".join(lines), color=color)
+    embed = discord.Embed(title=f"💰 {marks}{club.name}{tier_text}", description="\n".join(lines), color=color)
     embed.set_image(url="attachment://auction.png")
     embed.set_footer(text=f"Auction #{a.id}" + (" - weekly bot auction" if a.is_bot else ""))
     return embed
@@ -11488,9 +11488,10 @@ def auction_embed(a) -> discord.Embed:
 class AuctionBidModal(discord.ui.Modal, title="Place a bid"):
     amount = discord.ui.TextInput(label="Your bid in coins", placeholder="For example 500", max_length=12)
 
-    def __init__(self, auction_id: int):
+    def __init__(self, auction_id: int, after=None):
         super().__init__()
         self.auction_id = auction_id
+        self.after = after  # something to run once the bid is done (the market uses it to redraw itself)
 
     async def on_submit(self, interaction: discord.Interaction):
         text = re.sub(r"[,\s_]", "", str(self.amount.value))
@@ -11498,6 +11499,8 @@ class AuctionBidModal(discord.ui.Modal, title="Place a bid"):
             await interaction.response.send_message("Please type a whole number, like 500.", ephemeral=True)
             return
         await bid_flow(interaction, self.auction_id, int(text))
+        if self.after is not None:
+            await self.after()
 
     async def on_error(self, interaction: discord.Interaction, error: Exception):
         log.exception("Error in an auction bid", exc_info=error)
@@ -11510,7 +11513,7 @@ class AuctionBidButton(discord.ui.DynamicItem[discord.ui.Button], template=r"cat
 
     def __init__(self, auction_id: int):
         super().__init__(
-            discord.ui.Button(label="Bid", emoji="🔨", style=discord.ButtonStyle.success, custom_id=f"catchcoins:auction:bid:{auction_id}")
+            discord.ui.Button(label="Bid", emoji="💰", style=discord.ButtonStyle.success, custom_id=f"catchcoins:auction:bid:{auction_id}")
         )
         self.auction_id = auction_id
 
@@ -11576,7 +11579,7 @@ async def post_listing(bot, auction):
     if auction.is_bot:
         content = "🌟 **This week's bot auction!** The highest bidder after 7 days wins it."
     else:
-        content = f"🔨 New auction from <@{auction.seller.discord_id}>!"
+        content = f"💰 New auction from <@{auction.seller.discord_id}>!"
     message = await channel.send(
         content=content,
         embed=auction_embed(auction),
@@ -11614,7 +11617,7 @@ async def announce_bid(bot, info: dict):
         await announce_result(bot, auction, info["result"], full_price=True, outbid=(info["outbid"], info["outbid_amount"]))
         return
     seller = f"<@{auction.seller.discord_id}> " if auction.seller_id else ""
-    text = f"🔨 {seller}<@{bidder_id}> bid **{info['amount']:,}** {money_name()} on {club_text} (auction #{auction.id})."
+    text = f"💰 {seller}<@{bidder_id}> bid **{info['amount']:,}** {money_name()} on {club_text} (auction #{auction.id})."
     pings = [auction.seller.discord_id if auction.seller_id else None, bidder_id]
     if info["outbid"]:
         text += f"\n<@{info['outbid']}>, you were outbid! Your {info['outbid_amount']:,} {money_name()} are back in your balance."
@@ -11737,6 +11740,17 @@ def time_left_text(moment) -> str:
     return f"{hours}h {minutes}m" if hours else f"{minutes}m"
 
 
+def ago_text(moment) -> str:
+    seconds = max(0, int((timezone.now() - moment).total_seconds()))
+    if seconds < 60:
+        return "just now"
+    days, rest = divmod(seconds, 86400)
+    if days:
+        return f"{days}d ago"
+    hours, rest = divmod(rest, 3600)
+    return f"{hours}h ago" if hours else f"{rest // 60}m ago"
+
+
 def kind_badge(club, tier: str) -> str:
     if tier != "normal":
         return TIER_NAME[tier].upper()
@@ -11745,56 +11759,90 @@ def kind_badge(club, tier: str) -> str:
     return "LEGACY" if club.is_legacy else "NORMAL"
 
 
+USERNAME_CACHE: dict[int, tuple[str | None, float]] = {}
+USERNAME_CACHE_SECONDS = 600
+
+
+async def lookup_username(bot, discord_id: int) -> str | None:
+    """A player's Discord username (the @handle, which only has letters, numbers, _ and .), or None if it can't be found."""
+    cached = USERNAME_CACHE.get(discord_id)
+    if cached is not None and time.monotonic() - cached[1] < USERNAME_CACHE_SECONDS:
+        return cached[0]
+    name = None
+    try:
+        user = bot.get_user(discord_id) or await bot.fetch_user(discord_id)
+        name = getattr(user, "name", None)
+    except Exception:
+        log.warning("Could not look up user %s", discord_id)
+    USERNAME_CACHE[discord_id] = (name, time.monotonic())
+    return name
+
+
+def seller_text(a, names: dict) -> str:
+    if not a.seller_id:
+        return "Seller: the bot"
+    name = names.get(a.seller.discord_id)
+    return f"Seller: @{name}" if name else "Seller: unknown"
+
+
 def build_market_image(entries) -> bytes:
-    """A grid of the auctions on one page. Every club is drawn on the same background as when it spawns, so you can tell
-    at a glance whether it is legacy, shiny, prismatic, cosmic or eclipse. entries: (club picture bytes, auction)."""
+    """One strip per auction, stacked under each other. Every club is drawn on the same background as when it spawns, so you can
+    tell at a glance whether it is legacy, shiny, prismatic, cosmic or eclipse.
+    entries: (club picture bytes, auction, seller text)."""
     theme = THEMES["dark"]
-    cols, tile, pad, text_h = 3, 300, 30, 112
+    pad, strip_h, gap, tile = 24, 170, 16, 150
+    width = 1120
     weekly = bool(entries) and entries[0][1].is_bot
-    banner = 74 if weekly else 0
-    rows = max(1, -(-len(entries) // cols))
-    width = cols * tile + (cols + 1) * pad
-    height = pad + (banner + pad if weekly else 0) + rows * (tile + text_h + pad)
+    banner = 70 if weekly else 0
+    height = pad + (banner + gap if weekly else 0) + len(entries) * strip_h + max(0, len(entries) - 1) * gap + pad
     canvas = Image.new("RGB", (width, height), theme["bg"])
     draw = ImageDraw.Draw(canvas, "RGBA")
-    big, mid, small = get_font(34), get_font(27), get_font(22)
+    huge, big, mid, small = get_font(40), get_font(34), get_font(26), get_font(22)
     top = pad
     if weekly:
         auction = entries[0][1]
         draw.rounded_rectangle([pad, pad, width - pad, pad + banner], radius=20, fill=(214, 170, 50), outline=(255, 226, 140), width=3)
-        draw.text((pad + 26, pad + 18), "WEEKLY BOT AUCTION", font=big, fill=(60, 40, 5))
+        draw.text((pad + 26, pad + 16), "WEEKLY BOT AUCTION", font=big, fill=(60, 40, 5))
         ends = f"ends in {time_left_text(auction.ends_at)}"
-        draw.text((width - pad - 26 - draw.textlength(ends, font=mid), pad + 22), ends, font=mid, fill=(60, 40, 5))
-        top = pad + banner + pad
-    for index, (data, a) in enumerate(entries):
-        col, row = index % cols, index // cols
-        x = pad + col * (tile + pad)
-        y = top + row * (tile + text_h + pad)
-        picture = make_tile(data, (tile, tile), club_kind(a.club, a.tier), a.tier)
-        canvas.paste(picture, (x, y), picture)
+        draw.text((width - pad - 26 - draw.textlength(ends, font=mid), pad + 20), ends, font=mid, fill=(60, 40, 5))
+        top = pad + banner + gap
+    for index, (data, a, seller) in enumerate(entries):
+        y = top + index * (strip_h + gap)
+        border = (214, 170, 50, 255) if a.is_bot else (70, 72, 92, 255)
+        draw.rounded_rectangle([pad, y, width - pad, y + strip_h], radius=24, fill=theme["slot"], outline=border, width=3)
+        picture = make_tile(data, (tile, tile), club_kind(a.club, a.tier), a.tier, radius=20)
+        canvas.paste(picture, (pad + 10, y + 10), picture)
+        x = pad + 10 + tile + 26
+        right = width - pad - 28
+        draw.text((x, y + 14), fit_text(draw, a.club.name, big, 470), font=big, fill=theme["text"])
+        # tier label
         label = kind_badge(a.club, a.tier)
         icon = 22 if a.tier != "normal" else 0
-        label_w = draw.textlength(label, font=small)
-        pill_w = int(label_w + 24 + (icon + 8 if icon else 0))
-        draw.rounded_rectangle([x + 12, y + 12, x + 12 + pill_w, y + 12 + 36], radius=18, fill=(0, 0, 0, 170))
-        text_x = x + 24
+        pill_w = int(draw.textlength(label, font=small) + 26 + (icon + 8 if icon else 0))
+        draw.rounded_rectangle([x, y + 62, x + pill_w, y + 62 + 34], radius=17, fill=(0, 0, 0, 150))
+        text_x = x + 13
         if icon:
             symbol = tier_icon(a.tier, icon)
-            canvas.paste(symbol, (x + 24, y + 19), symbol)
+            canvas.paste(symbol, (x + 13, y + 68), symbol)
             text_x += icon + 8
-        draw.text((text_x, y + 17), label, font=small, fill=(255, 255, 255))
-        number = f"#{a.id}"
-        number_w = draw.textlength(number, font=small)
-        draw.rounded_rectangle([x + tile - 12 - number_w - 24, y + 12, x + tile - 12, y + 48], radius=18, fill=(0, 0, 0, 170))
-        draw.text((x + tile - 24 - number_w, y + 17), number, font=small, fill=(255, 255, 255))
-        ty = y + tile + 8
-        draw.text((x + 4, ty), fit_text(draw, a.club.name, mid, tile - 8), font=mid, fill=theme["text"])
+        draw.text((text_x, y + 66), label, font=small, fill=(255, 255, 255))
+        bids = "no bids" if not a.bid_count else (f"{a.bid_count} bid" + ("" if a.bid_count == 1 else "s"))
+        when = f"ends in {time_left_text(a.ends_at)}" if a.is_bot else f"listed {ago_text(a.created_at)}"
+        draw.text((x, y + 106), fit_text(draw, f"#{a.id}  -  {bids}  -  {when}", small, 470), font=small, fill=(170, 172, 190))
+        draw.text((x, y + 134), fit_text(draw, seller, mid, 470), font=mid, fill=(120, 190, 255))
+        # price and progress towards the target (right side)
         price = f"{a.bid:,} coins" if a.bid_count else f"from {a.start_price:,}"
-        draw.text((x + 4, ty + 36), price, font=big, fill=(238, 196, 70))
-        detail = f"{a.bid_count} bids" if a.bid_count else "no bids"
+        caption = "highest bid" if a.bid_count else "starting bid"
+        draw.text((right - draw.textlength(price, font=huge), y + 14), price, font=huge, fill=(238, 196, 70))
+        draw.text((right - draw.textlength(caption, font=small), y + 62), caption, font=small, fill=(170, 172, 190))
         if a.target_price:
-            detail += f" - target {a.target_price:,}"
-        draw.text((x + 4, ty + 78), fit_text(draw, detail, small, tile - 8), font=small, fill=(170, 172, 190))
+            bar_w, bar_x = 300, right - 300
+            done = min(1.0, (a.bid or 0) / a.target_price)
+            draw.rounded_rectangle([bar_x, y + 104, bar_x + bar_w, y + 120], radius=8, fill=(60, 62, 80, 255))
+            if done > 0:
+                draw.rounded_rectangle([bar_x, y + 104, bar_x + max(16, int(bar_w * done)), y + 120], radius=8, fill=(238, 196, 70, 255))
+            note = f"target {a.target_price:,}" if done < 1 else f"target {a.target_price:,} reached"
+            draw.text((right - draw.textlength(note, font=small), y + 130), note, font=small, fill=(170, 172, 190))
     out = io.BytesIO()
     canvas.save(out, format="PNG")
     return out.getvalue()
@@ -11808,14 +11856,15 @@ async def load_market() -> list:
 
 
 class AuctionMarketView(PagedView):
-    """/auction market: the running auctions, six to a page, drawn on their rarity backgrounds."""
+    """/auction market: the running auctions, six to a page, one strip each. Pick one in the list to bid on it or look closer."""
 
     def __init__(self, user_id: int, auctions: list, bot):
         super().__init__(user_id, -(-len(auctions) // AUCTION_PER_PAGE), {})
         self.auctions = auctions
         self.bot = bot
-        self.look = discord.ui.Select(placeholder="Look closer at one auction...", options=[discord.SelectOption(label="-", value="0")], row=1)
-        self.look.callback = self.look_pressed
+        self.selected: int | None = None
+        self.look = discord.ui.Select(placeholder="Pick an auction to bid on or look at...", options=[discord.SelectOption(label="-", value="0")], row=1)
+        self.look.callback = self.pick_pressed
         self.add_item(self.look)
         self.sync_select()
 
@@ -11824,39 +11873,52 @@ class AuctionMarketView(PagedView):
         return self.auctions[start : start + AUCTION_PER_PAGE]
 
     def sync_select(self):
+        items = self.page_items()
+        if self.selected not in [a.id for a in items]:
+            self.selected = items[0].id if items else None
         self.look.options = [
             discord.SelectOption(
                 label=f"#{a.id} {a.club.name} ({tier_label(a.tier)})"[:100],
                 value=str(a.id),
                 description=(f"Highest bid {a.bid:,}" if a.bid_count else f"Starting bid {a.start_price:,}")[:100],
+                default=a.id == self.selected,
             )
-            for a in self.page_items()
+            for a in items
         ] or [discord.SelectOption(label="-", value="0")]
 
-    async def render(self):
-        items = self.page_items()
-        pictures = []
-        for a in items:
-            try:
-                pictures.append((await asyncio.to_thread(read_image, a.club), a))
-            except Exception:
-                log.exception("Could not read a club picture for the market")
-                pictures.append((b"", a))
-        png = await asyncio.to_thread(build_market_image, pictures)
+    def make_embed(self) -> discord.Embed:
         lines = []
-        for a in items:
+        for a in self.page_items():
+            pointer = "▶ " if a.id == self.selected else ""
             seller = f"<@{a.seller.discord_id}>" if a.seller_id and a.seller else "the bot"
             now = f"**{a.bid:,}** by <@{a.bidder.discord_id}>" if a.bid_count else f"from **{a.start_price:,}**"
             target = f", target {a.target_price:,}" if a.target_price else ""
-            lines.append(f"`#{a.id}` {auction_label(a.club, a.tier)} - {now}{target} - seller {seller}")
+            lines.append(f"{pointer}`#{a.id}` {auction_label(a.club, a.tier)} - {now}{target} - seller {seller}")
         embed = discord.Embed(
-            title="🔨 Auction market",
-            description="\n".join(lines) + "\n\nBid with the **Bid** button on the auction message, or `/auction bid`.",
+            title="💰 Auction market",
+            description="\n".join(lines) + "\n\nPick an auction in the list, then press **Bid**.",
             color=GOLD,
         )
         embed.set_image(url="attachment://market.png")
         embed.set_footer(text=f"Page {self.page + 1}/{self.pages} - {len(self.auctions)} running")
-        return embed, discord.File(io.BytesIO(png), filename="market.png")
+        return embed
+
+    async def render(self):
+        items = self.page_items()
+        names = {}
+        for a in items:
+            if a.seller_id and a.seller.discord_id not in names:
+                names[a.seller.discord_id] = await lookup_username(self.bot, a.seller.discord_id)
+        entries = []
+        for a in items:
+            try:
+                data = await asyncio.to_thread(read_image, a.club)
+            except Exception:
+                log.exception("Could not read a club picture for the market")
+                data = b""
+            entries.append((data, a, seller_text(a, names)))
+        png = await asyncio.to_thread(build_market_image, entries)
+        return self.make_embed(), discord.File(io.BytesIO(png), filename="market.png")
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
@@ -11871,9 +11933,36 @@ class AuctionMarketView(PagedView):
         embed, file = await self.render()
         await interaction.edit_original_response(embed=embed, attachments=[file], view=self)
 
-    async def look_pressed(self, interaction: discord.Interaction):
-        auction_id = int(self.look.values[0])
-        auction = await load_auction(auction_id)
+    async def reload(self):
+        """After a bid: get the newest prices and redraw the market."""
+        if self.message is None:
+            return
+        try:
+            self.auctions = await load_market()
+            self.pages = max(1, -(-len(self.auctions) // AUCTION_PER_PAGE))
+            self.page = min(self.page, self.pages - 1)
+            self.update_buttons()
+            self.sync_select()
+            embed, file = await self.render()
+            await self.message.edit(embed=embed, attachments=[file], view=self)
+        except Exception:
+            log.warning("Could not refresh the market after a bid", exc_info=True)
+
+    async def pick_pressed(self, interaction: discord.Interaction):
+        self.selected = int(self.look.values[0])
+        self.sync_select()
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+    @discord.ui.button(label="Bid", emoji="💰", style=discord.ButtonStyle.success, row=2)
+    async def bid_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self.selected:
+            await interaction.response.send_message("Pick an auction in the list first.", ephemeral=True)
+            return
+        await interaction.response.send_modal(AuctionBidModal(self.selected, after=self.reload))
+
+    @discord.ui.button(label="Look closer", emoji="🔍", style=discord.ButtonStyle.secondary, row=2)
+    async def look_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        auction = await load_auction(self.selected) if self.selected else None
         if auction is None:
             await interaction.response.send_message("That auction isn't there any more.", ephemeral=True)
             return
@@ -11888,7 +11977,7 @@ class AuctionMarketView(PagedView):
             file = None
         if auction.channel_id and auction.message_id and interaction.guild_id:
             embed.add_field(
-                name="Bid here",
+                name="Auction message",
                 value=f"[Go to the auction message](https://discord.com/channels/{interaction.guild_id}/{auction.channel_id}/{auction.message_id})",
                 inline=False,
             )
@@ -12097,7 +12186,7 @@ class AuctionGroup(commands.GroupCog, name=AUCTION_GROUP):
                 lines.append(f"`#{a.id}` {auction_label(a.club, a.tier)} - your bid **{a.bid:,}** is the highest")
         if not lines:
             lines.append("You have no running auctions and no bids right now.")
-        embed = discord.Embed(title="🔨 Your auctions", description="\n".join(lines), color=GOLD)
+        embed = discord.Embed(title="💰 Your auctions", description="\n".join(lines), color=GOLD)
         embed.set_footer(text=f"Auctions won so far: {won}")
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
