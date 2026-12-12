@@ -133,9 +133,7 @@ class RedCardSettingsAdmin(admin.ModelAdmin):
 
 @admin.register(RedCardPrize)
 class RedCardPrizeAdmin(admin.ModelAdmin):
-    list_display = ("__str__", "mode", "reward_type", "coins", "club", "club_variant", "item", "item_quantity", "weight", "enabled")
+    list_display = ("__str__", "mode", "reward_type", "coins", "item", "item_quantity", "weight", "enabled")
     list_editable = ("mode", "weight", "enabled")
     list_filter = ("mode", "reward_type", "enabled")
-    list_select_related = ("club",)
-    raw_id_fields = ("club",)
-    search_fields = ("name", "club__name")
+    search_fields = ("name",)
