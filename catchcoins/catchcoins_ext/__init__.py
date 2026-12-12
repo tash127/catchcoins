@@ -12474,14 +12474,36 @@ async def load_redcard_settings():
     return row
 
 
+class RolledClub:
+    """A club that turned up behind a "random club" card. It has the same fields as a prize row, so the same code draws and gives it."""
+
+    reward_type = "club"
+    coins = 0
+    item = ""
+    item_quantity = 1
+    club_quantity = 1
+    name = ""
+    emoji = ""
+    compensation_coins = 0
+    image = None
+    weight = 1
+    enabled = True
+    mode = "both"
+
+    def __init__(self, club, tier: str):
+        self.club = club
+        self.club_variant = tier if tier in TIER_NAME else "normal"
+        self.id = f"club:{club.id}:{self.club_variant}"
+
+
 def rc_prize_usable(prize) -> bool:
     """Can this prize really be handed out? (A prize that can't is simply never put on the board.)"""
     if prize.weight < 1:
         return False
     if prize.reward_type == "coins":
         return bool(prize.coins) and bool(settings.currency_name)
-    if prize.reward_type == "club":
-        return prize.club is not None and bool(prize.club.enabled)
+    if prize.reward_type == "random_club":
+        return True  # whether there are clubs to pick is checked in load_redcard_prizes
     if prize.reward_type == "item":
         spec = SHOP_ITEMS.get(prize.item)
         return spec is not None and not (spec.get("limit_week") or spec.get("spotlight") or spec.get("instant"))
@@ -12489,8 +12511,11 @@ def rc_prize_usable(prize) -> bool:
 
 
 async def load_redcard_prizes(mode: str) -> list:
-    rows = RedCardPrize.objects.select_related("club").filter(enabled=True, mode__in=(mode, "both"))
-    return [prize async for prize in rows if rc_prize_usable(prize)]
+    rows = RedCardPrize.objects.filter(enabled=True, mode__in=(mode, "both"))
+    prizes = [prize async for prize in rows if rc_prize_usable(prize)]
+    if any(prize.reward_type == "random_club" for prize in prizes) and not await Club.objects.filter(enabled=True).aexists():
+        prizes = [prize for prize in prizes if prize.reward_type != "random_club"]  # no clubs to give
+    return prizes
 
 
 def rc_red_count(cfg, mode: str) -> int:
@@ -12501,11 +12526,30 @@ def rc_red_count(cfg, mode: str) -> int:
     return max(1, min(RC_CARDS - 1, wanted))
 
 
-def deal_redcard_board(prizes: list, red_cards: int) -> list:
-    """The 10 cards, dealt before anything is flipped: None is a red card, anything else is the prize behind that card."""
+async def deal_redcard_board(prizes: list, red_cards: int) -> list:
+    """The 10 cards, dealt before anything is flipped: None is a red card, anything else is the prize behind that card.
+
+    A "random club" card holds a club picked exactly like /guesstheclub picks one (legacy and featured clubs weigh the same as
+    when they spawn, and the shiny / prismatic / cosmic / eclipse chances are the spawn chances). Clubs on one board are different.
+    """
     reds = set(random.sample(range(RC_CARDS), red_cards))
     weights = [max(1, int(prize.weight)) for prize in prizes]
-    return [None if index in reds else random.choices(prizes, weights=weights, k=1)[0] for index in range(RC_CARDS)]
+    cards = [None if index in reds else random.choices(prizes, weights=weights, k=1)[0] for index in range(RC_CARDS)]
+    wanted = [index for index, card in enumerate(cards) if card is not None and card.reward_type == "random_club"]
+    if wanted:
+        picks: list = []
+        while len(picks) < len(wanted):
+            batch = await pick_clubs(len(wanted) - len(picks))
+            if not batch:
+                break
+            picks += batch
+        others = [prize for prize in prizes if prize.reward_type != "random_club"]
+        for position, index in enumerate(wanted):
+            if position < len(picks):
+                cards[index] = RolledClub(*picks[position])
+            elif others:
+                cards[index] = random.choices(others, weights=[max(1, int(prize.weight)) for prize in others], k=1)[0]
+    return cards
 
 
 def rc_prize_title(prize) -> str:
@@ -12980,7 +13024,7 @@ async def start_redcard(interaction: discord.Interaction, mode: str):
         started = True
         await interaction.response.defer()
         player, _ = await Player.objects.aget_or_create(discord_id=user_id)
-        board = deal_redcard_board(prizes, rc_red_count(cfg, mode))
+        board = await deal_redcard_board(prizes, rc_red_count(cfg, mode))
         images = await asyncio.to_thread(rc_read_images, board, cfg, mode)
         view = RedCardRunView(user_id, mode, board, images, get_theme(player.extra_data), cfg)
         embed, file = await view.render()
