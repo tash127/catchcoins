@@ -550,7 +550,7 @@ SHOP_ITEMS = {
     "shard_box": {
         "name": "Manager shard box",
         "emoji": "💠",
-        "price": 2000,
+        "price": 1500,
         "info": "1 random shard for a manager you haven't unlocked. Open it from /club inventory",
         "derby_cap": True,
     },
@@ -4234,15 +4234,15 @@ def draw_reward_icon(canvas, box, tier, theme):
         colour = {
             "club_pack": (70, 120, 220), "legacy_pack": (214, 160, 40), "shiny_pack": (90, 190, 240),
             "quest_reroll": (60, 170, 110), "streak_revive": (230, 100, 30), "penalty_pass": (200, 50, 70), "spotlight_token": (226, 150, 30),
-            "lottery_ticket": (60, 150, 200), "gold_ticket": (214, 160, 30),
+            "lottery_ticket": (60, 150, 200), "gold_ticket": (214, 160, 30), "attack_chest": (150, 70, 200), "shard_box": (40, 170, 180),
         }.get(tier.item, theme["accent"])
         w, h = size * 0.42, size * 0.54
         left, top = cx - w / 2, cy - h / 2 - size * 0.05
         pen.rounded_rectangle([left, top, left + w, top + h], radius=18, fill=colour, outline=(255, 255, 255), width=4)
         mx, my = cx, top + h / 2
-        if tier.item in ("club_pack", "legacy_pack", "spotlight_token", "lottery_ticket", "gold_ticket"):
+        if tier.item in ("club_pack", "legacy_pack", "spotlight_token", "lottery_ticket", "gold_ticket", "attack_chest"):
             draw_star(pen, mx, my, w * 0.3, (255, 240, 170))
-        elif tier.item == "shiny_pack":
+        elif tier.item in ("shiny_pack", "shard_box"):
             draw_diamond(pen, mx, my, w * 0.3, (235, 250, 255))
         elif tier.item == "streak_revive":
             draw_flame(pen, mx, my, w * 0.3, (255, 230, 120))
