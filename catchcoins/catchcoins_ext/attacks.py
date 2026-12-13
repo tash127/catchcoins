@@ -20,7 +20,8 @@ MAX_LEGENDARY = 2  # per club
 MAX_PER_FAMILY = 2  # clubs of one family in a squad of 3
 SQUAD_SIZE = 3
 
-FAMILY_RING = ("England", "Italy", "Spain", "Germany", "France", "Other", "National")  # each hits the next one for x1.5, the one before it for x0.5
+FAMILY_RING = ("England", "Italy", "Spain", "Germany", "France", "Other", "National")  # the seven families (used for squad limits; with FAMILY_BONUS on, each also hits the next for x1.5, the one before for x0.5)
+FAMILY_BONUS = False  # the x1.5 / x0.5 family damage bonus is switched off for now; set True to bring it back
 WEAK_MULT = 1.5
 STRONG_MULT = 0.5
 
@@ -29,7 +30,9 @@ DRAIN_DOT = "🟣"  # shown in text for a club that is being drained
 
 
 def family_multiplier(attacker_family: str, defender_family: str) -> float:
-    """x1.5 against the family after yours in the ring, x0.5 against the one before it, x1 against the rest."""
+    """x1.5 against the family after yours in the ring, x0.5 against the one before it, x1 against the rest. Always x1 while FAMILY_BONUS is off."""
+    if not FAMILY_BONUS:
+        return 1.0
     try:
         a = FAMILY_RING.index(attacker_family)
         d = FAMILY_RING.index(defender_family)
