@@ -1972,7 +1972,8 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
         coaches = await load_coaches()
         view = ManagersView(uid, derby, coaches, get_inventory_count(player, "shard_box"))
         payload = await view.payload()
-        await interaction.followup.send(ephemeral=True, **payload)
+        files = payload.pop("attachments")  # a first message takes files=, only edits take attachments=
+        await interaction.followup.send(ephemeral=True, files=files, **payload)
         view.origin = interaction
 
     @app_commands.command(name="play", description="Play a Derby Clash match against the bot, or challenge a friend")
