@@ -51,6 +51,10 @@ DEFAULT_REWARDS = {  # used when the admin panel has no rows (coins, [(item, amo
     "loss": (100, [("lottery_ticket", 1)]),
 }
 
+COOLDOWN_MODES = ("easy", "hard", "extreme", "friend")  # each one has its own cooldown
+TIER_ORDER = ("normal", "shiny", "prismatic", "cosmic", "eclipse")
+TIER_TEXT = {"normal": "⚪ Normal", "shiny": "💎 Shiny", "prismatic": "🌈 Prismatic", "cosmic": "🌌 Cosmic", "eclipse": "🌑 Eclipse"}
+
 MATCHES: dict = {}  # user id -> the Match they are in (one match per player)
 PENDING: set = set()  # users who are setting up a match (difficulty, challenge) so they can't start two
 
@@ -67,8 +71,10 @@ def blank_derby() -> dict:
         "loadouts": {},  # club id (text) -> 4 slots
         "mgr": {"shards": {}, "owned": [], "equipped": None},
         "stats": {"easy": 0, "hard": 0, "extreme": 0, "friend": 0, "losses": 0},
-        "last": None,  # when the last match ended (ISO)
+        "last": {},  # mode (easy, hard, extreme, friend) -> when the last match of that kind ended (ISO)
+        "versions": {},  # club id (text) -> the version (tier) to use in matches; missing = your best
         "box_given": False,
+        "box_opened": False,
     }
 
 
@@ -106,9 +112,19 @@ def get_derby(extra_data) -> dict:
         for key in data["stats"]:
             if isinstance(stats.get(key), int):
                 data["stats"][key] = stats[key]
-    if isinstance(raw.get("last"), str):
-        data["last"] = raw["last"]
+    last = raw.get("last")
+    if isinstance(last, str):  # older saves had one time for every mode
+        data["last"] = {mode: last for mode in COOLDOWN_MODES}
+    elif isinstance(last, dict):
+        data["last"] = {mode: value for mode, value in last.items() if mode in COOLDOWN_MODES and isinstance(value, str)}
+    versions = raw.get("versions")
+    if isinstance(versions, dict):
+        data["versions"] = {str(k): v for k, v in versions.items() if v in TIER_ORDER}
     data["box_given"] = bool(raw.get("box_given"))
+    if "box_opened" in raw:
+        data["box_opened"] = bool(raw["box_opened"])
+    else:  # saves from before this flag: they opened it if they own one of the 3 attacks it offers
+        data["box_opened"] = data["box_given"] and any(k in data["attacks"] for k in A.BOX_CHOICES)
     return data
 
 
@@ -151,9 +167,17 @@ async def load_derby(user_id: int):
 async def ensure_started(user_id: int) -> dict:
     """The first time anyone uses /derbyclash they get the free attack box. Returns their Derby Clash data."""
     player, derby = await load_derby(user_id)
-    if derby["box_given"]:
+    if derby["box_opened"]:
         return derby
-    await CORE.give_item(user_id, "attack_box", 1)
+    if CORE.get_inventory(player.extra_data).get("attack_box", 0) > 0:  # they have it, just haven't opened it yet
+        if not derby["box_given"]:
+            def mark_given(d, p, extra):
+                d["box_given"] = True
+
+            await derby_edit(user_id, mark_given)
+            player, derby = await load_derby(user_id)
+        return derby
+    await CORE.give_item(user_id, "attack_box", 1)  # never opened and not in the inventory: give it (again)
 
     def mark(d, p, extra):
         d["box_given"] = True
@@ -379,7 +403,7 @@ def build_side(name: str, user_id: int, derby: dict, owned: dict, coach: Coach):
     clubs = []
     for cid in derby["squad"]:
         row = owned[cid]
-        tier = CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count)
+        tier = pick_tier(derby, cid, row)
         clubs.append(
             A.BClub(
                 club_id=cid,
@@ -396,6 +420,27 @@ def build_side(name: str, user_id: int, derby: dict, owned: dict, coach: Coach):
 
 def hp_for(club, tier: str) -> int:
     return A.base_hp(bool(club.is_legacy), tier)
+
+
+def owned_tiers(row) -> list:
+    """The versions of a club the player holds a copy of, normal first."""
+    others = row.shiny_count + row.prismatic_count + row.cosmic_count + row.eclipse_count
+    have = {
+        "normal": row.count - others > 0,
+        "shiny": row.shiny_count > 0,
+        "prismatic": row.prismatic_count > 0,
+        "cosmic": row.cosmic_count > 0,
+        "eclipse": row.eclipse_count > 0,
+    }
+    return [tier for tier in TIER_ORDER if have[tier]]
+
+
+def pick_tier(derby: dict, club_id: int, row) -> str:
+    """The version used in matches: the one the player picked if they still hold it, else their best."""
+    chosen = derby["versions"].get(str(club_id))
+    if chosen and chosen in owned_tiers(row):
+        return chosen
+    return CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count)
 
 
 def choose_clubs(pool: list, count: int, used: list, rng) -> list:
@@ -433,13 +478,13 @@ async def make_bot_side(difficulty: str, rng=None):
     plan: list = []  # (club, tier)
     if difficulty == "easy":
         plan = [(c, "normal") for c in choose_clubs(normal, 3, [], rng)]
-    elif difficulty == "hard":
+    elif difficulty == "hard":  # 1 normal club and 2 shiny clubs
         base = choose_clubs(normal, 3, [], rng)
-        plan = [(c, "normal") for c in base[:2]] + [(c, "shiny") for c in base[2:3]]
-    else:
-        legends = choose_clubs(legacy, 2, [], rng) if legacy else []
+        plan = [(c, "normal") for c in base[:1]] + [(c, "shiny") for c in base[1:3]]
+    else:  # 1 prismatic club, 1 shiny club and 1 club that is shiny and legacy
+        legends = choose_clubs(legacy, 1, [], rng) if legacy else []
         rest = choose_clubs(normal, 3 - len(legends), legends, rng)
-        plan = [(c, "prismatic") for c in rest[:1]] + [(c, "normal") for c in legends] + [(c, "shiny") for c in rest[1:]]
+        plan = [(c, "prismatic") for c in rest[:1]] + [(c, "shiny") for c in rest[1:]] + [(c, "shiny") for c in legends]
     clubs, pictures = [], {}
     for club, tier in plan:
         kit = A.bot_kit(difficulty, rng)
@@ -954,7 +999,7 @@ class Match:
                     d["stats"][key] = d["stats"].get(key, 0) + 1
                 else:
                     d["stats"]["losses"] = d["stats"].get("losses", 0) + 1
-                d["last"] = now.isoformat()
+                d["last"][key] = now.isoformat()
 
             try:
                 await derby_edit(side.user_id, record)
@@ -978,7 +1023,7 @@ class Match:
         self.final = {
             "headline": headline,
             "lines": lines,
-            "next": f"Next match <t:{int(next_time.timestamp())}:R>",
+            "next": f"Next {'friend' if self.kind == 'friend' else DIFF_NAME[self.difficulty]} match <t:{int(next_time.timestamp())}:R>",
         }
         data = await asyncio.to_thread(render_pitch, self.snapshot(), self.cache)
         embed = discord.Embed(
@@ -1153,7 +1198,7 @@ def squad_lines(derby: dict, owned: dict, coach: Coach) -> list:
         if row is None:
             lines.append(f"**{i + 1}.** 🕳️ Empty slot")
             continue
-        tier = CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count)
+        tier = pick_tier(derby, cid, row)
         hp = A.base_hp(bool(row.club.is_legacy), tier) + coach.hp
         label = CORE.NO_FAMILY_TITLE if family_of(row.club) == "Other" else family_of(row.club)
         lines.append(f"**{i + 1}.** {row.club.name}{tier_label(tier)} · {label} · **{hp} HP**")
@@ -1216,6 +1261,9 @@ class AttacksView(discord.ui.View):
         self.copy_button = discord.ui.Button(label="Copy to all 3", emoji="📋", style=discord.ButtonStyle.secondary, row=0)
         self.copy_button.callback = self.copy_pressed
         self.add_item(self.copy_button)
+        self.version_button = discord.ui.Button(label="Version", emoji="🎨", style=discord.ButtonStyle.secondary, row=0)
+        self.version_button.callback = self.version_pressed
+        self.add_item(self.version_button)
         self.slot_selects = []
         for slot in range(A.SLOTS):
             select = discord.ui.Select(placeholder=f"Slot {slot + 1}", options=[discord.SelectOption(label="-", value="-")], row=slot + 1)
@@ -1238,6 +1286,13 @@ class AttacksView(discord.ui.View):
             cid = self.derby["squad"][i]
             button.label = (self.owned[cid].club.name if cid in self.owned else "Empty")[:78]
             button.style = discord.ButtonStyle.primary if i == self.index else discord.ButtonStyle.secondary
+        row = self.owned[self.club_id]
+        tiers = owned_tiers(row)
+        current = pick_tier(self.derby, self.club_id, row)
+        auto = self.derby["versions"].get(str(self.club_id)) not in tiers
+        self.version_button.label = f"Version: {TIER_TEXT[current][2:].strip()}" + (" (best)" if auto else "")
+        self.version_button.emoji = TIER_TEXT[current][0]
+        self.version_button.disabled = len(tiers) < 2
         ordered = [a for a in A.ATTACK_LIST if a.key in owned_attacks_now]
         for slot, select in enumerate(self.slot_selects):
             choices = [a for a in ordered if (a.tier == "legendary" or slot < A.SLOTS - 1)]
@@ -1253,7 +1308,9 @@ class AttacksView(discord.ui.View):
     def make_embed(self) -> discord.Embed:
         row = self.owned[self.club_id]
         slots = self.slots()
-        embed = discord.Embed(title=f"Attacks: {row.club.name}", description=slot_text(slots), color=CORE.GOLD)
+        tier = pick_tier(self.derby, self.club_id, row)
+        header = f"{TIER_TEXT[tier]} version · **{A.base_hp(bool(row.club.is_legacy), tier)} HP** (plus your manager's boost)\n\n"
+        embed = discord.Embed(title=f"Attacks: {row.club.name}", description=header + slot_text(slots), color=CORE.GOLD)
         legends = sum(1 for k in slots if k and A.ATTACKS[k].tier == "legendary")
         embed.set_footer(
             text=f"Slots 1-3 are needed, slot 4 is legendary only. Max {A.MAX_LEGENDARY} legendaries and at least 1 starter or common attack per club. "
@@ -1315,6 +1372,26 @@ class AttacksView(discord.ui.View):
 
         return callback
 
+    async def version_pressed(self, interaction: discord.Interaction):
+        """Cycle through the versions of this club you own: your best (automatic), then each one you hold."""
+        row = self.owned[self.club_id]
+        tiers = owned_tiers(row)
+        saved = self.derby["versions"].get(str(self.club_id))
+        order = [None] + tiers
+        nxt = order[(order.index(saved if saved in tiers else None) + 1) % len(order)]
+        cid = self.club_id
+
+        def save(d, p, extra):
+            if nxt is None:
+                d["versions"].pop(str(cid), None)
+            else:
+                d["versions"][str(cid)] = nxt
+            return d
+
+        self.derby = await derby_edit(self.user_id, save)
+        self.sync()
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
     async def copy_pressed(self, interaction: discord.Interaction):
         slots = self.slots()
         ids = [i for i in self.derby["squad"] if i is not None]
@@ -1343,7 +1420,7 @@ def render_coach_card(coach: Coach, derby: dict, coaches: list, owned_ids: set, 
     picture = rounded(coach_picture(coach, 320), 26)
     img.paste(picture, (40, 40), picture)
     CORE.draw_frame(img, (40, 40, 360, 360), "gold", radius=26)
-    f_big, f_mid, f_sm = CORE.get_font(40), CORE.get_font(28), CORE.get_font(23)
+    f_big, f_mid = CORE.get_font(40), CORE.get_font(28)
     x = 400
     d.text((x, 62), CORE.fit_text(d, coach.name, f_big, W - x - 30), font=f_big, fill=theme["text"], anchor="lm")
     d.text((x, 130), f"HP boost: +{coach.hp}", font=f_mid, fill=(255, 255, 255), anchor="lm")
@@ -1489,6 +1566,7 @@ class BoxView(discord.ui.View):
                 if key in d["attacks"]:
                     return False
                 d["attacks"].append(key)
+                d["box_opened"] = True
                 return True
 
             try:
@@ -1598,12 +1676,13 @@ async def open_item(interaction: discord.Interaction, view, key: str):
 # ---------------------------------------------------------------------------
 
 
-def cooldown_left(derby: dict, minutes: int):
-    """When the player may play again (None if they can already)."""
-    if not derby["last"]:
+def cooldown_left(derby: dict, minutes: int, mode: str):
+    """When the player may play that kind of match again (None if they can already). Every mode has its own cooldown."""
+    stamp = derby["last"].get(mode)
+    if not stamp:
         return None
     try:
-        last = datetime.fromisoformat(derby["last"])
+        last = datetime.fromisoformat(stamp)
     except ValueError:
         return None
     if last.tzinfo is None:
@@ -1612,8 +1691,8 @@ def cooldown_left(derby: dict, minutes: int):
     return until if until > timezone.now() else None
 
 
-async def play_check(user_id: int, minutes: int, name: str = "You"):
-    """(problem text or None, derby, owned) for starting a match."""
+async def play_check(user_id: int, minutes: int, name: str = "You", mode: str | None = None):
+    """(problem text or None, derby, owned) for starting a match. `mode` (easy, hard, extreme, friend) is checked for its cooldown."""
     derby = await ensure_started(user_id)
     owned = await load_owned(user_id)
     verb = "are" if name == "You" else "is"
@@ -1622,9 +1701,10 @@ async def play_check(user_id: int, minutes: int, name: str = "You"):
     problem = squad_problem(derby, owned)
     if problem:
         return (problem if name == "You" else f"{name} hasn't set up their squad yet."), derby, owned
-    until = cooldown_left(derby, minutes)
+    until = cooldown_left(derby, minutes, mode) if mode else None
     if until is not None:
-        return f"{name} can play again <t:{int(until.timestamp())}:R>.", derby, owned
+        what = {"friend": "a friend match", "easy": "an Easy match", "hard": "a Hard match", "extreme": "an Extreme match"}[mode]
+        return f"{name} can play {what} again <t:{int(until.timestamp())}:R>.", derby, owned
     return None, derby, owned
 
 
@@ -1654,18 +1734,31 @@ class DifficultyView(discord.ui.View):
         self.user, self.derby, self.owned, self.coaches = user, derby, owned, coaches
         self.cooldown, self.seconds, self.rewards = cooldown, seconds, rewards
         self.origin: discord.Interaction | None = None
-        for diff in DIFFICULTIES:
-            button = discord.ui.Button(label=DIFF_NAME[diff], emoji=DIFF_EMOJI[diff], style=discord.ButtonStyle.primary)
+        for diff, wait in self.waits().items():
+            button = discord.ui.Button(
+                label=DIFF_NAME[diff],
+                emoji=DIFF_EMOJI[diff],
+                style=discord.ButtonStyle.secondary if wait is not None else discord.ButtonStyle.primary,
+                disabled=wait is not None,
+            )
             button.callback = self.make_callback(diff)
             self.add_item(button)
+
+    def waits(self) -> dict:
+        return {diff: cooldown_left(self.derby, self.cooldown, diff) for diff in DIFFICULTIES}
+
+    def cooldown_lines(self) -> list:
+        waiting = [f"{DIFF_NAME[d]} ready again <t:{int(t.timestamp())}:R>" for d, t in self.waits().items() if t is not None]
+        return ["⏳ " + ", ".join(waiting), ""] if waiting else []
 
     def make_embed(self) -> discord.Embed:
         coach = equipped_coach(self.derby, self.coaches)
         lines = [
             f"{DIFF_EMOJI['easy']} **Easy**: 3 normal clubs, simple attacks. Win: {reward_text(*self.rewards['easy'])}",
-            f"{DIFF_EMOJI['hard']} **Hard**: 2 normal clubs and 1 shiny, rare and legendary attacks. Win: {reward_text(*self.rewards['hard'])}",
-            f"{DIFF_EMOJI['extreme']} **Extreme**: 1 prismatic and 2 legacy clubs, 2 legendary attacks each. Win: {reward_text(*self.rewards['extreme'])}",
+            f"{DIFF_EMOJI['hard']} **Hard**: 1 normal club and 2 shiny clubs, rare and legendary attacks. Win: {reward_text(*self.rewards['hard'])}",
+            f"{DIFF_EMOJI['extreme']} **Extreme**: 1 prismatic, 1 shiny and 1 shiny legacy club, 2 legendary attacks each. Win: {reward_text(*self.rewards['extreme'])}",
             "",
+            *self.cooldown_lines(),
             f"Losing any match pays {reward_text(*self.rewards['loss'])}. Resigning pays nothing.",
             "",
             "**Your squad**",
@@ -1690,7 +1783,7 @@ class DifficultyView(discord.ui.View):
 
     async def begin(self, interaction: discord.Interaction, diff: str):
         uid = self.user.id
-        problem, derby, owned = await play_check(uid, self.cooldown)
+        problem, derby, owned = await play_check(uid, self.cooldown, mode=diff)
         if problem:
             await interaction.response.edit_message(content=problem, embed=None, view=None)
             return
@@ -1774,7 +1867,7 @@ class ChallengeView(discord.ui.View):
         problems = []
         data = {}
         for user in (self.challenger, self.opponent):
-            problem, derby, owned = await play_check(user.id, self.cooldown, "You" if user.id == interaction.user.id else user.display_name)
+            problem, derby, owned = await play_check(user.id, self.cooldown, "You" if user.id == interaction.user.id else user.display_name, mode="friend")
             if problem:
                 problems.append(problem)
             data[user.id] = (derby, owned)
@@ -1883,14 +1976,30 @@ class FriendSetup(discord.ui.View):
 
 
 async def owned_club_choices(interaction: discord.Interaction, current: str):
+    """Clubs you own that fit your squad: not one you already picked in another box, and not a 3rd club of one family."""
     player = await Player.objects.filter(discord_id=interaction.user.id).afirst()
     if player is None:
         return []
-    rows = ClubOwnership.objects.filter(player=player, club__enabled=True)
-    if current:
-        rows = rows.filter(club__name__icontains=current)
-    found = [row async for row in rows.select_related("club").order_by("club__name")[:25]]
-    return [app_commands.Choice(name=row.club.name[:100], value=str(row.club_id)) for row in found]
+    taken = [getattr(interaction.namespace, field, None) for field in ("club1", "club2", "club3")]
+    taken = [value for value in taken if value]  # what is typed in the box being filled in right now doesn't match a club, so it is skipped
+    rows = ClubOwnership.objects.filter(player=player, club__enabled=True).select_related("club", "club__family")
+    everything = {row.club_id: row async for row in rows}
+    picked = [cid for cid in (resolve_club(everything, value) for value in taken) if cid is not None]
+    counts: dict = {}
+    for cid in picked:
+        fam = family_of(everything[cid].club)
+        counts[fam] = counts.get(fam, 0) + 1
+    wanted = CORE.normalise(current or "")
+    out = []
+    for row in sorted(everything.values(), key=lambda r: r.club.name.lower()):
+        if row.club_id in picked or counts.get(family_of(row.club), 0) >= A.MAX_PER_FAMILY:
+            continue
+        if wanted and wanted not in CORE.normalise(row.club.name):
+            continue
+        out.append(app_commands.Choice(name=row.club.name[:100], value=str(row.club_id)))
+        if len(out) >= 25:
+            break
+    return out
 
 
 class DerbyGroup(commands.GroupCog, name=GROUP):
@@ -1996,7 +2105,9 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
         if opponent.bot or opponent.id == uid:
             await interaction.response.send_message("Pick another player (not yourself or a bot).", ephemeral=True)
             return
-        problem, _, _ = await play_check(opponent.id, minutes, opponent.display_name)
+        problem, _, _ = await play_check(opponent.id, minutes, opponent.display_name, mode="friend")
+        if not problem:
+            problem, _, _ = await play_check(uid, minutes, mode="friend")
         if problem:
             await interaction.response.send_message(problem, ephemeral=True)
             return
@@ -2022,19 +2133,24 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
         await interaction.followup.send(embed=view.make_embed(), view=view)
 
     @app_commands.command(name="grant", description="Admin: give a player an attack, a manager or manager shards")
-    @app_commands.describe(user="Who gets it", kind="What to give", name="The attack or manager", amount="How many shards (shards only)")
+    @app_commands.describe(user="Who gets it", kind="What to give", name="The attack or manager (not needed for a box)", amount="How many shards or boxes")
     @app_commands.choices(
         kind=[
             app_commands.Choice(name="Attack", value="attack"),
             app_commands.Choice(name="Manager", value="manager"),
             app_commands.Choice(name="Manager shards", value="shards"),
+            app_commands.Choice(name="Attack box (pick 1 of 3 legendaries)", value="box"),
         ]
     )
-    async def grant(self, interaction: discord.Interaction, user: discord.User, kind: app_commands.Choice[str], name: str, amount: int = 1):
+    async def grant(self, interaction: discord.Interaction, user: discord.User, kind: app_commands.Choice[str], name: str = "", amount: int = 1):
         if not await CORE.is_admin(interaction):
             await interaction.response.send_message("Only admins can use this command.", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True)
+        if kind.value == "box":
+            added, held = await CORE.give_item(user.id, "attack_box", max(1, min(amount, 20)))
+            await interaction.followup.send(f"Gave {added} attack box{'es' if added != 1 else ''} to {user.mention} (they hold {held}).", ephemeral=True)
+            return
         coaches = await load_coaches()
         if kind.value == "attack":
             key = next((a.key for a in A.ATTACK_LIST if a.tier != "starter" and (a.key == name or CORE.normalise(a.name) == CORE.normalise(name))), None)
