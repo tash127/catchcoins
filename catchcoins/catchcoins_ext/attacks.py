@@ -25,7 +25,8 @@ FAMILY_BONUS = False  # the x1.5 / x0.5 family damage bonus is switched off for 
 WEAK_MULT = 1.5
 STRONG_MULT = 0.5
 
-BASE_HP = {"normal": 100, "shiny": 125, "legacy": 125, "prismatic": 150, "cosmic": 150, "eclipse": 300}
+BASE_HP = {"normal": 100, "shiny": 125, "prismatic": 150, "cosmic": 175, "eclipse": 300}  # by the best version used
+LEGACY_BONUS = 25  # a legacy club has this much more HP on top of its version
 DRAIN_DOT = "🟣"  # shown in text for a club that is being drained
 
 
@@ -46,11 +47,10 @@ def family_multiplier(attacker_family: str, defender_family: str) -> float:
 
 
 def base_hp(is_legacy: bool, best_tier: str) -> int:
-    """A club's HP before the manager: the highest of its tiers counts (no stacking)."""
-    hp = BASE_HP["normal"]
+    """A club's HP before the manager: the HP of the version it plays as (normal, shiny, ...) plus 25 if it is a legacy club."""
+    hp = BASE_HP.get(best_tier, BASE_HP["normal"])
     if is_legacy:
-        hp = max(hp, BASE_HP["legacy"])
-    hp = max(hp, BASE_HP.get(best_tier, BASE_HP["normal"]))
+        hp += LEGACY_BONUS
     return hp
 
 
@@ -108,7 +108,7 @@ ATTACK_LIST = (
     _a("lowblock", "Low block", "starter", "5 to the active club, you take 5 less from their next attack", active=5, guard="low", guard_amount=5),
     # common: from attack chests, no cooldown
     _a("lowblock2", "Low Block 2", "common", "10 to the active club, you take 10 less from their next attack", active=10, guard="low", guard_amount=10),
-    _a("shoulder", "Shoulder Charge", "common", "25 to the club with the most HP", most_hp=25),
+    _a("shoulder", "Shoulder Charge", "common", "25 to the club with the most HP, you take 5 less from their next attack", most_hp=25, guard="low", guard_amount=5),
     _a("controlled", "Controlled Shot", "common", "25 to the active club, ignores all blocks", active=25, ignore_guard=True),
     _a("basic2", "Basic Attack 2", "common", "30 to the active club", active=30),
     _a("longshot", "Long Shot", "common", "30 to the club with the least HP", least_hp=30),
