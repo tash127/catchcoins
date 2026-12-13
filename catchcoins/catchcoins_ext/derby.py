@@ -90,12 +90,14 @@ def get_derby(extra_data) -> dict:
             data["squad"][i] = value if isinstance(value, int) else None
     owned = raw.get("attacks")
     if isinstance(owned, list):
+        owned = [A.RENAMED.get(k, k) for k in owned]
         data["attacks"] = [k for k in dict.fromkeys(owned) if k in A.ATTACKS and A.ATTACKS[k].tier != "starter"]
     loadouts = raw.get("loadouts")
     if isinstance(loadouts, dict):
         for key, slots in loadouts.items():
             if isinstance(slots, list):
-                slots = [s if s in A.ATTACKS else None for s in slots[:4]]
+                slots = [A.RENAMED.get(s, s) for s in slots[:4]]
+                slots = [s if s in A.ATTACKS else None for s in slots]
                 data["loadouts"][str(key)] = slots + [None] * (4 - len(slots))
     mgr = raw.get("mgr")
     if isinstance(mgr, dict):
