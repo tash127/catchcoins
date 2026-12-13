@@ -1,0 +1,568 @@
+"""Derby Clash: the attacks and the battle rules. No Discord code in here, so it can be tested on its own."""
+
+import copy
+import random
+from dataclasses import dataclass, field
+
+# ---------------------------------------------------------------------------
+# Tiers and numbers
+# ---------------------------------------------------------------------------
+
+TIERS = ("starter", "common", "rare", "legendary")
+TIER_NAME = {"starter": "Starter", "common": "Common", "rare": "Rare", "legendary": "Legendary"}
+TIER_DOT = {"starter": "⚪", "common": "🟢", "rare": "🔵", "legendary": "🟣"}
+TIER_RGB = {"starter": (150, 152, 160), "common": (80, 190, 100), "rare": (70, 140, 230), "legendary": (165, 95, 225)}
+TIER_COOLDOWN = {"starter": 0, "common": 0, "rare": 2, "legendary": 3}  # an attack can be used once every N of your turns
+CHEST_ODDS = {"common": 60, "rare": 30, "legendary": 10}  # percent, for an attack chest (fixed, not in admin)
+
+SLOTS = 4  # attacks per club; slots 1-3 take anything, slot 4 only a legendary
+MAX_LEGENDARY = 2  # per club
+MAX_PER_FAMILY = 2  # clubs of one family in a squad of 3
+SQUAD_SIZE = 3
+
+FAMILY_RING = ("England", "Italy", "Spain", "Germany", "France", "Other", "National")  # each hits the next one for x1.5, the one before it for x0.5
+WEAK_MULT = 1.5
+STRONG_MULT = 0.5
+
+BASE_HP = {"normal": 100, "shiny": 125, "legacy": 125, "prismatic": 150, "cosmic": 150, "eclipse": 300}
+DRAIN_DOT = "🟣"  # shown in text for a club that is being drained
+
+
+def family_multiplier(attacker_family: str, defender_family: str) -> float:
+    """x1.5 against the family after yours in the ring, x0.5 against the one before it, x1 against the rest."""
+    try:
+        a = FAMILY_RING.index(attacker_family)
+        d = FAMILY_RING.index(defender_family)
+    except ValueError:
+        return 1.0
+    if (a + 1) % len(FAMILY_RING) == d:
+        return WEAK_MULT
+    if (a - 1) % len(FAMILY_RING) == d:
+        return STRONG_MULT
+    return 1.0
+
+
+def base_hp(is_legacy: bool, best_tier: str) -> int:
+    """A club's HP before the manager: the highest of its tiers counts (no stacking)."""
+    hp = BASE_HP["normal"]
+    if is_legacy:
+        hp = max(hp, BASE_HP["legacy"])
+    hp = max(hp, BASE_HP.get(best_tier, BASE_HP["normal"]))
+    return hp
+
+
+@dataclass(frozen=True)
+class Attack:
+    key: str
+    name: str
+    tier: str
+    info: str
+    active: int = 0  # damage to their active club (per hit)
+    hits: int = 1  # how many times the active club is hit
+    bench_each: int = 0  # damage to each of their other clubs
+    all_each: int = 0  # damage to every club of theirs (the active one gets the family multiplier)
+    most_hp: int = 0  # damage to their club with the most HP
+    least_hp: int = 0  # damage to their club with the least HP
+    bench_most: int = 0  # damage to their bench club with the most HP
+    drain: int = 0  # damage every turn of yours for a while (on the target club, or on all of them)
+    drain_turns: int = 0
+    drain_all: bool = False
+    stack: bool = False  # can the same drain be on a club twice
+    guard: str = ""  # "low" (take N less from their next attack), "roar" (N less for their next turn), "fort" (0 damage)
+    guard_amount: int = 0
+    recoil: int = 0  # HP your active club loses
+    ignore_guard: bool = False
+
+    @property
+    def cooldown(self) -> int:
+        return TIER_COOLDOWN[self.tier]
+
+    @property
+    def dot(self) -> str:
+        return TIER_DOT[self.tier]
+
+    @property
+    def rgb(self):
+        return TIER_RGB[self.tier]
+
+    @property
+    def total(self) -> int:
+        """Everything it deals when it hits all three clubs (a rough size of the attack)."""
+        return (
+            self.active * self.hits + self.bench_each * 2 + self.all_each * 3 + self.most_hp + self.least_hp + self.bench_most
+            + self.drain * self.drain_turns * (3 if self.drain_all else 1)
+        )
+
+
+def _a(key, name, tier, info, **kw):
+    return Attack(key=key, name=name, tier=tier, info=info, **kw)
+
+
+ATTACK_LIST = (
+    # starters: every club has them
+    _a("basic", "Basic attack", "starter", "15 to the active club", active=15),
+    _a("quick", "Quick attack", "starter", "5 to every club", all_each=5),
+    _a("lowblock", "Low block", "starter", "5 to the active club, you take 5 less from their next attack", active=5, guard="low", guard_amount=5),
+    # common: from attack chests, no cooldown
+    _a("lowblock2", "Low Block 2", "common", "10 to the active club, you take 10 less from their next attack", active=10, guard="low", guard_amount=10),
+    _a("shoulder", "Shoulder Charge", "common", "25 to the club with the most HP", most_hp=25),
+    _a("controlled", "Controlled Shot", "common", "25 to the active club, ignores all blocks", active=25, ignore_guard=True),
+    _a("basic2", "Basic Attack 2", "common", "30 to the active club", active=30),
+    _a("longshot", "Long Shot", "common", "30 to the club with the least HP", least_hp=30),
+    _a("quick2", "Quick Attack 2", "common", "10 to every club", all_each=10),
+    # rare: cooldown 2
+    _a("spirit", "Spirit Roar", "rare", "10 to the active club, all your clubs take 50 less on their next turn", active=10, guard="roar", guard_amount=50),
+    _a("slide", "Slide Tackle", "rare", "5 to every club, then 5 more to every club on each of their next 2 turns", all_each=5, drain=5, drain_turns=2, drain_all=True, stack=True),
+    _a("glancing", "Glancing Header", "rare", "40 to the active club, 10 to the bench club with the most HP", active=40, bench_most=10),
+    _a("marking", "Man Marking", "rare", "20 to the active club, 15 to each bench club", active=20, bench_each=15),
+    _a("touch", "Double Touch", "rare", "25 to each bench club", bench_each=25),
+    _a("strike2", "Double Strike", "rare", "2 hits of 25 on the active club", active=25, hits=2),
+    _a("lightning", "Lightning Burst", "rare", "30 to the active club, 20 to the bench club with the most HP", active=30, bench_most=20),
+    _a("cross", "Edged Cross", "rare", "10 to the active club, 20 to each bench club", active=10, bench_each=20),
+    _a("snap", "Snap Strike", "rare", "50 to the active club", active=50),
+    # legendary: cooldown 3
+    _a("fort", "Aerial Fort", "legendary", "Their next attack does 0 damage to all your clubs", guard="fort"),
+    _a("dribble", "Momentum Dribbling", "legendary", "25 to the active club, then 10 to that club on each of their next 5 turns", active=25, drain=10, drain_turns=5),
+    _a("finishing", "Phenomenal Finishing", "legendary", "80 to the active club", active=80),
+    _a("blitz", "Blitz Curler", "legendary", "50 to the active club, 20 to each other club", active=50, bench_each=20),
+    _a("header", "Bullet Header", "legendary", "100 to the active club, your active club loses 10 HP", active=100, recoil=10),
+)
+ATTACKS = {a.key: a for a in ATTACK_LIST}
+STARTERS = tuple(a.key for a in ATTACK_LIST if a.tier == "starter")
+DEFAULT_LOADOUT = ["basic", "quick", "lowblock", None]
+BOX_CHOICES = ("blitz", "dribble", "finishing")  # the free first attack box offers these three legendaries
+CHEST_POOL = tuple(a.key for a in ATTACK_LIST if a.tier != "starter")  # what an attack chest can give
+
+
+def attack_line(key: str) -> str:
+    a = ATTACKS[key]
+    return f"{a.dot} **{a.name}**: {a.info}"
+
+
+def roll_chest(owned, rng=random) -> str | None:
+    """A random attack you don't own yet (60% common, 30% rare, 10% legendary). None when you own them all.
+
+    If you own every attack of the rolled rarity, the odds are shared out between the rarities you still lack."""
+    owned = set(owned)
+    left = {tier: [k for k in CHEST_POOL if ATTACKS[k].tier == tier and k not in owned] for tier in CHEST_ODDS}
+    odds = {tier: weight for tier, weight in CHEST_ODDS.items() if left[tier]}
+    if not odds:
+        return None
+    tier = rng.choices(list(odds), weights=list(odds.values()))[0]
+    return rng.choice(left[tier])
+
+
+def box_options(owned) -> list:
+    """The three attacks the free attack box offers. If you already have some, other legendaries fill the gap."""
+    owned = set(owned)
+    options = [k for k in BOX_CHOICES if k not in owned]
+    if len(options) < 3:
+        extra = [a.key for a in ATTACK_LIST if a.tier == "legendary" and a.key not in owned and a.key not in options]
+        options += extra
+    return options[:3]
+
+
+def validate_loadout(slots, owned=None) -> str | None:
+    """None when a club's four slots are fine, else the reason they aren't."""
+    slots = list(slots) + [None] * (SLOTS - len(slots))
+    if len(slots) != SLOTS:
+        return "A club has 4 attack slots."
+    if any(s is None for s in slots[:3]):
+        return "Slots 1 to 3 can't be empty."
+    chosen = [s for s in slots if s is not None]
+    if any(s not in ATTACKS for s in chosen):
+        return "That attack doesn't exist."
+    if len(set(chosen)) != len(chosen):
+        return "A club can't have the same attack twice."
+    if slots[3] is not None and ATTACKS[slots[3]].tier != "legendary":
+        return "Slot 4 only takes a legendary attack."
+    if sum(1 for s in chosen if ATTACKS[s].tier == "legendary") > MAX_LEGENDARY:
+        return f"A club can have at most {MAX_LEGENDARY} legendary attacks."
+    if not any(ATTACKS[s].tier in ("starter", "common") for s in chosen):
+        return "Every club needs at least 1 starter or common attack, so it always has one to use."
+    if owned is not None:
+        owned = set(owned) | set(STARTERS)
+        if any(s not in owned for s in chosen):
+            return "You don't own that attack."
+    return None
+
+
+# ---------------------------------------------------------------------------
+# The battle
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class BClub:
+    club_id: int
+    name: str
+    family: str  # one of FAMILY_RING
+    max_hp: int
+    attacks: list  # four slots: attack keys or None
+    tier: str = "normal"  # which version of the club the picture shows
+    kind: str = "normal"  # what the card looks like: normal, featured, legacy, or the tier
+    hp: int | None = None
+    cd: dict = field(default_factory=dict)  # attack key -> turns of yours before it can be used again
+    drains: list = field(default_factory=list)  # [{"key", "name", "dmg", "turns", "owner"}]
+    fainted: bool = False
+
+    def __post_init__(self):
+        if self.hp is None:
+            self.hp = self.max_hp
+
+    @property
+    def alive(self) -> bool:
+        return self.hp > 0
+
+
+@dataclass
+class BSide:
+    name: str
+    clubs: list
+    user_id: int | None = None  # None for the bot
+    atk_boost: int = 0
+    manager_name: str = ""
+    difficulty: str = ""  # "easy", "hard", "extreme" for a bot
+    active: int | None = None
+    guard: dict | None = None
+    missed: int = 0
+
+    @property
+    def is_bot(self) -> bool:
+        return self.user_id is None
+
+    @property
+    def total_hp(self) -> int:
+        return sum(c.hp for c in self.clubs)
+
+    @property
+    def total_max(self) -> int:
+        return sum(c.max_hp for c in self.clubs)
+
+    def alive_clubs(self) -> list:
+        return [i for i, c in enumerate(self.clubs) if c.alive]
+
+
+class Battle:
+    """Two sides of three clubs. The sides take turns; the caller drives it:
+
+        pick starters -> start(first) -> loop: resolve picks, begin_turn(), act(slot) ...
+    """
+
+    def __init__(self, sides, rng=None):
+        self.sides = list(sides)
+        self.rng = rng or random.Random()
+        self.turn = 0  # whose turn it is
+        self.rounds = 0  # attacks made so far
+        self.winner: int | None = None
+        self.result: str = ""  # "ko" or "resign"
+        self.need_pick: list = []  # sides that must pick a club to send in
+        self.last_events: list = []
+
+    # -- helpers -----------------------------------------------------------
+    @property
+    def finished(self) -> bool:
+        return self.winner is not None
+
+    def foe(self, side: int) -> int:
+        return 1 - side
+
+    def active_club(self, side: int):
+        s = self.sides[side]
+        return s.clubs[s.active] if s.active is not None else None
+
+    def start(self, first: int):
+        """Everyone starts on cooldown: a rare is usable from your 2nd turn, a legendary from your 3rd."""
+        self.turn = first
+        for s in self.sides:
+            for c in s.clubs:
+                c.cd = {k: ATTACKS[k].cooldown - 1 for k in c.attacks if k and ATTACKS[k].cooldown > 0}
+
+    def remaining(self, side: int, slot: int) -> int:
+        club = self.active_club(side)
+        key = club.attacks[slot]
+        if key is None:
+            return 99
+        return club.cd.get(key, 0)
+
+    def ready_slots(self, side: int) -> list:
+        club = self.active_club(side)
+        return [i for i, k in enumerate(club.attacks) if k is not None and club.cd.get(k, 0) <= 0]
+
+    def _faint_check(self, events: list):
+        for s in self.sides:
+            for c in s.clubs:
+                if c.hp <= 0 and not c.fainted:
+                    c.fainted = True
+                    c.hp = 0
+                    c.drains = []
+                    events.append(f"💥 {c.name} fainted!")
+
+    def _after_damage(self, events: list, me: int):
+        """Faints, the winner, and who has to pick a new club."""
+        self._faint_check(events)
+        foe = self.foe(me)
+        if not self.sides[foe].alive_clubs():
+            self.winner, self.result = me, "ko"
+            return
+        if not self.sides[me].alive_clubs():
+            self.winner, self.result = foe, "ko"
+            return
+        self.need_pick = []
+        for index in (foe, me):
+            s = self.sides[index]
+            if s.active is None or not s.clubs[s.active].alive:
+                self.need_pick.append(index)
+
+    # -- picking clubs ---------------------------------------------------------
+    def pick(self, side: int, club_index: int) -> list:
+        s = self.sides[side]
+        if not (0 <= club_index < len(s.clubs)) or not s.clubs[club_index].alive:
+            raise ValueError("That club can't be sent in.")
+        s.active = club_index
+        if side in self.need_pick:
+            self.need_pick.remove(side)
+        return [f"{s.name} sends in {s.clubs[club_index].name}."]
+
+    # -- one turn -------------------------------------------------------------
+    def begin_turn(self) -> list:
+        """The drains of the side whose turn it is hit the other side's clubs, before they act."""
+        events = []
+        me, foe = self.turn, self.foe(self.turn)
+        fs = self.sides[foe]
+        hurt = False
+        for c in fs.clubs:
+            mine = [d for d in c.drains if d["owner"] == me]
+            if not c.alive or not mine:
+                continue
+            dmg = sum(d["dmg"] for d in mine)
+            guard = fs.guard
+            if guard and guard["kind"] == "fort":
+                dmg = 0
+            elif guard and guard["kind"] == "roar":
+                dmg = max(0, dmg - guard["amount"])
+            names = " and ".join(sorted({d["name"] for d in mine}))
+            left = max(d["turns"] for d in mine) - 1
+            for d in mine:
+                d["turns"] -= 1
+            c.drains = [d for d in c.drains if d["turns"] > 0]
+            if dmg > 0:
+                c.hp = max(0, c.hp - dmg)
+                events.append(f"{DRAIN_DOT} {names}: {dmg} to {c.name}" + (f" ({left} turn{'s' if left != 1 else ''} left)" if left > 0 else ""))
+            else:
+                events.append(f"🛡️ {c.name} is protected from {names} this turn.")
+            hurt = True
+        if hurt:
+            self._after_damage(events, me)
+        self.last_events = events
+        return events
+
+    def _target_hit(self, me: BSide, foe: BSide, club_target: BClub, base: int, attacker: BClub, atk: Attack, active_index: int) -> tuple:
+        dmg = base + me.atk_boost
+        mult = 1.0
+        if foe.clubs[active_index] is club_target:
+            mult = family_multiplier(attacker.family, club_target.family)
+            dmg = int(dmg * mult)
+        if not atk.ignore_guard and foe.guard:
+            kind, amount = foe.guard["kind"], foe.guard["amount"]
+            if kind == "fort":
+                dmg = 0
+            elif kind == "roar":
+                dmg = max(0, dmg - amount)
+            elif kind == "low":
+                dmg = max(1, dmg - amount) if dmg > 0 else 0
+        club_target.hp = max(0, club_target.hp - dmg)
+        return dmg, mult
+
+    def act(self, slot: int) -> list:
+        """The side whose turn it is uses the attack in `slot` with its active club."""
+        me_i, foe_i = self.turn, self.foe(self.turn)
+        me, foe = self.sides[me_i], self.sides[foe_i]
+        club = me.clubs[me.active]
+        key = club.attacks[slot]
+        if key is None or club.cd.get(key, 0) > 0:
+            raise ValueError("That attack isn't ready.")
+        atk = ATTACKS[key]
+        events = [f"{me.name}'s {club.name} used **{atk.name}**!"]
+        active_index = foe.active
+        hits: dict = {}  # club index -> [damage, multiplier]
+
+        def hit(index: int, base: int):
+            target = foe.clubs[index]
+            if not target.alive:
+                return
+            dmg, mult = self._target_hit(me, foe, target, base, club, atk, active_index)
+            entry = hits.setdefault(index, [0, 1.0])
+            entry[0] += dmg
+            entry[1] = mult if index == active_index else 1.0
+
+        alive = [i for i in foe.alive_clubs()]
+        snapshot = {i: foe.clubs[i].hp for i in alive}  # who has the most / least HP is judged before the attack
+        bench = [i for i in alive if i != active_index]
+        for _ in range(atk.hits):
+            if atk.active:
+                hit(active_index, atk.active)
+        for i in bench:
+            if atk.bench_each:
+                hit(i, atk.bench_each)
+        for i in alive:
+            if atk.all_each:
+                hit(i, atk.all_each)
+        if atk.most_hp:
+            hit(max(alive, key=lambda i: (snapshot[i], -i)), atk.most_hp)
+        if atk.least_hp:
+            hit(min(alive, key=lambda i: (snapshot[i], i)), atk.least_hp)
+        if atk.bench_most and bench:
+            hit(max(bench, key=lambda i: (snapshot[i], -i)), atk.bench_most)
+
+        parts = []
+        for index in sorted(hits, key=lambda i: (i != active_index, i)):
+            dmg, mult = hits[index]
+            note = " (x1.5, super effective)" if mult == WEAK_MULT else " (x0.5, not very effective)" if mult == STRONG_MULT else ""
+            parts.append(f"{dmg} to {foe.clubs[index].name}{note}")
+        if parts:
+            events.append(", ".join(parts) + ".")
+        elif not atk.guard:
+            events.append("It had no effect.")
+
+        # drains stay on the clubs they were put on, even if the other side sends in someone else later
+        if atk.drain and atk.drain_turns:
+            targets = [i for i in foe.alive_clubs()] if atk.drain_all else ([active_index] if foe.clubs[active_index].alive else [])
+            for i in targets:
+                target = foe.clubs[i]
+                if not atk.stack:
+                    target.drains = [d for d in target.drains if not (d["key"] == atk.key and d["owner"] == me_i)]
+                target.drains.append({"key": atk.key, "name": atk.name, "dmg": atk.drain, "turns": atk.drain_turns, "owner": me_i})
+            if targets:
+                events.append(f"{DRAIN_DOT} {atk.name} keeps draining for {atk.drain_turns} turns.")
+
+        if atk.recoil:
+            club.hp = max(0, club.hp - atk.recoil)
+            events.append(f"💢 {club.name} loses {atk.recoil} HP.")
+
+        guard_set = None
+        if atk.guard:
+            guard_set = {"kind": atk.guard, "amount": atk.guard_amount}
+            if atk.guard == "fort":
+                events.append("🛡️ Their next attack will do 0 damage to your clubs.")
+            elif atk.guard == "roar":
+                events.append(f"🛡️ Your clubs take {atk.guard_amount} less on their next turn.")
+            else:
+                events.append(f"🛡️ You take {atk.guard_amount} less from their next attack.")
+
+        # the turn is over: their guard was used up, my cooldowns tick, the attack I used starts its cooldown
+        foe.guard = None
+        if guard_set:
+            me.guard = guard_set
+        for c in me.clubs:
+            for k in list(c.cd):
+                if c.cd[k] > 0:
+                    c.cd[k] -= 1
+        if atk.cooldown:
+            club.cd[key] = atk.cooldown - 1
+        me.missed = 0
+        self.rounds += 1
+        self._after_damage(events, me_i)
+        if not self.finished:
+            self.turn = foe_i
+        self.last_events = events
+        return events
+
+    def skip(self) -> list:
+        """The side whose turn it is ran out of time: the turn passes without an attack."""
+        me_i = self.turn
+        me, foe = self.sides[me_i], self.sides[self.foe(me_i)]
+        foe.guard = None
+        for c in me.clubs:
+            for k in list(c.cd):
+                if c.cd[k] > 0:
+                    c.cd[k] -= 1
+        self.turn = self.foe(me_i)
+        self.last_events = [f"⏱️ {me.name} ran out of time and missed the turn."]
+        return self.last_events
+
+    def resign(self, side: int, reason: str = "resign") -> list:
+        self.winner = self.foe(side)
+        self.result = reason
+        what = "resigned" if reason == "resign" else "ran out of time"
+        self.last_events = [f"🏳️ {self.sides[side].name} {what}."]
+        return self.last_events
+
+
+# ---------------------------------------------------------------------------
+# The bot
+# ---------------------------------------------------------------------------
+
+
+def _score(battle: Battle, side: int, slot: int, rng) -> float:
+    """How good an attack looks right now: damage dealt minus damage taken, plus a little for blocks."""
+    trial = copy.deepcopy(battle)
+    foe = trial.foe(side)
+    before_foe = trial.sides[foe].total_hp
+    before_me = trial.sides[side].total_hp
+    try:
+        trial.act(slot)
+    except ValueError:
+        return -1e9
+    gained = before_foe - trial.sides[foe].total_hp
+    lost = before_me - trial.sides[side].total_hp
+    score = gained - 1.2 * lost
+    if trial.winner == side:
+        score += 1000
+    atk = ATTACKS[battle.active_club(side).attacks[slot]]
+    if atk.guard == "fort":
+        score += 25
+    elif atk.guard == "roar":
+        score += 20
+    elif atk.guard == "low":
+        score += atk.guard_amount * 0.7
+    if atk.drain:
+        score += atk.drain * min(atk.drain_turns, 3) * 0.5
+    return score + rng.random() * 0.01
+
+
+def bot_choose(battle: Battle, side: int, rng=None) -> int:
+    """Which slot the bot plays. Easy: any ready attack. Hard: usually the best one. Extreme: always the best one."""
+    rng = rng or battle.rng
+    ready = battle.ready_slots(side)
+    s = battle.sides[side]
+    if len(ready) == 1:
+        return ready[0]
+    if s.difficulty == "easy":
+        return rng.choice(ready)
+    scores = {slot: _score(battle, side, slot, rng) for slot in ready}
+    if s.difficulty == "extreme":
+        me, foe = s.total_hp / max(1, s.total_max), battle.sides[1 - side].total_hp / max(1, battle.sides[1 - side].total_max)
+        if me < foe:  # behind: blocks are worth more
+            for slot in ready:
+                atk = ATTACKS[s.clubs[s.active].attacks[slot]]
+                if atk.guard:
+                    scores[slot] += 15
+        return max(scores, key=scores.get)
+    if rng.random() < 0.7:
+        return max(scores, key=scores.get)
+    return rng.choice(ready)
+
+
+def bot_pick_club(battle: Battle, side: int, rng=None) -> int:
+    """Which club the bot sends in: the healthiest one (a random one on Easy)."""
+    rng = rng or battle.rng
+    s = battle.sides[side]
+    alive = s.alive_clubs()
+    if s.difficulty == "easy":
+        return rng.choice(alive)
+    return max(alive, key=lambda i: (s.clubs[i].hp, -i))
+
+
+def bot_kit(difficulty: str, rng=None) -> list:
+    """Four attack slots for one bot club. Easy: 3 common. Hard: 2 common, 1 rare, 1 legendary. Extreme: 1 common, 1 rare, 2 legendary."""
+    rng = rng or random
+    commons = [a.key for a in ATTACK_LIST if a.tier in ("starter", "common")]
+    rares = [a.key for a in ATTACK_LIST if a.tier == "rare"]
+    legends = [a.key for a in ATTACK_LIST if a.tier == "legendary"]
+    if difficulty == "easy":
+        return rng.sample(commons, 3) + [None]
+    if difficulty == "hard":
+        return rng.sample(commons, 2) + rng.sample(rares, 1) + rng.sample(legends, 1)
+    first_legend, second_legend = rng.sample(legends, 2)
+    return rng.sample(commons, 1) + rng.sample(rares, 1) + [first_legend, second_legend]
