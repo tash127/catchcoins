@@ -265,6 +265,8 @@ PASS_ITEMS = [
     ("penalty_pass", "Penalty pass"),
     ("rc_ticket", "Red Card Run ticket"),
     ("rc_extreme_ticket", "Extreme run ticket"),
+    ("attack_chest", "Attack chest"),
+    ("shard_box", "Manager shard box"),
 ]
 PASS_FRAMES = [
     ("shiny", "Shiny"),
