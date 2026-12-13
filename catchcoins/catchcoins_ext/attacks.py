@@ -116,7 +116,7 @@ ATTACK_LIST = (
     _a("glancing", "Glancing Header", "rare", "40 to the active club, 10 to the bench club with the most HP", active=40, bench_most=10),
     _a("marking", "Man Marking", "rare", "20 to the active club, 15 to each bench club", active=20, bench_each=15),
     _a("touch", "Double Touch", "rare", "25 to each bench club", bench_each=25),
-    _a("strike2", "Double Strike", "rare", "2 hits of 25 on the active club", active=25, hits=2),
+    _a("through", "Through Ball", "rare", "30 to the club with the least HP, 15 to the bench club with the most HP", least_hp=30, bench_most=15),
     _a("lightning", "Lightning Burst", "rare", "30 to the active club, 20 to the bench club with the most HP", active=30, bench_most=20),
     _a("cross", "Edged Cross", "rare", "10 to the active club, 20 to each bench club", active=10, bench_each=20),
     _a("snap", "Snap Strike", "rare", "50 to the active club", active=50),
@@ -129,6 +129,7 @@ ATTACK_LIST = (
 )
 ATTACKS = {a.key: a for a in ATTACK_LIST}
 STARTERS = tuple(a.key for a in ATTACK_LIST if a.tier == "starter")
+RENAMED = {"strike2": "through"}  # an attack that was replaced: players who had the old one get the new one
 DEFAULT_LOADOUT = ["basic", "quick", "lowblock", None]
 BOX_CHOICES = ("blitz", "dribble", "finishing")  # the free first attack box offers these three legendaries
 CHEST_POOL = tuple(a.key for a in ATTACK_LIST if a.tier != "starter")  # what an attack chest can give
