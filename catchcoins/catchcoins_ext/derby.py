@@ -1207,18 +1207,53 @@ def squad_lines(derby: dict, owned: dict, coach: Coach) -> list:
     return lines
 
 
+def split_pick(value) -> tuple:
+    """(club id, version) from a list value like "12:shiny". Both are None for anything else."""
+    head, sep, tail = str(value or "").partition(":")
+    if sep and head.strip().isdigit() and tail.strip() in TIER_ORDER:
+        return int(head), tail.strip()
+    return None, None
+
+
+def split_label(value) -> tuple:
+    """(club name, version) from typed text like "Aston Villa FC - 💎 Shiny (best)". The version is None when there is none."""
+    text = str(value or "").strip()
+    name, sep, tail = text.rpartition(" - ")
+    if sep:
+        tail = tail.replace("(best)", "").strip()
+        for tier, label in TIER_TEXT.items():
+            if tail == label or tail == label[2:].strip():
+                return name.strip(), tier
+    return text, None
+
+
 def resolve_club(owned: dict, value: str):
     """A club id from what the player picked in the list (or typed)."""
+    cid, _ = split_pick(value)
+    if cid is not None:
+        return cid if cid in owned else None
     try:
         cid = int(value)
         return cid if cid in owned else None
     except (TypeError, ValueError):
         pass
-    wanted = CORE.normalise(value or "")
+    name, _ = split_label(value)
+    wanted = CORE.normalise(name or "")
     for cid, row in owned.items():
         if CORE.normalise(row.club.name) == wanted:
             return cid
     return None
+
+
+def resolve_pick(owned: dict, value: str) -> tuple:
+    """(club id, version) from the loadout list. The version is None when the player didn't pick one, or no longer holds it."""
+    cid = resolve_club(owned, value)
+    if cid is None:
+        return None, None
+    tier = split_pick(value)[1] or split_label(value)[1]
+    if tier is not None and tier not in owned_tiers(owned[cid]):
+        tier = None
+    return cid, tier
 
 
 def slot_text(slots: list) -> str:
@@ -1998,10 +2033,17 @@ async def owned_club_choices(interaction: discord.Interaction, current: str):
             continue
         if wanted and wanted not in CORE.normalise(row.club.name):
             continue
-        out.append(app_commands.Choice(name=row.club.name[:100], value=str(row.club_id)))
+        tiers = owned_tiers(row)
+        if len(tiers) <= 1:
+            out.append(app_commands.Choice(name=row.club.name[:100], value=str(row.club_id)))
+        else:  # one entry for every version you hold, so you choose which one plays
+            best = CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count)
+            for tier in tiers:
+                label = f"{row.club.name} - {TIER_TEXT[tier]}" + (" (best)" if tier == best else "")
+                out.append(app_commands.Choice(name=label[:100], value=f"{row.club_id}:{tier}"))
         if len(out) >= 25:
             break
-    return out
+    return out[:25]
 
 
 class DerbyGroup(commands.GroupCog, name=GROUP):
@@ -2019,7 +2061,8 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
         uid = interaction.user.id
         derby = await ensure_started(uid)
         owned = await load_owned(uid)
-        ids = [resolve_club(owned, value) for value in (club1, club2, club3)]
+        picks = [resolve_pick(owned, value) for value in (club1, club2, club3)]
+        ids = [cid for cid, _ in picks]
         if any(i is None for i in ids):
             await interaction.followup.send("Pick your clubs from the list that appears as you type. You can only use clubs you own.", ephemeral=True)
             return
@@ -2033,8 +2076,14 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
 
         def save(d, p, extra):
             d["squad"] = list(ids)
-            for cid in ids:
+            for cid, tier in picks:
                 d["loadouts"].setdefault(str(cid), list(A.DEFAULT_LOADOUT))
+                if tier is not None:  # the best version you hold is "automatic", so a better one later is used on its own
+                    row = owned[cid]
+                    if tier == CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count):
+                        d["versions"].pop(str(cid), None)
+                    else:
+                        d["versions"][str(cid)] = tier
             return d
 
         derby = await derby_edit(uid, save)
