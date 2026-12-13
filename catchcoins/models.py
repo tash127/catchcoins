@@ -172,6 +172,8 @@ SHOP_ITEM_CHOICES = [
     ("penalty_pass", "Penalty pass"),
     ("redcard_run", "Red Card Run"),
     ("redcard_extreme", "Extreme extra try"),
+    ("attack_chest", "Attack chest"),
+    ("shard_box", "Manager shard box"),
 ]
 
 
@@ -196,7 +198,7 @@ class ShopItem(models.Model):
     position = models.IntegerField(
         null=True,
         blank=True,
-        help_text="Where it appears in the shop (lower first). The normal order uses 10, 20, 30... in this order: club pack, legacy pack, shiny pack, prismatic pack, lottery ticket, gold ticket, quest reroll, streak revive, league fragment, XP boost, penalty pass, Red Card Run, Extreme extra try. Leave blank to keep its normal spot.",
+        help_text="Where it appears in the shop (lower first). The normal order uses 10, 20, 30... in this order: club pack, legacy pack, shiny pack, prismatic pack, lottery ticket, gold ticket, quest reroll, streak revive, league fragment, XP boost, penalty pass, Red Card Run, Extreme extra try, Attack chest, Manager shard box. Leave blank to keep its normal spot.",
     )
     limit = models.PositiveIntegerField(
         null=True,
@@ -665,3 +667,119 @@ class RedCardPrize(models.Model):
                 problems["item_quantity"] = "Enter how many."
         if problems:
             raise ValidationError(problems)
+
+
+DERBY_OUTCOMES = [
+    ("easy", "Win against the Easy bot"),
+    ("hard", "Win against the Hard bot"),
+    ("extreme", "Win against the Extreme bot"),
+    ("friend_win", "Win against a friend"),
+    ("loss", "Lose a match (against the bot or a friend)"),
+]
+DERBY_REWARD_ITEMS = [
+    ("club_pack", "Club pack"),
+    ("legacy_pack", "Legacy pack"),
+    ("shiny_pack", "Shiny pack"),
+    ("prismatic_pack", "Prismatic pack"),
+    ("lottery_ticket", "Lottery ticket"),
+    ("gold_ticket", "Gold lottery ticket"),
+    ("attack_chest", "Attack chest"),
+    ("shard_box", "Manager shard box"),
+    ("rc_ticket", "Red Card Run ticket"),
+    ("rc_extreme_ticket", "Extreme run ticket"),
+]
+
+
+class Manager(models.Model):
+    """A manager players can collect shards for and put in charge in Derby Clash."""
+
+    name = models.CharField(max_length=60, unique=True, help_text="The manager's name, shown under his picture.")
+    image = models.ImageField(
+        upload_to="catchcoins/managers/",
+        help_text="His picture. It is cropped to fill a square box, so keep his face in the middle.",
+    )
+    enabled = models.BooleanField(
+        default=True,
+        help_text="Untick to stop shards for him from dropping. Players who already own him keep him.",
+    )
+    starter = models.BooleanField(
+        default=False,
+        help_text="Tick for the manager every player starts with (no shards needed). Only one manager can be the starter: "
+        "ticking this un-ticks the others. If no manager is the starter, players get a plain built-in one.",
+    )
+    shards_needed = models.PositiveSmallIntegerField(
+        default=4,
+        validators=[MinValueValidator(1)],
+        help_text="How many shards a player collects to unlock him. Ignored for the starter.",
+    )
+    hp_boost = models.PositiveIntegerField(
+        default=0,
+        help_text="HP added to every club of the squad in Derby Clash while he is your manager (for example 20).",
+    )
+    atk_boost = models.PositiveIntegerField(
+        default=0,
+        help_text="Damage added to every hit your clubs make in Derby Clash while he is your manager (for example 3).",
+    )
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.starter:
+            Manager.objects.exclude(pk=self.pk).filter(starter=True).update(starter=False)
+
+
+class DerbySettings(models.Model):
+    """The settings of /derbyclash. There is only one row."""
+
+    enabled = models.BooleanField(default=True, help_text="Untick to switch /derbyclash off.")
+    cooldown_minutes = models.PositiveIntegerField(
+        default=15,
+        help_text="Minutes a player waits after a match (against the bot or a friend) before the next one.",
+    )
+    turn_seconds = models.PositiveIntegerField(
+        default=60,
+        validators=[MinValueValidator(10)],
+        help_text="Seconds a player has to pick an attack. Three turns in a row without a pick counts as a resign.",
+    )
+
+    class Meta:
+        verbose_name = "derby clash settings"
+        verbose_name_plural = "derby clash settings"
+
+    def __str__(self):
+        return "Derby clash settings"
+
+
+class DerbyReward(models.Model):
+    """One reward line for a Derby Clash result. A result can have as many lines as you like."""
+
+    config = models.ForeignKey(DerbySettings, related_name="rewards", on_delete=models.CASCADE)
+    outcome = models.CharField(max_length=12, choices=DERBY_OUTCOMES, help_text="When this reward is given.")
+    coins = models.PositiveIntegerField(default=0, help_text="Coins to give (0 for none).")
+    item = models.CharField(
+        max_length=20,
+        choices=DERBY_REWARD_ITEMS,
+        blank=True,
+        help_text="A stored item to give (it goes into the player's inventory). Leave blank for none.",
+    )
+    item_quantity = models.PositiveIntegerField(default=1, help_text="How many of the item.")
+
+    class Meta:
+        ordering = ["outcome", "id"]
+
+    def __str__(self):
+        parts = []
+        if self.coins:
+            parts.append(f"{self.coins} coins")
+        if self.item:
+            parts.append(f"{self.item_quantity}x {self.get_item_display()}")
+        return f"{self.get_outcome_display()}: " + (", ".join(parts) or "nothing")
+
+    def clean(self):
+        if not self.coins and not self.item:
+            raise ValidationError("Give some coins, an item, or delete this line.")
