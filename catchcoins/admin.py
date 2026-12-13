@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Auction, AuctionSettings, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, RedCardPrize, RedCardSettings, ShopItem, SpotlightClub
+from .models import Auction, AuctionSettings, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, DerbyReward, DerbySettings, LeagueLogo, Manager, RedCardPrize, RedCardSettings, ShopItem, SpotlightClub
 
 
 @admin.register(ClubFamily)
@@ -137,3 +137,30 @@ class RedCardPrizeAdmin(admin.ModelAdmin):
     list_editable = ("mode", "weight", "enabled")
     list_filter = ("mode", "reward_type", "enabled")
     search_fields = ("name",)
+
+
+@admin.register(Manager)
+class ManagerAdmin(admin.ModelAdmin):
+    list_display = ("name", "starter", "enabled", "shards_needed", "hp_boost", "atk_boost")
+    list_editable = ("enabled", "shards_needed", "hp_boost", "atk_boost")
+    list_filter = ("enabled", "starter")
+    search_fields = ("name",)
+    fields = ("name", "image", ("starter", "enabled"), "shards_needed", ("hp_boost", "atk_boost"))
+
+
+class DerbyRewardInline(admin.TabularInline):
+    model = DerbyReward
+    extra = 1
+    fields = ("outcome", "coins", "item", "item_quantity")
+
+
+@admin.register(DerbySettings)
+class DerbySettingsAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "enabled", "cooldown_minutes", "turn_seconds")
+    inlines = (DerbyRewardInline,)
+
+    def has_add_permission(self, request):
+        return not DerbySettings.objects.exists()  # one row only
+
+    def has_delete_permission(self, request, obj=None):
+        return False
