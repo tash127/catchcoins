@@ -1361,7 +1361,6 @@ def render_coach_card(coach: Coach, derby: dict, coaches: list, owned_ids: set, 
         for i in range(pips):
             filled = i < got
             d.rounded_rectangle([x + i * gap, 265, x + i * gap + gap - 8, 300], radius=8, fill=(110, 200, 255) if filled else (50, 56, 76), outline=(90, 100, 130), width=2)
-    d.text((x, 340), "Boosts apply to every club in your squad.", font=f_sm, fill=(190, 195, 210), anchor="lm")
     out = io.BytesIO()
     img.save(out, format="PNG")
     return out.getvalue()
