@@ -187,7 +187,7 @@ PASS_FRAMES = ("aurora", "lava", "artdeco", "blossom", "frost", "circuit")  # fr
 PASS_FRAME_NOTE = "obtainable through club pass"
 PASS_XP = {"normal": 1, "legacy": 2, "shiny": 2, "prismatic": 3, "cosmic": 3, "eclipse": 4}  # club pass XP per club received (no stacking)
 FRAME_PUZZLE_WINS = 25  # puzzles (normal or hard) you must win to unlock the Puzzle master frame
-FRAME_SCOUTS = 50  # scouting missions (normal or gold, failed ones too) that unlock the Cloud Nine frame
+FRAME_SCOUTS = 50  # scouting missions (any mode, failed ones too) that unlock the Cloud Nine frame
 FRAME_GLOVES_SAVES = 100  # saves in /penalty goalkeeper that unlock the Golden gloves frame
 STATS_KEY = "catchcoins_penalty_stats"  # wins and games for /penalty bot and /penalty friend
 PENALTY_PICK_TIME = 20  # seconds each player has to pick a direction in /penalty friend
@@ -551,7 +551,7 @@ SHOP_ITEMS = {
     },
     "attack_chest": {
         "name": "Attack chest",
-        "emoji": "🪎",
+        "emoji": "⚔️",
         "price": 2000,
         "info": "1 random Derby Clash attack you don't own yet. Open it from /club inventory",
         "derby_cap": True,
@@ -565,7 +565,7 @@ SHOP_ITEMS = {
     },
     "attack_box": {
         "name": "Attack box",
-        "emoji": "🪎",
+        "emoji": "🎁",
         "price": 0,
         "info": "Pick 1 of 3 legendary Derby Clash attacks",
         "unavailable": True,
@@ -2667,7 +2667,7 @@ async def frame_lock_reason(player: Player, key: str) -> str | None:
         done = int(stats.get("scouts_done", 0) or 0)
         if done >= FRAME_SCOUTS:
             return None
-        return f"finish {FRAME_SCOUTS} scouting missions with /{CLUB_GROUP} scout or /{CLUB_GROUP} scout-gold ({min(done, FRAME_SCOUTS)}/{FRAME_SCOUTS})"
+        return f"finish {FRAME_SCOUTS} scouting missions with /{CLUB_GROUP} scout ({min(done, FRAME_SCOUTS)}/{FRAME_SCOUTS})"
     if key == "goldengloves":
         saves = int(stats.get("keeper_saves", 0) or 0)
         if saves >= FRAME_GLOVES_SAVES:
@@ -3099,7 +3099,7 @@ def _build_quest_pool():
     _quest("playbot5", "easy", "botwin", "Play {target} games of /penalty bot", 5, _event("penalty", lambda e, q: e["mode"] == "bot" and e["completed"]))
     _quest("winlong1", "easy", "longwin", "Win a long game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
     _quest("puzzle1", "easy", "puzzle", "Win a puzzle with /club puzzle", 1, _event("puzzle", lambda e, q: e["win"]))
-    _quest("scout1", "easy", "scout", "Finish a scouting mission with /club scout or /club scout-gold", 1, _event("scout"))
+    _quest("scout1", "easy", "scout", "Finish a scouting mission with /club scout", 1, _event("scout"))
     _quest("redcardplay1", "easy", "redcard", "Play a Red Card Run with /redcard run or /redcard run-extreme (a red card counts too)", 1, _event("redcard_play"))
     # The old cash-out quest: no longer handed out (replaced by the play quest), but kept so quests players already have still work.
     _quest("redcard1", "easy", "redcard", "Cash out a Red Card Run with /redcard run or /redcard run-extreme", 1, _event("redcard"), hidden=True)
@@ -3176,8 +3176,8 @@ def _build_quest_pool():
     _quest("directions", "medium", "directions", "Score left, middle and right in one penalty game", 1, _event("penalty", dirs))
     _quest("dailypack5", "medium", "dailypack", "Claim /club pack-daily {target} times", 5, _event("daily_pack"))
     _quest("gkwin3", "medium", "keeperwin", "Win {target} games of /penalty goalkeeper", 3, _keeper_win)
-    _quest("scoutgold1", "medium", "goldscout", "Finish a gold scouting mission with /club scout-gold", 1, _event("scout", lambda e, q: e["gold"]))
-    _quest("scout3", "medium", "scoutmany", "Finish {target} scouting missions (normal or gold)", 3, _event("scout"))
+    _quest("scoutgold1", "medium", "goldscout", "Finish a gold scouting mission with /club scout (Gold)", 1, _event("scout", lambda e, q: e["gold"]))
+    _quest("scout3", "medium", "scoutmany", "Finish {target} scouting missions (any mode)", 3, _event("scout"))
     _quest("auctionwin1", "medium", "auctionwin", "Win an auction with /auction", 1, _event("auction_won"))
     _quest("redcardcash3", "medium", "redcardmany", "Cash out {target} Red Card Runs (any mode)", 3, _event("redcard"))
     _quest("blur5", "medium", "blur", "Win {target} rounds of /guesstheclubblur", 5, _event("catch", lambda e, q: bool(e.get("blur"))))
@@ -3188,7 +3188,7 @@ def _build_quest_pool():
 
     # ---- hard
     _quest("auctionsell1000", "hard", "auctionsell", f"Sell a club for {AUCTION_SELL_QUEST_PRICE:,}+ coins with /auction sell", 1, _event("auction_sold", lambda e, q: e["price"] >= AUCTION_SELL_QUEST_PRICE))
-    _quest("scoutgoldwin1", "hard", "goldscoutwin", "Complete a successful gold scouting mission with /club scout-gold", 1, _event("scout", lambda e, q: e["gold"] and e["success"]))
+    _quest("scoutgoldwin1", "hard", "goldscoutwin", "Complete a successful gold scouting mission with /club scout (Gold)", 1, _event("scout", lambda e, q: e["gold"] and e["success"]))
     _quest("rankup_prismatic", "hard", "rankup", "Rank up a club to prismatic", 1, _event("rankup", lambda e, q: e["tier"] == "prismatic"))
     _quest("cosmic1", "hard", "cosmic", "Catch a cosmic club", 1, _event("catch", lambda e, q: e["tier"] == "cosmic"), luck=True)
     _quest("daily6", "hard", "daily", "Claim /earncoins daily {target} times", 6, _event("daily"))
@@ -3224,7 +3224,7 @@ def _build_quest_pool():
     _quest("speed3", "hard", "speed", "Catch a club in under {seconds} seconds", 1, _fast("hard"), seconds=QUEST_SPEED["hard"])
     _quest("rankup5", "hard", "rankup", "Rank up {target} clubs to shiny", 5, _event("rankup", lambda e, q: e["tier"] == "shiny"))
     _quest("gkwin5", "hard", "keeperwin", "Win {target} games of /penalty goalkeeper", 5, _keeper_win)
-    _quest("scout10", "hard", "scoutmany", "Finish {target} scouting missions (normal or gold)", 10, _event("scout"))
+    _quest("scout10", "hard", "scoutmany", "Finish {target} scouting missions (any mode)", 10, _event("scout"))
     _quest("qmwin10", "hard", "qmwinmany", "Win {target} quick matches (any mode, draws don't count)", 10, _event("quickmatch", lambda e, q: e["win"]))
     _quest("hardpuzzle5", "hard", "hardpuzzle", "Win {target} hard puzzles with /club puzzle-hard", 5, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
 
@@ -3744,7 +3744,7 @@ def fragment_event(ev: dict) -> bool:
         return True
     if kind == "puzzle":
         return bool(ev.get("win"))
-    if kind == "scout":  # one chance per mission that worked (normal and gold alike)
+    if kind == "scout":  # one chance per mission that worked (every mode alike)
         return bool(ev.get("success"))
     if kind == "penalty":
         mode = ev.get("mode")
@@ -8794,11 +8794,10 @@ class Scudettini(commands.GroupCog, name="earncoins"):
 # /club inventory, /club leaderboards and /club itemgive
 # ---------------------------------------------------------------------------
 
-GIVE_ITEMS = (
-    "club_pack", "legacy_pack", "shiny_pack", "prismatic_pack", "lottery_ticket", "gold_ticket",
-    "quest_reroll", "streak_revive", "spotlight_token", "penalty_pass", "rc_ticket", "rc_extreme_ticket",
-    "attack_chest", "shard_box", "attack_box",
-)  # what /club itemgive can hand out: the stored shop items (never clubs, never spotlight clubs)
+GIVE_NOT_STORED = ("family_fragment", "xp_boost", "redcard_run", "redcard_extreme")  # shop items that are used the moment they're bought, so they never sit in an inventory
+GIVE_ITEMS = tuple(key for key, item in SHOP_ITEMS.items() if key not in GIVE_NOT_STORED and not item.get("instant"))[:25]
+# what /club itemgive can hand out: every shop item that is kept in the inventory (never clubs). A new shop item shows up here by itself;
+# only an item that is used straight away needs adding to GIVE_NOT_STORED. Discord allows 25 choices at most.
 GIVE_MAX = 100  # most items one /club itemgive can give
 INVENTORY_NOTES = {
     "lottery_ticket": "use it with the menu below",
@@ -9105,7 +9104,7 @@ CLUB_BOARD_PAGES = (
     ("cosmic", "Cosmic clubs", "🌌", "Cosmic copies"),
     ("eclipse", "Eclipse clubs", "🌑", "Eclipse copies"),
     ("fragments", "League fragments", "🧩", "Logo fragments owned across every league"),
-    ("scouting", "Scouting missions", "🔭", "Missions finished with /club scout and /club scout-gold (failed ones count too)"),
+    ("scouting", "Scouting missions", "🔭", "Missions finished with /club scout (Normal, Gold or Interstellar, failed ones count too)"),
     ("quickmatch", "Quick match wins", "⚔️", "Quick matches won with /club quickmatch, in any mode (draws don't count)"),
     ("auctions", "Auctions won", "💰", "Auctions won as the buyer with /auction, the weekly bot auction included"),
     ("redcard", "Red Card cash-outs", "🟥", "Red Card Runs cashed out with /redcard, in both modes"),
@@ -9317,10 +9316,13 @@ async def give_item(user_id: int, key: str, amount: int) -> tuple[int, int]:
 
 
 # ---------------------------------------------------------------------------
-# Scouting missions: /club scout (free) and /club scout-gold (costs coins)
+# Scouting missions: /club scout (pick Normal, Gold or Interstellar inside the command)
 # ---------------------------------------------------------------------------
 
-SCOUT_KEY = "catchcoins_scout"  # per player: {"normal": mission, "gold": mission, "last_normal": ISO time, "gold_day": UK date}
+SCOUT_KEY = "catchcoins_scout"  # per player: {"normal": mission, "gold": mission, "interstellar": mission, "last_normal": ISO time, "gold_day": UK date}
+SCOUT_MODES = ("normal", "gold", "interstellar")  # each mode has its own mission slot, so up to 3 missions can be out at once
+SCOUT_MODE_NAMES = {"normal": "Normal", "gold": "Gold", "interstellar": "Interstellar"}
+SCOUT_MODE_EMOJI = {"normal": "🔭", "gold": "🥇", "interstellar": "🌌"}
 SCOUT_OTHER_ID = 0  # the "Other clubs" choice: clubs without a league
 SCOUT_ACTIVE_KEY = "catchcoins_scout_active"  # only there while a mission is out or its report hasn't been shown (keeps the check cheap)
 SCOUT_TRIP = timedelta(hours=4)  # how long the free scouts are away
@@ -9333,7 +9335,11 @@ GOLD_SCOUT_PRICE = 500
 GOLD_SCOUT_FAMILY_CLUBS = 4  # one of them is at least shiny
 GOLD_SCOUT_RANDOM_CLUBS = 1
 GOLD_SCOUT_FAIL_CLUBS = 1  # a failed gold mission still brings one random club (and no coins)
-SCOUT_SUCCESS_CHANCE = 0.65  # for both kinds of mission
+INTERSTELLAR_TRIP = timedelta(hours=24)
+INTERSTELLAR_PRICE = 5000
+INTERSTELLAR_SUCCESS_CHANCE = 0.5
+INTERSTELLAR_ECLIPSE_SHARE = 0.25  # a successful mission brings a cosmic club, or an eclipse club this often
+SCOUT_SUCCESS_CHANCE = 0.65  # for normal and gold missions
 SCOUT_CHECK_SECONDS = 60  # how often the bot looks for scouts that have come back
 SCOUT_ANNOUNCE_TRIES = 3  # how often it tries to post a report before leaving it for /club scout
 
@@ -9347,11 +9353,11 @@ def scout_time(text) -> datetime | None:
 
 
 def get_scout(extra_data) -> dict:
-    """The player's scouting state, cleaned up: {"normal": mission or None, "gold": mission or None, "last_normal", "gold_day"}."""
+    """The player's scouting state, cleaned up: {"normal": mission or None, "gold": ..., "interstellar": ..., "last_normal", "gold_day"}."""
     raw = (extra_data or {}).get(SCOUT_KEY)
     raw = raw if isinstance(raw, dict) else {}
-    state = {"normal": None, "gold": None, "last_normal": None, "gold_day": None}
-    for kind in ("normal", "gold"):
+    state = {"normal": None, "gold": None, "interstellar": None, "last_normal": None, "gold_day": None}
+    for kind in SCOUT_MODES:
         mission = raw.get(kind)
         if isinstance(mission, dict) and scout_time(mission.get("ends")) is not None and isinstance(mission.get("family"), int):
             state[kind] = dict(mission)
@@ -9375,16 +9381,33 @@ def store_scout(player: Player, state: dict):
     """Put the scouting state on the player (the caller saves extra_data)."""
     data = dict(player.extra_data or {})
     data[SCOUT_KEY] = state
-    if any(scout_pending(state[kind]) for kind in ("normal", "gold")):
+    if any(scout_pending(state[kind]) for kind in SCOUT_MODES):
         data[SCOUT_ACTIVE_KEY] = True
     else:
         data.pop(SCOUT_ACTIVE_KEY, None)
     player.extra_data = data
 
 
-def scout_block_reason(state: dict, gold: bool, now: datetime) -> str | None:
+def scout_mode(mode) -> str:
+    """The mode as text. Older callers pass True for gold and False for normal."""
+    if mode is True:
+        return "gold"
+    if mode in SCOUT_MODES:
+        return mode
+    return "normal"
+
+
+def scout_price(mode) -> int:
+    return {"gold": GOLD_SCOUT_PRICE, "interstellar": INTERSTELLAR_PRICE}.get(scout_mode(mode), 0)
+
+
+def scout_trip(mode) -> timedelta:
+    return {"gold": GOLD_SCOUT_TRIP, "interstellar": INTERSTELLAR_TRIP}.get(scout_mode(mode), SCOUT_TRIP)
+
+
+def scout_block_reason(state: dict, mode, now: datetime) -> str | None:
     """Why this player can't send scouts out right now (None if they can)."""
-    mission = state["gold" if gold else "normal"]
+    mission = state[scout_mode(mode)]
     if mission and mission.get("result") is None:
         ends = int(scout_time(mission["ends"]).timestamp())
         return f"Your scouts are still away in **{mission['name']}**. They're back <t:{ends}:R>."
@@ -9410,8 +9433,19 @@ async def scout_leagues(player: Player) -> list[dict]:
     return sorted(leagues.values(), key=lambda entry: (entry["id"] == SCOUT_OTHER_ID, entry["name"].lower()))  # "Other clubs" last
 
 
-def scout_mission_info(gold: bool) -> str:
+def scout_mission_info(mode) -> str:
     """What a mission pays, for the picker."""
+    mode = scout_mode(mode)
+    gold = mode == "gold"
+    if mode == "interstellar":
+        chance = int(round(INTERSTELLAR_SUCCESS_CHANCE * 100))
+        cosmic = int(round((1 - INTERSTELLAR_ECLIPSE_SHARE) * 100))
+        return (
+            f"Pick a league and send your scouts to the stars. They're away for **24 hours**, then I'll post the report here and ping you.\n\n"
+            f"✅ **{chance}%**: **1 club** from the league you pick, **{cosmic}%** 🌌 cosmic or **{100 - cosmic}%** 🌑 eclipse, and nothing else\n"
+            f"❌ **{100 - chance}%**: a 💎 **shiny club** and a **legacy club**\n\n"
+            f"💸 Cost: **{INTERSTELLAR_PRICE} {settings.currency_name}**".strip() + " • Send again as soon as they're back"
+        )
     trip = "12 hours" if gold else "4 hours"
     chance = int(round(SCOUT_SUCCESS_CHANCE * 100))
     if gold:
@@ -9438,7 +9472,7 @@ def scout_mission_info(gold: bool) -> str:
 
 
 def scout_tier() -> str:
-    """The tier of a scouted club: the usual odds, but never eclipse (that one is catch-only)."""
+    """The tier of a scouted club in a normal or gold mission: the usual odds, but never eclipse (only interstellar missions can find it)."""
     while True:
         tier = roll_tier()
         if tier != "eclipse":
@@ -9462,14 +9496,28 @@ def scout_choose(rows: list[tuple[int, float]], count: int) -> list[int]:
     return random.choices([row[0] for row in rows], weights=[row[1] for row in rows], k=count)
 
 
-async def roll_scout(player: Player, mission: dict, gold: bool) -> dict:
+async def roll_scout(player: Player, mission: dict, mode) -> dict:
     """Decide how the mission went and give the player the coins and clubs. Returns the result to keep and show."""
-    success = random.random() < SCOUT_SUCCESS_CHANCE
+    mode = scout_mode(mode)
+    gold = mode == "gold"
+    success = random.random() < (INTERSTELLAR_SUCCESS_CHANCE if mode == "interstellar" else SCOUT_SUCCESS_CHANCE)
     league_rows = await scout_rows(mission["family"])
     any_rows = await scout_rows(None)
     picks: list[tuple[int, str, str]] = []  # (club id, tier, where it came from)
     coins = 0
-    if gold:
+    if mode == "interstellar":
+        if success:
+            tier = "eclipse" if random.random() < INTERSTELLAR_ECLIPSE_SHARE else "cosmic"
+            picks += [(club_id, tier, "league") for club_id in scout_choose(league_rows or any_rows, 1)]
+        else:  # a shiny pack and a legacy pack, added straight away
+            weights = [(club_id, PACK_LEGACY_WEIGHT if legacy else 1.0) for club_id, legacy in
+                       [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]]
+            if weights:
+                picks.append((weighted_sample([w[0] for w in weights], [w[1] for w in weights], 1)[0], "shiny", "random"))
+            legacy_ids = [club_id async for club_id in Club.objects.filter(enabled=True, is_legacy=True).values_list("id", flat=True)]
+            if legacy_ids:
+                picks.append((random.choice(legacy_ids), "normal", "random"))
+    elif gold:
         if success:
             ids = scout_choose(league_rows or any_rows, GOLD_SCOUT_FAMILY_CLUBS)
             tiers = [scout_tier() for _ in ids]
@@ -9506,32 +9554,36 @@ async def roll_scout(player: Player, mission: dict, gold: bool) -> dict:
     return {"success": success, "coins": coins, "clubs": clubs, "xp": xp}
 
 
-async def start_scout(user_id: int, league_id: int, gold: bool, channel_id: int | None, guild_id: int | None):
-    """Send the scouts out. Returns (error text or None, the mission or None)."""
+async def start_scout(user_id: int, league_id: int, mode, channel_id: int | None, guild_id: int | None):
+    """Send the scouts out. `mode` is "normal", "gold" or "interstellar" (True and False still mean gold and normal). Returns (error text or None, the mission or None)."""
+    mode = scout_mode(mode)
+    gold = mode == "gold"
+    price = scout_price(mode)
     now = timezone.now()
     async with user_lock(user_id):
         player, _ = await Player.objects.aget_or_create(discord_id=user_id)
         state = get_scout(player.extra_data)
-        reason = scout_block_reason(state, gold, now)
+        reason = scout_block_reason(state, mode, now)
         if reason:
             return reason, None
         league = next((entry for entry in await scout_leagues(player) if entry["id"] == league_id), None)
         if league is None:
             return "That league has no clubs to scout any more. Pick another one.", None
-        if gold:
+        if price:
             if not settings.currency_name:
-                return "Gold scouting isn't available because this bot has no coins.", None
+                return f"{SCOUT_MODE_NAMES[mode]} scouting isn't available because this bot has no coins.", None
             try:
-                await player.remove_money(GOLD_SCOUT_PRICE)
+                await player.remove_money(price)
             except ValueError:
-                return f"A gold scouting mission costs **{GOLD_SCOUT_PRICE} {settings.currency_name}** and you have **{player.money}**.", None
-        kind = "gold" if gold else "normal"
+                return f"A {mode} scouting mission costs **{price} {settings.currency_name}** and you have **{player.money}**.", None
+        kind = mode
         mission = {
             "gold": gold,
+            "mode": mode,
             "family": league_id,
             "name": league["name"],
             "start": now.isoformat(),
-            "ends": (now + (GOLD_SCOUT_TRIP if gold else SCOUT_TRIP)).isoformat(),
+            "ends": (now + scout_trip(mode)).isoformat(),
             "channel": channel_id,
             "guild": guild_id,
             "result": None,
@@ -9544,8 +9596,8 @@ async def start_scout(user_id: int, league_id: int, gold: bool, channel_id: int 
             await player.asave(update_fields=["extra_data"])
         except Exception:
             log.exception("Could not send the scouts out")
-            if gold:
-                await player.add_money(GOLD_SCOUT_PRICE)
+            if price:
+                await player.add_money(price)
             return "Something went wrong, so nothing was charged. Try again.", None
     return None, mission
 
@@ -9561,8 +9613,9 @@ async def complete_scout(user_id: int, kind: str) -> dict | None:
         ends = scout_time(mission["ends"]) if mission else None
         if mission is None or mission.get("result") is not None or ends is None or ends > timezone.now():
             return None
-        mission["result"] = await roll_scout(player, mission, kind == "gold")
+        mission["result"] = await roll_scout(player, mission, kind)
         mission["gold"] = kind == "gold"
+        mission["mode"] = kind
         state[kind] = mission
         store_scout(player, state)
         await player.asave(update_fields=["extra_data"])
@@ -9618,7 +9671,9 @@ def build_scout_report(items, title: str, subtitle: str) -> bytes:
 async def scout_report(user_id: int, mission: dict, public: bool):
     """The report for a finished mission: (embed, file or None). `public` says it's posted for everyone to see."""
     result = mission["result"]
-    gold = bool(mission.get("gold"))
+    mode = scout_mode(mission.get("mode") or ("gold" if mission.get("gold") else "normal"))
+    gold = mode == "gold"
+    stars = mode == "interstellar"
     league = mission["name"]
     success = bool(result["success"])
     lines = []
@@ -9628,7 +9683,9 @@ async def scout_report(user_id: int, mission: dict, public: bool):
         lines.append(f"Your scouts are back from **{league}**!")
     if not success:
         lines.append(
-            "They struggled to find anyone worth signing."
+            "They got lost in space, but brought a shiny club and a legacy club back for the trip."
+            if stars
+            else "They struggled to find anyone worth signing."
             if gold
             else "They couldn't find anyone worth signing, but brought something back for the trip."
         )
@@ -9641,11 +9698,14 @@ async def scout_report(user_id: int, mission: dict, public: bool):
         lines.append(f"{(mark + ' ') if mark else ''}{star}**{club['name']}** ({'New' if club['new'] else 'Duplicate'})")
     if gold and not result["clubs"]:
         lines.append("Nothing came back this time.")
-    title = ("🥇 Gold scouting mission complete!" if gold else "🔭 Scouting mission complete!") if success else (
-        "🥇 The gold scouts struggled" if gold else "🔭 The scouts came back empty-handed"
-    )
+    if stars:
+        title = "🌌 Interstellar scouting mission complete!" if success else "🌌 The interstellar scouts got lost"
+    else:
+        title = ("🥇 Gold scouting mission complete!" if gold else "🔭 Scouting mission complete!") if success else (
+            "🥇 The gold scouts struggled" if gold else "🔭 The scouts came back empty-handed"
+        )
     embed = discord.Embed(title=title, description="\n".join(lines), color=GREEN if success else ORANGE)
-    embed.set_footer(text=f"Next missions: /{CLUB_GROUP} scout • /{CLUB_GROUP} scout-gold")
+    embed.set_footer(text=f"Next mission: /{CLUB_GROUP} scout")
     file = None
     if result["clubs"]:
         try:
@@ -9659,7 +9719,7 @@ async def scout_report(user_id: int, mission: dict, public: bool):
                 items.append((data, club_kind(club, entry["tier"]), entry["tier"], entry["name"], entry["source"]))
             if items:
                 image = await asyncio.to_thread(
-                    build_scout_report, items, "SCOUT REPORT" if not gold else "GOLD SCOUT REPORT", f"{league}  •  {len(items)} club{'s' if len(items) != 1 else ''} found"
+                    build_scout_report, items, "INTERSTELLAR SCOUT REPORT" if stars else "GOLD SCOUT REPORT" if gold else "SCOUT REPORT", f"{league}  •  {len(items)} club{'s' if len(items) != 1 else ''} found"
                 )
                 embed.set_image(url="attachment://scout.png")
                 file = discord.File(io.BytesIO(image), filename="scout.png")
@@ -9708,7 +9768,7 @@ async def finish_due_scouts(bot):
     for row in rows:
         user_id = row["discord_id"]
         state = get_scout(row["extra_data"])
-        for kind in ("normal", "gold"):
+        for kind in SCOUT_MODES:
             mission = state[kind]
             if not mission:
                 continue
@@ -9767,14 +9827,15 @@ class ScoutTrips(commands.Cog):
 
 
 class ScoutView(discord.ui.View):
-    """The /club scout and /club scout-gold picker: choose a league (25 at a time), then send the scouts."""
+    """The /club scout picker: choose Normal, Gold or Interstellar, then a league (25 at a time), then send the scouts."""
 
     PER_PAGE = 25
 
-    def __init__(self, user_id: int, gold: bool, leagues: list[dict], money: int, channel_id, guild_id):
+    def __init__(self, user_id: int, mode, leagues: list[dict], money: int, channel_id, guild_id, state: dict | None = None):
         super().__init__(timeout=300)
         self.user_id = user_id
-        self.gold = gold
+        self.mode = scout_mode(mode)
+        self.state = state or {}  # the player's scouting state, to see which modes are away
         self.leagues = leagues
         self.money = money
         self.channel_id = channel_id
@@ -9788,7 +9849,25 @@ class ScoutView(discord.ui.View):
     def pages(self) -> int:
         return max(1, -(-len(self.leagues) // self.PER_PAGE))
 
+    @property
+    def gold(self) -> bool:
+        return self.mode == "gold"
+
+    def away(self, mode: str) -> bool:
+        mission = self.state.get(mode)
+        return bool(mission) and mission.get("result") is None
+
     def sync(self):
+        self.mode_select.options = [
+            discord.SelectOption(
+                label=f"{SCOUT_MODE_NAMES[mode]} scouting"[:100],
+                value=mode,
+                emoji=SCOUT_MODE_EMOJI[mode],
+                description=("Scouts are still away" if self.away(mode) else scout_mode_blurb(mode))[:100],
+                default=mode == self.mode,
+            )
+            for mode in SCOUT_MODES
+        ]
         start = self.page * self.PER_PAGE
         shown = self.leagues[start : start + self.PER_PAGE]
         self.league_select.options = [
@@ -9804,19 +9883,24 @@ class ScoutView(discord.ui.View):
         self.league_select.disabled = not shown
         self.prev_button.disabled = self.page <= 0
         self.next_button.disabled = self.page >= self.pages - 1
-        self.prev_button.row = self.next_button.row = 1
-        self.send_button.disabled = self.picked is None
-        self.send_button.label = (f"Send scouts ({GOLD_SCOUT_PRICE} {settings.currency_name})" if self.gold else "Send scouts")[:80]
+        self.prev_button.row = self.next_button.row = 2
+        self.send_button.disabled = self.picked is None or self.away(self.mode)
+        price = scout_price(self.mode)
+        self.send_button.label = (f"Send scouts ({price} {settings.currency_name})" if price else "Send scouts")[:80]
         if self.pages <= 1:
             for button in (self.prev_button, self.next_button):
                 button.disabled = True
 
     def make_embed(self) -> discord.Embed:
-        title = "🥇 Gold scouting mission" if self.gold else "🔭 Scouting mission"
-        text = scout_mission_info(self.gold)
-        if self.gold:
+        title = f"{SCOUT_MODE_EMOJI[self.mode]} {SCOUT_MODE_NAMES[self.mode]} scouting mission"
+        text = scout_mission_info(self.mode)
+        if scout_price(self.mode):
             text += f" • You have **{self.money} {settings.currency_name}**"
-        embed = discord.Embed(title=title, description=text, color=GOLD if self.gold else GREEN)
+        embed = discord.Embed(title=title, description=text, color=GOLD if self.gold else discord.Color.purple() if self.mode == "interstellar" else GREEN)
+        if self.away(self.mode):
+            mission = self.state[self.mode]
+            ends = int(scout_time(mission["ends"]).timestamp())
+            embed.add_field(name="Still away", value=f"Your scouts are in **{mission['name']}**. They're back <t:{ends}:R>.", inline=False)
         if self.picked is not None:
             league = next((entry for entry in self.leagues if entry["id"] == self.picked), None)
             if league is not None:
@@ -9825,7 +9909,7 @@ class ScoutView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
-            await interaction.response.send_message(f"This isn't your mission. Run /{CLUB_GROUP} {'scout-gold' if self.gold else 'scout'} yourself!", ephemeral=True)
+            await interaction.response.send_message(f"This isn't your mission. Run /{CLUB_GROUP} scout yourself!", ephemeral=True)
             return False
         return True
 
@@ -9836,7 +9920,13 @@ class ScoutView(discord.ui.View):
             except Exception:
                 pass
 
-    @discord.ui.select(placeholder="Pick a league", options=[discord.SelectOption(label="-", value="0")], row=0)
+    @discord.ui.select(placeholder="Pick a mission", options=[discord.SelectOption(label="-", value="normal")], row=0)
+    async def mode_select(self, interaction: discord.Interaction, select: discord.ui.Select):
+        self.mode = scout_mode(select.values[0])
+        self.sync()
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+    @discord.ui.select(placeholder="Pick a league", options=[discord.SelectOption(label="-", value="0")], row=1)
     async def league_select(self, interaction: discord.Interaction, select: discord.ui.Select):
         try:
             self.picked = int(select.values[0])
@@ -9845,85 +9935,92 @@ class ScoutView(discord.ui.View):
         self.sync()
         await interaction.response.edit_message(embed=self.make_embed(), view=self)
 
-    @discord.ui.button(label="Previous", emoji="◀️", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="Previous", emoji="◀️", style=discord.ButtonStyle.secondary, row=2)
     async def prev_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.page = max(0, self.page - 1)
         self.sync()
         await interaction.response.edit_message(embed=self.make_embed(), view=self)
 
-    @discord.ui.button(label="Next", emoji="▶️", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="Next", emoji="▶️", style=discord.ButtonStyle.secondary, row=2)
     async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.page = min(self.pages - 1, self.page + 1)
         self.sync()
         await interaction.response.edit_message(embed=self.make_embed(), view=self)
 
-    @discord.ui.button(label="Send scouts", emoji="🚀", style=discord.ButtonStyle.success, row=2)
+    @discord.ui.button(label="Send scouts", emoji="🚀", style=discord.ButtonStyle.success, row=3)
     async def send_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.picked is None:
             await interaction.response.send_message("Pick a league first.", ephemeral=True)
             return
         await interaction.response.defer()
-        error, mission = await start_scout(self.user_id, self.picked, self.gold, self.channel_id, self.guild_id)
+        error, mission = await start_scout(self.user_id, self.picked, self.mode, self.channel_id, self.guild_id)
         self.stop()
         if error:
             await interaction.edit_original_response(embed=discord.Embed(title="🔭 Can't send the scouts", description=error, color=RED), view=None)
             return
         ends = int(scout_time(mission["ends"]).timestamp())
         embed = discord.Embed(
-            title="🥇 Gold scouts sent!" if self.gold else "🔭 Scouts sent!",
+            title=f"{SCOUT_MODE_EMOJI[self.mode]} {SCOUT_MODE_NAMES[self.mode]} scouts sent!",
             description=(
                 f"Your scouts are on their way to **{mission['name']}**.\n"
                 f"They're back <t:{ends}:R>. I'll post the report in this channel and ping you."
             ),
-            color=GOLD if self.gold else GREEN,
+            color=GOLD if self.gold else discord.Color.purple() if self.mode == "interstellar" else GREEN,
         )
         await interaction.edit_original_response(embed=embed, view=None)
 
-    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger, row=2)
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger, row=3)
     async def cancel_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.stop()
         await interaction.response.edit_message(content="Scouting cancelled.", embed=None, view=None)
 
 
-async def scout_command(interaction: discord.Interaction, gold: bool):
-    """The shared part of /club scout and /club scout-gold."""
-    if gold and not settings.currency_name:
-        await interaction.response.send_message("Gold scouting isn't available because this bot has no coins.", ephemeral=True)
-        return
+def scout_mode_blurb(mode: str) -> str:
+    """One line for the mode menu."""
+    coin = settings.currency_name or "coins"
+    return {
+        "normal": "Free • back in 4 hours • 65% success",
+        "gold": f"{GOLD_SCOUT_PRICE} {coin} • back in 12 hours • 65% success",
+        "interstellar": f"{INTERSTELLAR_PRICE} {coin} • back in 24 hours • 50% success",
+    }[mode]
+
+
+async def scout_command(interaction: discord.Interaction, mode=None):
+    """/club scout: opens the picker. `mode` is the mode that starts selected (the first one that is free to send if left out)."""
     now = timezone.now()
     player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
     state = get_scout(player.extra_data)
-    kind = "gold" if gold else "normal"
-    mission = state[kind]
     # a finished mission whose report couldn't be posted: show it here
-    if mission and mission.get("result") is not None and not mission.get("announced"):
-        embed, file = await scout_report(interaction.user.id, mission, False)
-        kwargs = {"embed": embed, "ephemeral": True}
-        if file is not None:
-            kwargs["file"] = file
-        await interaction.response.send_message(**kwargs)
-        async with user_lock(interaction.user.id):
-            fresh, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-            fresh_state = get_scout(fresh.extra_data)
-            if fresh_state[kind] and fresh_state[kind].get("result") is not None:
-                fresh_state[kind]["announced"] = True
-                store_scout(fresh, fresh_state)
-                await fresh.asave(update_fields=["extra_data"])
-        return
-    reason = scout_block_reason(state, gold, now)
-    if reason:
-        await interaction.response.send_message(reason, ephemeral=True)
+    for kind in SCOUT_MODES:
+        mission = state[kind]
+        if mission and mission.get("result") is not None and not mission.get("announced"):
+            embed, file = await scout_report(interaction.user.id, mission, False)
+            kwargs = {"embed": embed, "ephemeral": True}
+            if file is not None:
+                kwargs["file"] = file
+            await interaction.response.send_message(**kwargs)
+            async with user_lock(interaction.user.id):
+                fresh, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+                fresh_state = get_scout(fresh.extra_data)
+                if fresh_state[kind] and fresh_state[kind].get("result") is not None:
+                    fresh_state[kind]["announced"] = True
+                    store_scout(fresh, fresh_state)
+                    await fresh.asave(update_fields=["extra_data"])
+            return
+    free = [kind for kind in SCOUT_MODES if scout_block_reason(state, kind, now) is None]
+    if not free:  # all three are out
+        lines = [
+            f"{SCOUT_MODE_EMOJI[kind]} **{SCOUT_MODE_NAMES[kind]}**: {state[kind]['name']}, back <t:{int(scout_time(state[kind]['ends']).timestamp())}:R>"
+            for kind in SCOUT_MODES
+        ]
+        await interaction.response.send_message("All your scouts are away right now:\n" + "\n".join(lines), ephemeral=True)
         return
     leagues = await scout_leagues(player)
     if not leagues:
         await interaction.response.send_message("There are no leagues to scout yet.", ephemeral=True)
         return
-    if gold and player.money < GOLD_SCOUT_PRICE:
-        await interaction.response.send_message(
-            f"A gold scouting mission costs **{GOLD_SCOUT_PRICE} {settings.currency_name}** and you have **{player.money}**.", ephemeral=True
-        )
-        return
-    view = ScoutView(interaction.user.id, gold, leagues, player.money, interaction.channel_id, interaction.guild_id)
+    start = scout_mode(mode) if mode is not None and scout_mode(mode) in free else free[0]
+    view = ScoutView(interaction.user.id, start, leagues, player.money, interaction.channel_id, interaction.guild_id, state)
     await interaction.response.send_message(embed=view.make_embed(), view=view, ephemeral=True)
     try:
         view.message = await interaction.original_response()
@@ -9955,7 +10052,7 @@ HELP_TOP = (GUESS_COMMAND, HARD_COMMAND, BLUR_COMMAND, PALETTE_COMMAND)  # singl
 HELP_ADMIN = ("club resetprogress", "club itemgive", "auction channel", "derbyclash grant")  # only shown to admins
 HELP_CATEGORIES = (
     ("📚", "Your collection", ("club gallery", "club info", "club showcase", "club favourite", "club theme", "club frame", "club title", "club rankup", "club leaderboards", "club inventory", "club help")),
-    ("🪙", "Economy", ("earncoins daily", "earncoins weekly", "club pack-daily", "club scout", "club scout-gold", "club shop", "club pass")),
+    ("🪙", "Economy", ("earncoins daily", "earncoins weekly", "club pack-daily", "club scout", "club shop", "club pass")),
     ("🎮", "Games", (GUESS_COMMAND, HARD_COMMAND, BLUR_COMMAND, PALETTE_COMMAND, "club lottery", "club puzzle", "club puzzle-hard", "club quickmatch", "penalty", "redcard")),
     ("🔨", "Auctions", ("auction",)),
     ("📜", "Quests", ("quests",)),
@@ -10697,13 +10794,8 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
     @app_commands.command(name="scout")
     async def scout(self, interaction: discord.Interaction):
-        """Free: send scouts to a league. Back in 4 hours with coins and clubs (65% success)."""
-        await scout_command(interaction, False)
-
-    @app_commands.command(name="scout-gold")
-    async def scout_gold(self, interaction: discord.Interaction):
-        """500 coins: send gold scouts for 5 clubs, one shiny or better (65% success). Back in 12 hours."""
-        await scout_command(interaction, True)
+        """Send scouts to a league. Pick Normal (free), Gold or Interstellar (cosmic or eclipse clubs)."""
+        await scout_command(interaction)
 
     @app_commands.command(name="quickmatch")
     @app_commands.describe(friend="Challenge a friend. Leave empty to play against the bot")
