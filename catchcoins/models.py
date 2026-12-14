@@ -457,8 +457,9 @@ class AuctionSettings(models.Model):
     )
     bot_auctions = models.BooleanField(
         default=True,
-        help_text="Tick to run the weekly bot auction: every Monday the bot puts a random prismatic or cosmic club up for "
-        "auction (starts at 100 coins, runs 7 days). Untick to stop new ones.",
+        help_text="Tick to run the weekly bot auctions: every Monday a random cosmic club, and every Thursday a random "
+        "prismatic club (plus a 1 in 4 chance of a random eclipse club). Each starts at 100 coins and runs 7 days, "
+        "ending at midnight UK time. Untick to stop new ones.",
     )
 
     class Meta:
