@@ -1,166 +1,788 @@
-from django.contrib import admin
-
-from .models import Auction, AuctionSettings, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, DerbyReward, DerbySettings, LeagueLogo, Manager, RedCardPrize, RedCardSettings, ShopItem, SpotlightClub
-
-
-@admin.register(ClubFamily)
-class ClubFamilyAdmin(admin.ModelAdmin):
-    list_display = ("name", "position")
-    list_editable = ("position",)
-    search_fields = ("name",)
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models
+from django.utils import timezone
 
 
-@admin.register(ClubCountry)
-class ClubCountryAdmin(admin.ModelAdmin):
-    list_display = ("name", "position")
-    list_editable = ("position",)
-    search_fields = ("name",)
-
-
-@admin.register(LeagueLogo)
-class LeagueLogoAdmin(admin.ModelAdmin):
-    list_display = ("name", "family")
-    list_select_related = ("family",)
-    search_fields = ("name",)
-
-
-@admin.register(Club)
-class ClubAdmin(admin.ModelAdmin):
-    list_display = ("name", "family", "country", "is_legacy", "featured", "enabled")
-    list_editable = ("family", "country", "is_legacy", "featured", "enabled")
-    list_filter = ("enabled", "featured", "is_legacy", "family", "country")
-    list_select_related = ("family", "country")
-    search_fields = ("name", "alternative_names")
-
-
-@admin.register(ClubOwnership)
-class ClubOwnershipAdmin(admin.ModelAdmin):
-    list_display = ("player", "club", "count", "shiny_count", "prismatic_count", "cosmic_count", "eclipse_count", "obtained_at")
-    list_select_related = ("player", "club")
-    raw_id_fields = ("player",)
-    search_fields = ("club__name",)
-
-
-@admin.register(ShopItem)
-class ShopItemAdmin(admin.ModelAdmin):
-    list_display = ("key", "enabled", "price", "sale_price", "sale_ends", "position", "limit", "name")
-    list_editable = ("enabled", "price", "sale_price", "sale_ends", "position", "limit")
-    fieldsets = (
-        (None, {"fields": ("key", "enabled")}),
-        ("Price", {"fields": ("price", ("sale_price", "sale_ends"))}),
-        ("Shop display", {"fields": ("position", "name", "description")}),
-        ("Limits", {"fields": ("limit",)}),
+class ClubFamily(models.Model):
+    name = models.CharField(
+        max_length=100,
+        unique=True,
+        help_text="Name of the family, e.g. Italy, England or National Teams.",
+    )
+    position = models.PositiveIntegerField(
+        default=0,
+        help_text="Families with lower numbers are shown first in the collection.",
     )
 
+    class Meta:
+        ordering = ["position", "name"]
+        verbose_name_plural = "club families"
 
-@admin.register(SpotlightClub)
-class SpotlightClubAdmin(admin.ModelAdmin):
-    list_display = ("club", "price", "position", "enabled")
-    list_editable = ("price", "position", "enabled")
-    list_select_related = ("club",)
-    autocomplete_fields = ("club",)
-
+    def __str__(self):
+        return self.name
 
 
-class ClubPassTierInline(admin.StackedInline):
-    model = ClubPassTier
-    extra = 0
-    min_num = 10
-    validate_min = True
-    autocomplete_fields = ("club", "fragment_logo")
-    fields = (
-        ("position", "reward_type"),
-        ("club", "club_variant", "club_quantity"),
-        "coins",
-        ("item", "item_quantity"),
-        ("fragment_logo", "fragment_piece"),
-        "frame",
-        ("image", "emoji"),
-        "compensation_coins",
+class ClubCountry(models.Model):
+    name = models.CharField(
+        max_length=100,
+        unique=True,
+        help_text="Name of the country, e.g. Portugal. Players never see this.",
+    )
+    position = models.PositiveIntegerField(
+        default=0,
+        help_text="Countries with lower numbers come first inside the Other clubs group.",
     )
 
+    class Meta:
+        ordering = ["position", "name"]
+        verbose_name_plural = "club countries"
 
-@admin.register(ClubPass)
-class ClubPassAdmin(admin.ModelAdmin):
-    list_display = ("name", "enabled", "ends_at", "xp_per_tier", "tier_count")
-    inlines = (ClubPassTierInline,)
-
-    @admin.display(description="Tiers")
-    def tier_count(self, obj):
-        return obj.tiers.count()
+    def __str__(self):
+        return self.name
 
 
-@admin.register(AuctionSettings)
-class AuctionSettingsAdmin(admin.ModelAdmin):
-    list_display = ("__str__", "channel_id", "bot_auctions")
+class LeagueLogo(models.Model):
+    name = models.CharField(
+        max_length=100,
+        help_text="Name of the whole logo, shown on its gallery page and in messages (e.g. Serie A).",
+    )
+    image = models.ImageField(
+        upload_to="catchcoins/logos/",
+        help_text="The league logo. It is cut into 16 fragments (4 x 4) that players find at random.",
+    )
+    family = models.OneToOneField(
+        ClubFamily,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="league_logo",
+        help_text="The family this logo belongs to (its page is the last one of that family in /club gallery). "
+        "Leave empty for the logo of the Other clubs group (use only one).",
+    )
 
-    def has_add_permission(self, request):
-        return not AuctionSettings.objects.exists()  # one row only
-
-    def has_delete_permission(self, request, obj=None):
-        return False
-
-
-@admin.register(Auction)
-class AuctionAdmin(admin.ModelAdmin):
-    list_display = ("club", "tier", "seller", "start_price", "target_price", "bid", "bidder", "bid_count", "status", "is_bot", "ends_at")
-    list_filter = ("status", "is_bot", "tier")
-    list_select_related = ("club", "seller", "bidder")
-    raw_id_fields = ("seller", "bidder", "club")
-    search_fields = ("club__name",)
-
-    # Auctions hold clubs and coins, so they are only changed by the bot. This page is for looking.
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False
+    def __str__(self):
+        return self.name
 
 
-@admin.register(RedCardSettings)
-class RedCardSettingsAdmin(admin.ModelAdmin):
-    list_display = ("__str__", "enabled", "normal_red_cards", "extreme_red_cards", "normal_cooldown_minutes", "extreme_daily_limit")
+class Club(models.Model):
+    name = models.CharField(max_length=100, help_text="The correct club name.")
+    image = models.ImageField(
+        upload_to="catchcoins/clubs/", help_text="The picture players have to identify (e.g. the club badge)."
+    )
+    alternative_names = models.TextField(
+        blank=True,
+        help_text="Other accepted answers, separated by commas or new lines (e.g. Man United, Manchester Utd).",
+    )
+    is_legacy = models.BooleanField(
+        default=False,
+        help_text="Tick for old/legendary logos. Only changes how the club is shown in the collection.",
+    )
+    family = models.ForeignKey(
+        ClubFamily,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="clubs",
+        help_text="Optional group this club belongs to. Only changes how it is shown in the collection.",
+    )
+    country = models.ForeignKey(
+        ClubCountry,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="clubs",
+        help_text="Only used to keep clubs from the same country together in the Other clubs group. Players never see it.",
+    )
+    enabled = models.BooleanField(
+        default=True,
+        help_text="Untick to hide this club from the game, packs and collection without deleting it.",
+    )
+    featured = models.BooleanField(
+        default=False,
+        help_text="Featured clubs pay extra coins when guessed correctly in /guesstheclub.",
+    )
 
-    def has_add_permission(self, request):
-        return not RedCardSettings.objects.exists()  # one row only
-
-    def has_delete_permission(self, request, obj=None):
-        return False
+    def __str__(self):
+        return self.name
 
 
-@admin.register(RedCardPrize)
-class RedCardPrizeAdmin(admin.ModelAdmin):
-    list_display = ("__str__", "mode", "reward_type", "coins", "item", "item_quantity", "weight", "enabled")
-    list_editable = ("mode", "weight", "enabled")
-    list_filter = ("mode", "reward_type", "enabled")
-    search_fields = ("name",)
+class ClubOwnership(models.Model):
+    player = models.ForeignKey("bd_models.Player", on_delete=models.CASCADE, related_name="club_ownerships")
+    club = models.ForeignKey(Club, on_delete=models.CASCADE, related_name="ownerships")
+    obtained_at = models.DateTimeField(auto_now_add=True)
+    count = models.PositiveIntegerField(default=1, help_text="How many times this player has caught this club.")
+    shiny_count = models.PositiveIntegerField(
+        default=0, help_text="How many of this club's catches were the shiny variant."
+    )
+    prismatic_count = models.PositiveIntegerField(
+        default=0, help_text="How many of this club's copies are the prismatic variant."
+    )
+    cosmic_count = models.PositiveIntegerField(
+        default=0, help_text="How many of this club's copies are the cosmic variant."
+    )
+    eclipse_count = models.PositiveIntegerField(
+        default=0, help_text="How many of this club's copies are the eclipse variant."
+    )
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["player", "club"], name="catchcoins_unique_player_club")]
+
+    def __str__(self):
+        return f"{self.player_id} - {self.club}"
 
 
-@admin.register(Manager)
-class ManagerAdmin(admin.ModelAdmin):
-    list_display = ("name", "starter", "enabled", "shards_needed", "hp_boost", "atk_boost")
-    list_editable = ("enabled", "shards_needed", "hp_boost", "atk_boost")
-    list_filter = ("enabled", "starter")
-    search_fields = ("name",)
-    fields = ("name", "image", ("starter", "enabled"), "shards_needed", ("hp_boost", "atk_boost"))
+class SpotlightClub(models.Model):
+    club = models.OneToOneField(
+        Club,
+        on_delete=models.CASCADE,
+        related_name="spotlight",
+        help_text="The club to put in the SPOTLIGHT CLUBS section of /club shop.",
+    )
+    price = models.PositiveIntegerField(default=1000, help_text="What this club costs in coins.")
+    enabled = models.BooleanField(
+        default=True,
+        help_text="Untick to take it out of the shop without deleting it. Players keep what they bought.",
+    )
+    position = models.PositiveIntegerField(
+        default=0,
+        help_text="Spotlight clubs with lower numbers are shown first (the shop shows at most 15).",
+    )
+
+    class Meta:
+        ordering = ["position", "id"]
+        verbose_name_plural = "spotlight clubs"
+
+    def __str__(self):
+        return f"{self.club} ({self.price})"
 
 
-class DerbyRewardInline(admin.TabularInline):
-    model = DerbyReward
-    extra = 1
-    fields = ("outcome", "coins", "item", "item_quantity")
+
+SHOP_ITEM_CHOICES = [
+    ("club_pack", "Club pack"),
+    ("legacy_pack", "Legacy pack"),
+    ("shiny_pack", "Shiny pack"),
+    ("prismatic_pack", "Prismatic pack"),
+    ("lottery_ticket", "Lottery ticket"),
+    ("gold_ticket", "Gold lottery ticket"),
+    ("quest_reroll", "Quest reroll"),
+    ("streak_revive", "Streak revive token"),
+    ("family_fragment", "League fragment"),
+    ("xp_boost", "XP boost"),
+    ("penalty_pass", "Penalty pass"),
+    ("redcard_run", "Red Card Run"),
+    ("redcard_extreme", "Extreme extra try"),
+    ("attack_chest", "Attack chest"),
+    ("shard_box", "Manager shard box"),
+]
 
 
-@admin.register(DerbySettings)
-class DerbySettingsAdmin(admin.ModelAdmin):
-    list_display = ("__str__", "enabled", "cooldown_minutes", "turn_seconds")
-    inlines = (DerbyRewardInline,)
+class ShopItem(models.Model):
+    """Optional changes to one of the fixed items in /club shop. Anything left blank keeps the bot's built-in value."""
 
-    def has_add_permission(self, request):
-        return not DerbySettings.objects.exists()  # one row only
+    key = models.CharField(
+        max_length=30,
+        unique=True,
+        choices=SHOP_ITEM_CHOICES,
+        help_text="Which shop item this changes. Add one row per item you want to change.",
+    )
+    enabled = models.BooleanField(
+        default=True,
+        help_text="Untick to take the item out of /club shop. Players keep what they already bought.",
+    )
+    price = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="New price in coins. Leave blank to keep the normal price.",
+    )
+    position = models.IntegerField(
+        null=True,
+        blank=True,
+        help_text="Where it appears in the shop (lower first). The normal order uses 10, 20, 30... in this order: club pack, legacy pack, shiny pack, prismatic pack, lottery ticket, gold ticket, quest reroll, streak revive, league fragment, XP boost, penalty pass, Red Card Run, Extreme extra try, Attack chest, Manager shard box. Leave blank to keep its normal spot.",
+    )
+    limit = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Only for the League fragment and the Quest reroll (how many a player can buy / use per week) and the Red Card Run and Extreme extra try (how many a player can buy per day). Leave blank for the normal limit.",
+    )
+    sale_price = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Sale price in coins. It replaces the price above until the sale ends. Leave blank for no sale.",
+    )
+    sale_ends = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the sale stops. Leave blank to run it until you remove the sale price.",
+    )
+    name = models.CharField(
+        max_length=60,
+        blank=True,
+        help_text="A different name for the item in the shop. Leave blank for the normal name.",
+    )
+    description = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text="A different one-line description in the shop. Leave blank for the normal text.",
+    )
 
-    def has_delete_permission(self, request, obj=None):
-        return False
+    class Meta:
+        ordering = ["position", "key"]
+        verbose_name = "shop item"
+        verbose_name_plural = "shop items"
+
+    def __str__(self):
+        return self.get_key_display()
+
+    @property
+    def sale_active(self) -> bool:
+        return self.sale_price is not None and (self.sale_ends is None or self.sale_ends > timezone.now())
+
+
+PASS_REWARD_TYPES = [
+    ("club", "A club"),
+    ("coins", "Coins"),
+    ("item", "A shop item (pack or token)"),
+    ("fragment", "A league logo fragment"),
+    ("frame", "A showcase frame"),
+]
+PASS_VARIANTS = [
+    ("normal", "Normal"),
+    ("shiny", "Shiny"),
+    ("prismatic", "Prismatic"),
+    ("cosmic", "Cosmic"),
+    ("eclipse", "Eclipse"),
+]
+PASS_ITEMS = [
+    ("club_pack", "Club pack"),
+    ("legacy_pack", "Legacy pack"),
+    ("shiny_pack", "Shiny pack"),
+    ("quest_reroll", "Quest reroll"),
+    ("streak_revive", "Streak revive token"),
+    ("spotlight_token", "Spotlight club token"),
+    ("lottery_ticket", "Lottery ticket"),
+    ("gold_ticket", "Gold lottery ticket"),
+    ("penalty_pass", "Penalty pass"),
+    ("rc_ticket", "Red Card Run ticket"),
+    ("rc_extreme_ticket", "Extreme run ticket"),
+    ("attack_chest", "Attack chest"),
+    ("shard_box", "Manager shard box"),
+]
+PASS_FRAMES = [
+    ("shiny", "Shiny"),
+    ("legacy", "Legacy"),
+    ("prismatic", "Prismatic"),
+    ("cosmic", "Cosmic"),
+    ("eclipse", "Eclipse"),
+    ("questmaster", "Quest Master"),
+    ("hotstreak", "Hot streak"),
+    ("pitch", "Pitch"),
+    ("midnight", "Midnight"),
+    ("rosegold", "Rose gold"),
+    ("hattrick", "Hat-trick"),
+    ("collector_silver", "Collector silver"),
+    ("collector_gold", "Collector gold"),
+    ("puzzlemaster", "Puzzle master"),
+    ("stainedglass", "Stained glass"),
+    ("goldengloves", "Golden gloves"),
+    ("aurora", "Aurora"),
+    ("lava", "Lava"),
+    ("artdeco", "Art deco"),
+    ("blossom", "Cherry blossom"),
+    ("frost", "Frost"),
+    ("circuit", "Circuit"),
+]
+
+
+class ClubPass(models.Model):
+    name = models.CharField(max_length=100, help_text="Name of the pass, shown at the top of /club pass.")
+    enabled = models.BooleanField(
+        default=False,
+        help_text="Tick to make this pass live. Only ONE pass can be live at a time. XP starts counting the moment it is live. "
+        "When you untick it (or its end date passes), players get the rewards they already unlocked "
+        "the next time they type /club pass.",
+    )
+    ends_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Optional end date and time. Leave empty for a pass that never ends.",
+    )
+    xp_per_tier = models.PositiveIntegerField(
+        default=100,
+        validators=[MinValueValidator(1)],
+        help_text="XP needed for each tier. Every club a player receives gives 1 XP "
+        "(legacy or shiny 2, prismatic or cosmic 3, eclipse 4).",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-id"]
+        verbose_name = "club pass"
+        verbose_name_plural = "club passes"
+
+    def __str__(self):
+        return self.name
+
+    def is_live(self) -> bool:
+        return self.enabled and (self.ends_at is None or self.ends_at > timezone.now())
+
+    def clean(self):
+        if self.enabled and ClubPass.objects.filter(enabled=True).exclude(pk=self.pk).exists():
+            raise ValidationError(
+                {"enabled": "Another pass is already live. Untick it first (its players keep their unlocked rewards)."}
+            )
+
+
+class ClubPassTier(models.Model):
+    club_pass = models.ForeignKey(ClubPass, on_delete=models.CASCADE, related_name="tiers")
+    position = models.PositiveIntegerField(
+        default=0,
+        help_text="Order of the tiers (1 is the first). Leave 0 to add this tier at the end.",
+    )
+    reward_type = models.CharField(
+        max_length=10,
+        choices=PASS_REWARD_TYPES,
+        default="coins",
+        help_text="What this tier gives. Fill in only the fields for that type.",
+    )
+    club = models.ForeignKey(
+        "catchcoins.Club",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="pass_tiers",
+        help_text="Club reward: which club (pick the legacy club itself for a legacy one).",
+    )
+    club_variant = models.CharField(
+        max_length=10,
+        choices=PASS_VARIANTS,
+        default="normal",
+        help_text="Club reward: which version the player gets (duplicates are fine).",
+    )
+    club_quantity = models.PositiveIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)],
+        help_text="Club reward: how many copies of that club the player gets (each copy gives club pass XP).",
+    )
+    coins = models.PositiveIntegerField(default=0, help_text="Coins reward: how many coins.")
+    item = models.CharField(
+        max_length=20,
+        choices=PASS_ITEMS,
+        blank=True,
+        help_text="Item reward: which shop item (it goes into the player's inventory).",
+    )
+    item_quantity = models.PositiveIntegerField(default=1, help_text="Item reward: how many.")
+    fragment_logo = models.ForeignKey(
+        "catchcoins.LeagueLogo",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="pass_tiers",
+        help_text="Fragment reward: which league logo.",
+    )
+    fragment_piece = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(16)],
+        help_text="Fragment reward: which piece, 1 to 16 (left to right, top to bottom). Everyone gets this same piece.",
+    )
+    frame = models.CharField(
+        max_length=20,
+        choices=PASS_FRAMES,
+        blank=True,
+        help_text="Frame reward: which showcase frame the player unlocks.",
+    )
+    image = models.ImageField(
+        upload_to="catchcoins/pass/",
+        blank=True,
+        help_text="Picture shown for coins, items and fragments in the pass picture (clubs and frames draw themselves). "
+        "Leave empty for a simple built-in icon.",
+    )
+    emoji = models.CharField(
+        max_length=16,
+        blank=True,
+        help_text="Emoji shown for this reward in text lists and messages (leave empty for a default).",
+    )
+    compensation_coins = models.PositiveIntegerField(
+        default=0,
+        help_text="Coins given instead when the reward can't be given (for example the player already has that frame, "
+        "fragment, token or the Penalty pass). 0 means nothing.",
+    )
+
+    class Meta:
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return f"{self.club_pass} - tier {self.position}"
+
+    def clean(self):
+        kind = self.reward_type
+        problems = {}
+        if kind == "club" and self.club_id is None:
+            problems["club"] = "Pick a club."
+        if kind == "coins" and not self.coins:
+            problems["coins"] = "Enter how many coins."
+        if kind == "item":
+            if not self.item:
+                problems["item"] = "Pick an item."
+            if not self.item_quantity:
+                problems["item_quantity"] = "Enter how many."
+        if kind == "fragment":
+            if self.fragment_logo_id is None:
+                problems["fragment_logo"] = "Pick a league logo."
+            if not self.fragment_piece:
+                problems["fragment_piece"] = "Enter a piece from 1 to 16."
+        if kind == "frame" and not self.frame:
+            problems["frame"] = "Pick a frame."
+        if problems:
+            raise ValidationError(problems)
+
+    def save(self, *args, **kwargs):
+        if not self.position:
+            last = (
+                ClubPassTier.objects.filter(club_pass_id=self.club_pass_id).order_by("-position").values_list("position", flat=True).first()
+            )
+            self.position = (last or 0) + 1
+        super().save(*args, **kwargs)
+
+
+class AuctionSettings(models.Model):
+    """The settings of /auction. There is only one row."""
+
+    channel_id = models.BigIntegerField(
+        null=True,
+        blank=True,
+        help_text="The channel where every auction, bid and result is posted. Set it in Discord with /auction channel "
+        "(or type the channel's ID here). Nobody can list a club until a channel is set.",
+    )
+    bot_auctions = models.BooleanField(
+        default=True,
+        help_text="Tick to run the weekly bot auctions: every Monday a random cosmic club, and every Thursday a random "
+        "prismatic club (plus a 1 in 4 chance of a random eclipse club). Each starts at 100 coins and runs 7 days, "
+        "ending at midnight UK time. Untick to stop new ones.",
+    )
+
+    class Meta:
+        verbose_name = "auction settings"
+        verbose_name_plural = "auction settings"
+
+    def __str__(self):
+        return "Auction settings"
+
+
+class Auction(models.Model):
+    ACTIVE = "active"
+    SOLD = "sold"
+    ENDED = "ended"
+    CANCELLED = "cancelled"
+    STATUS_CHOICES = [
+        (ACTIVE, "Running"),
+        (SOLD, "Sold"),
+        (ENDED, "Ended with no bids"),
+        (CANCELLED, "Withdrawn by the seller"),
+    ]
+
+    seller = models.ForeignKey(
+        "bd_models.Player",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="auctions_listed",
+        help_text="Who listed it. Empty for the weekly bot auction.",
+    )
+    club = models.ForeignKey(Club, on_delete=models.CASCADE, related_name="auctions")
+    tier = models.CharField(
+        max_length=10,
+        default="normal",
+        help_text="Which copy of the club is for sale: normal, shiny, prismatic, cosmic or eclipse.",
+    )
+    start_price = models.PositiveIntegerField(default=100, help_text="The lowest first bid, in coins.")
+    target_price = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="The price the seller hopes to get. It is only shown to bidders as a guide; reaching it doesn't end the auction.",
+    )
+    bid = models.PositiveIntegerField(default=0, help_text="The highest bid so far (these coins are held until the auction ends).")
+    bidder = models.ForeignKey(
+        "bd_models.Player",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="auctions_leading",
+        help_text="Who is winning right now. They get the club when the auction ends.",
+    )
+    bid_count = models.PositiveIntegerField(default=0)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=ACTIVE, db_index=True)
+    is_bot = models.BooleanField(default=False, help_text="Is this the weekly bot auction?")
+    created_at = models.DateTimeField(auto_now_add=True)
+    ends_at = models.DateTimeField(
+        help_text="When it ends by itself: the highest bidder wins, or the club goes back to the seller if nobody bid. "
+        "Player auctions last at most a month (the seller can end them sooner), the bot auction a week."
+    )
+    finished_at = models.DateTimeField(null=True, blank=True)
+    channel_id = models.BigIntegerField(null=True, blank=True, help_text="Where the auction message was posted.")
+    message_id = models.BigIntegerField(null=True, blank=True, help_text="The auction message in that channel.")
+
+    class Meta:
+        ordering = ["-id"]
+
+    def __str__(self):
+        return f"{self.club} ({self.tier}) - {self.get_status_display()}"
+
+
+RED_CARD_MODES = [
+    ("normal", "Normal run only"),
+    ("extreme", "Extreme run only"),
+    ("both", "Both runs"),
+]
+RED_CARD_PRIZE_TYPES = [
+    ("coins", "Coins"),
+    ("item", "A shop item (pack, ticket or token)"),
+    ("random_club", "A random club (chosen like /guesstheclub)"),
+]
+RED_CARD_ITEMS = [
+    ("club_pack", "Club pack"),
+    ("legacy_pack", "Legacy pack"),
+    ("shiny_pack", "Shiny pack"),
+    ("lottery_ticket", "Lottery ticket"),
+    ("gold_ticket", "Gold lottery ticket"),
+    ("spotlight_token", "Spotlight club token"),
+    ("rc_ticket", "Red Card Run ticket"),
+    ("rc_extreme_ticket", "Extreme run ticket"),
+]
+
+
+class RedCardSettings(models.Model):
+    """The settings of /redcard. There is only one row."""
+
+    enabled = models.BooleanField(default=True, help_text="Untick to switch /redcard off.")
+    normal_red_cards = models.PositiveSmallIntegerField(
+        default=1,
+        validators=[MinValueValidator(1), MaxValueValidator(9)],
+        help_text="How many of the 10 cards are red cards in /redcard run.",
+    )
+    extreme_red_cards = models.PositiveSmallIntegerField(
+        default=5,
+        validators=[MinValueValidator(1), MaxValueValidator(9)],
+        help_text="How many of the 10 cards are red cards in /redcard run-extreme.",
+    )
+    normal_cooldown_minutes = models.PositiveIntegerField(
+        default=180,
+        help_text="Minutes a player waits after a /redcard run before the next one (180 = 3 hours).",
+    )
+    extreme_daily_limit = models.PositiveSmallIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)],
+        help_text="How many /redcard run-extreme runs a player can start per day (the day resets at midnight, UK time).",
+    )
+    red_card_image = models.ImageField(
+        upload_to="catchcoins/redcard/",
+        blank=True,
+        help_text="The picture of the red card (shown when a red card is turned over). Leave empty for a drawn one.",
+    )
+    card_back_image = models.ImageField(
+        upload_to="catchcoins/redcard/",
+        blank=True,
+        help_text="The back of a face-down card in /redcard run. Leave empty for a drawn one.",
+    )
+    extreme_card_back_image = models.ImageField(
+        upload_to="catchcoins/redcard/",
+        blank=True,
+        help_text="The back of a face-down card in /redcard run-extreme. Leave empty to use the normal card back.",
+    )
+
+    class Meta:
+        verbose_name = "red card run settings"
+        verbose_name_plural = "red card run settings"
+
+    def __str__(self):
+        return "Red card run settings"
+
+
+class RedCardPrize(models.Model):
+    """One prize that can be behind a card in /redcard run and /redcard run-extreme."""
+
+    name = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text="Optional name shown under the card (for example Mega pot). Leave empty to use the automatic name. "
+        "Not used for random clubs: their card shows the club's own name.",
+    )
+    enabled = models.BooleanField(default=True, help_text="Untick to stop this prize from appearing without deleting it.")
+    mode = models.CharField(
+        max_length=10,
+        choices=RED_CARD_MODES,
+        default="normal",
+        help_text="Which run this prize can appear in.",
+    )
+    weight = models.PositiveIntegerField(
+        default=10,
+        validators=[MinValueValidator(1)],
+        help_text="How often it shows up compared with the other prizes of that run. A prize with weight 20 shows up twice as "
+        "often as one with weight 10.",
+    )
+    reward_type = models.CharField(
+        max_length=12,
+        choices=RED_CARD_PRIZE_TYPES,
+        default="coins",
+        help_text="What this prize gives. Fill in only the fields for that type. A random club needs nothing else: the bot "
+        "picks it from ALL enabled clubs with the same odds as /guesstheclub (legacy, featured and shiny/prismatic/cosmic/eclipse "
+        "copies are as likely as when a club spawns). Its weight decides how many cards hold a club.",
+    )
+    coins = models.PositiveIntegerField(default=0, help_text="Coins prize: how many coins.")
+    item = models.CharField(
+        max_length=20,
+        choices=RED_CARD_ITEMS,
+        blank=True,
+        help_text="Item prize: which shop item (it goes into the player's inventory).",
+    )
+    item_quantity = models.PositiveIntegerField(default=1, help_text="Item prize: how many.")
+    image = models.ImageField(
+        upload_to="catchcoins/redcard/",
+        blank=True,
+        help_text="Picture shown on the card when it is turned over. Leave empty for a simple built-in picture (random clubs draw themselves).",
+    )
+    emoji = models.CharField(
+        max_length=16,
+        blank=True,
+        help_text="Emoji shown for this prize in text and messages (leave empty for a default).",
+    )
+    compensation_coins = models.PositiveIntegerField(
+        default=0,
+        help_text="Coins given instead when the prize can't be given (for example the player already holds a Spotlight token). 0 means nothing.",
+    )
+
+    class Meta:
+        ordering = ["mode", "-weight", "id"]
+
+    def __str__(self):
+        return self.name or f"{self.get_reward_type_display()} prize #{self.pk}"
+
+    def clean(self):
+        kind = self.reward_type
+        problems = {}
+        if kind == "coins" and not self.coins:
+            problems["coins"] = "Enter how many coins."
+        if kind == "item":
+            if not self.item:
+                problems["item"] = "Pick an item."
+            if not self.item_quantity:
+                problems["item_quantity"] = "Enter how many."
+        if problems:
+            raise ValidationError(problems)
+
+
+DERBY_OUTCOMES = [
+    ("easy", "Win against the Easy bot"),
+    ("hard", "Win against the Hard bot"),
+    ("extreme", "Win against the Extreme bot"),
+    ("friend_win", "Win against a friend"),
+    ("loss", "Lose a match (against the bot or a friend)"),
+]
+DERBY_REWARD_ITEMS = [
+    ("club_pack", "Club pack"),
+    ("legacy_pack", "Legacy pack"),
+    ("shiny_pack", "Shiny pack"),
+    ("prismatic_pack", "Prismatic pack"),
+    ("lottery_ticket", "Lottery ticket"),
+    ("gold_ticket", "Gold lottery ticket"),
+    ("attack_chest", "Attack chest"),
+    ("shard_box", "Manager shard box"),
+    ("rc_ticket", "Red Card Run ticket"),
+    ("rc_extreme_ticket", "Extreme run ticket"),
+]
+
+
+class Manager(models.Model):
+    """A manager players can collect shards for and put in charge in Derby Clash."""
+
+    name = models.CharField(max_length=60, unique=True, help_text="The manager's name, shown under his picture.")
+    image = models.ImageField(
+        upload_to="catchcoins/managers/",
+        help_text="His picture. It is cropped to fill a square box, so keep his face in the middle.",
+    )
+    enabled = models.BooleanField(
+        default=True,
+        help_text="Untick to stop shards for him from dropping. Players who already own him keep him.",
+    )
+    starter = models.BooleanField(
+        default=False,
+        help_text="Tick for the manager every player starts with (no shards needed). Only one manager can be the starter: "
+        "ticking this un-ticks the others. If no manager is the starter, players get a plain built-in one.",
+    )
+    shards_needed = models.PositiveSmallIntegerField(
+        default=4,
+        validators=[MinValueValidator(1)],
+        help_text="How many shards a player collects to unlock him. Ignored for the starter.",
+    )
+    hp_boost = models.PositiveIntegerField(
+        default=0,
+        help_text="HP added to every club of the squad in Derby Clash while he is your manager (for example 20).",
+    )
+    atk_boost = models.PositiveIntegerField(
+        default=0,
+        help_text="Damage added to every hit your clubs make in Derby Clash while he is your manager (for example 3).",
+    )
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.starter:
+            Manager.objects.exclude(pk=self.pk).filter(starter=True).update(starter=False)
+
+
+class DerbySettings(models.Model):
+    """The settings of /derbyclash. There is only one row."""
+
+    enabled = models.BooleanField(default=True, help_text="Untick to switch /derbyclash off.")
+    cooldown_minutes = models.PositiveIntegerField(
+        default=15,
+        help_text="Minutes a player waits after a match (against the bot or a friend) before the next one.",
+    )
+    turn_seconds = models.PositiveIntegerField(
+        default=60,
+        validators=[MinValueValidator(10)],
+        help_text="Seconds a player has to pick an attack. Three turns in a row without a pick counts as a resign.",
+    )
+
+    class Meta:
+        verbose_name = "derby clash settings"
+        verbose_name_plural = "derby clash settings"
+
+    def __str__(self):
+        return "Derby clash settings"
+
+
+class DerbyReward(models.Model):
+    """One reward line for a Derby Clash result. A result can have as many lines as you like."""
+
+    config = models.ForeignKey(DerbySettings, related_name="rewards", on_delete=models.CASCADE)
+    outcome = models.CharField(max_length=12, choices=DERBY_OUTCOMES, help_text="When this reward is given.")
+    coins = models.PositiveIntegerField(default=0, help_text="Coins to give (0 for none).")
+    item = models.CharField(
+        max_length=20,
+        choices=DERBY_REWARD_ITEMS,
+        blank=True,
+        help_text="A stored item to give (it goes into the player's inventory). Leave blank for none.",
+    )
+    item_quantity = models.PositiveIntegerField(default=1, help_text="How many of the item.")
+
+    class Meta:
+        ordering = ["outcome", "id"]
+
+    def __str__(self):
+        parts = []
+        if self.coins:
+            parts.append(f"{self.coins} coins")
+        if self.item:
+            parts.append(f"{self.item_quantity}x {self.get_item_display()}")
+        return f"{self.get_outcome_display()}: " + (", ".join(parts) or "nothing")
+
+    def clean(self):
+        if not self.coins and not self.item:
+            raise ValidationError("Give some coins, an item, or delete this line.")
