@@ -92,6 +92,15 @@ HARD_COOLDOWN = 30  # seconds before the same person can start another hard roun
 HARD_BASE_REWARD = 10  # a plain club pays this; legacy, featured and tier bonuses are added on top
 HARD_BLUR = 3  # how much the logo is blurred in hard mode (0 = not at all)
 
+# Palette mode (/guesstheclubpalette): the picture is a pie chart of the main colours of the logo. Normal or legacy clubs only (never a special version).
+PALETTE_COMMAND = "guesstheclubpalette"
+PALETTE_TIME = 60  # seconds a palette round stays open
+PALETTE_COOLDOWN = 30  # seconds before the same person can start another palette round
+PALETTE_BASE_REWARD = 10  # a plain club pays this; the legacy and featured bonuses are added on top
+PALETTE_MAX_COLOURS = 5  # slices in the pie
+PALETTE_MIN_SHARE = 0.008  # a colour needs at least this share of the logo to be a slice
+PALETTE_MIN_SLICE = 0.10  # every slice is at least this big, so small colours (a thin red line) still show
+
 # Quick match (/club quickmatch): attack and defend with left, centre or right. Everything about a mode lives in QUICKMATCH_MODES,
 # so a new mode is one more entry there (plus whatever new rules the engine needs).
 QUICKMATCH_MODES = {
@@ -806,6 +815,16 @@ def hard_reward(club: Club, tier: str = "normal") -> int:
     if club.featured:
         total += FEATURED_REWARD
     return total + TIER_REWARD.get(tier, 0)
+
+
+def palette_reward(club: Club) -> int:
+    """Coins for winning a palette round: a base plus the legacy and featured bonuses (palette rounds are never a special version)."""
+    total = PALETTE_BASE_REWARD
+    if club.is_legacy:
+        total += LEGACY_REWARD
+    if club.featured:
+        total += FEATURED_REWARD
+    return total
 
 
 def blur_percent(elapsed: float) -> int:
@@ -1833,6 +1852,111 @@ def build_spawn_image(data: bytes, kind: str, tier: str, blur: float = 0) -> byt
     tile = make_tile(data, (900, 600), kind, tier, radius=36, blur=blur)
     out = io.BytesIO()
     tile.save(out, format="PNG")
+    return out.getvalue()
+
+
+def logo_colours(data: bytes) -> list:
+    """The main colours of a logo: [((r, g, b), share), ...], biggest first (at most PALETTE_MAX_COLOURS).
+
+    Only transparent PNG pixels are skipped. Pixels at the edge between two colours are ignored, so the blended in-between colours
+    don't show up as muddy extra colours."""
+    logo = Image.open(io.BytesIO(data)).convert("RGBA")
+    logo.thumbnail((160, 160), Image.NEAREST)  # NEAREST keeps the real colours (no blending)
+    width, height = logo.size
+    px = logo.load()
+
+    def count(strict: bool):
+        buckets: dict = {}
+        total = 0
+        for y in range(height):
+            for x in range(width):
+                r, g, b, a = px[x, y]
+                if a < 200:
+                    continue
+                if strict:
+                    flat = True
+                    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                        nx, ny = x + dx, y + dy
+                        if 0 <= nx < width and 0 <= ny < height:
+                            r2, g2, b2, a2 = px[nx, ny]
+                            if a2 < 200 or max(abs(r - r2), abs(g - g2), abs(b - b2)) > 14:
+                                flat = False
+                                break
+                    if not flat:
+                        continue
+                n, sr, sg, sb = buckets.get((r >> 5, g >> 5, b >> 5), (0, 0, 0, 0))
+                buckets[(r >> 5, g >> 5, b >> 5)] = (n + 1, sr + r, sg + g, sb + b)
+                total += 1
+        return buckets, total
+
+    def merge(buckets: dict, total: int) -> list:
+        groups: list = []  # [pixels, sum r, sum g, sum b]
+        for n, sr, sg, sb in sorted(buckets.values(), reverse=True):
+            mean = (sr / n, sg / n, sb / n)
+            for group in groups:
+                other = (group[1] / group[0], group[2] / group[0], group[3] / group[0])
+                if math.dist(mean, other) < 40:  # nearly the same colour: one slice
+                    group[0] += n
+                    group[1] += sr
+                    group[2] += sg
+                    group[3] += sb
+                    break
+            else:
+                groups.append([n, sr, sg, sb])
+        groups.sort(reverse=True)
+        found = [((round(g[1] / g[0]), round(g[2] / g[0]), round(g[3] / g[0])), g[0] / total) for g in groups if g[0] / total >= PALETTE_MIN_SHARE]
+        return found[:PALETTE_MAX_COLOURS]
+
+    buckets, total = count(True)
+    found = merge(buckets, total) if total >= 50 else []
+    if len(found) < 2:  # a very small or very flat logo: look at every pixel instead
+        buckets, total = count(False)
+        if total:
+            found = merge(buckets, total)
+    return found or [((128, 128, 128), 1.0)]
+
+
+def palette_weights(colours: list) -> list:
+    """How big each slice of the pie is: the square root of the colour's share (so small colours stay visible), at least PALETTE_MIN_SLICE."""
+    weights = [max(share, 0.0) ** 0.5 for _, share in colours]
+    total = sum(weights) or 1.0
+    weights = [max(w / total, PALETTE_MIN_SLICE) for w in weights]
+    total = sum(weights)
+    return [w / total for w in weights]
+
+
+def build_palette_image(data: bytes) -> bytes:
+    """A pie chart of the logo's main colours (biggest slice first, from 12 o'clock clockwise) on a dark card, 900 x 600."""
+    colours = logo_colours(data)
+    weights = palette_weights(colours)
+    width, height, scale, size = 900, 600, 3, 500
+    card = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    ImageDraw.Draw(card).rounded_rectangle([0, 0, width - 1, height - 1], radius=36, fill=(24, 25, 28, 255), outline=(70, 72, 80, 255), width=3)
+    big = Image.new("RGBA", (size * scale, size * scale), (0, 0, 0, 0))
+    pen = ImageDraw.Draw(big)
+    box = [4 * scale, 4 * scale, (size - 4) * scale, (size - 4) * scale]
+    if len(colours) == 1:
+        pen.ellipse(box, fill=colours[0][0] + (255,))
+    else:
+        angle = -90.0
+        for (rgb, _), weight in zip(colours, weights):
+            pen.pieslice(box, angle, angle + 360.0 * weight, fill=rgb + (255,))
+            angle += 360.0 * weight
+        centre = size * scale / 2
+        angle = -90.0
+        for weight in weights:  # thin gaps between the slices
+            rad = math.radians(angle)
+            pen.line([(centre, centre), (centre + math.cos(rad) * size * scale, centre + math.sin(rad) * size * scale)], fill=(24, 25, 28, 255), width=3 * scale)
+            angle += 360.0 * weight
+    mask = Image.new("L", big.size, 0)
+    ImageDraw.Draw(mask).ellipse(box, fill=255)
+    pie = Image.new("RGBA", big.size, (0, 0, 0, 0))
+    pie.paste(big, (0, 0), mask)
+    ImageDraw.Draw(pie).ellipse(box, outline=(255, 255, 255, 255), width=2 * scale)
+    pie = pie.resize((size, size), Image.LANCZOS)
+    card.paste(pie, ((width - size) // 2, (height - size) // 2), pie)
+    out = io.BytesIO()
+    card.save(out, format="PNG")
     return out.getvalue()
 
 
@@ -2981,6 +3105,7 @@ def _build_quest_pool():
     _quest("redcard1", "easy", "redcard", "Cash out a Red Card Run with /redcard run or /redcard run-extreme", 1, _event("redcard"), hidden=True)
     _quest("auctionbid1", "easy", "auctionbid", "Place a bid on an auction with /auction bid", 1, _event("auction_bid"))
     _quest("blur3", "easy", "blur", "Win {target} rounds of /guesstheclubblur", 3, _event("catch", lambda e, q: bool(e.get("blur"))))
+    _quest("palette1", "easy", "palette", "Win a round of /guesstheclubpalette", 1, _event("catch", lambda e, q: bool(e.get("palette"))))
     _quest("auctionlist1", "easy", "auction", "List a club for auction with /auction sell", 1, _event("auction_list"))
     _quest("qmplay1", "easy", "qmplay", "Play a quick match with /club quickmatch (any mode, a draw or a loss counts too)", 1, _event("quickmatch"))
     _quest("qmwin1", "easy", "qmwin", "Win a quick match with /club quickmatch (any mode)", 1, _event("quickmatch", lambda e, q: e["win"]))
@@ -3116,7 +3241,7 @@ _build_quest_pool()
 DAILY_POOL = {
     # easy
     "dclaim", "dclaimpack", "dcatch5", "hard3", "twin", "puzzle1", "winbot1", "freeplay5", "featured1", "spend250", "goals20",
-    "playbot5", "gkwin1", "gksaves2", "buyticket1", "new5", "speed5", "perfect_any", "modes3", "winlong1",
+    "playbot5", "gkwin1", "gksaves2", "buyticket1", "new5", "speed5", "perfect_any", "modes3", "winlong1", "palette1",
     # medium
     "dcatch15", "endless5", "rankup_shiny", "hardpuzzle1", "directions", "speed4", "perfect_friend", "buyticket5", "winbot3",
 }
@@ -3172,11 +3297,12 @@ def family_group(club) -> str | None:
     return None
 
 
-def catch_event(club: Club, tier: str, is_new: bool, hard: bool, seconds: float | None, blur: bool = False) -> dict:
+def catch_event(club: Club, tier: str, is_new: bool, hard: bool, seconds: float | None, blur: bool = False, palette: bool = False) -> dict:
     return {
         "kind": "catch",
         "hard": hard,
         "blur": blur,
+        "palette": palette,
         "tier": tier,
         "legacy": bool(club.is_legacy),
         "featured": bool(club.featured),
@@ -4969,7 +5095,7 @@ class AnswerModal(discord.ui.Modal, title="Which club is this?"):
             await quiz.close(quiz.embed)
             await fire_quest(
                 user.id,
-                catch_event(quiz.club, quiz.tier, is_new, quiz.hard, answer_seconds(interaction, quiz.message), blur=isinstance(quiz, BlurQuizView)),
+                catch_event(quiz.club, quiz.tier, is_new, quiz.hard, answer_seconds(interaction, quiz.message), blur=isinstance(quiz, BlurQuizView), palette=isinstance(quiz, PaletteQuizView)),
                 interaction,
             )
         else:
@@ -5087,6 +5213,73 @@ class QuizView(discord.ui.View):
         for child in self.children:
             child.disabled = True
         await interaction.response.edit_message(embed=self.embed, view=self)
+
+
+class PaletteQuizView(QuizView):
+    """A /guesstheclubpalette round. The picture is a pie chart of the logo's colours; when the round ends (a win, a skip or time running
+    out) the original message shows the answer and the club's picture instead."""
+
+    def __init__(self, club: Club, answers: set[str], embed: discord.Embed, starter_id: int, reward: int, reveal_image: bytes):
+        super().__init__(club, "normal", answers, embed, starter_id, reward, timeout=PALETTE_TIME)
+        self.reveal_image = reveal_image
+        self.revealed = False
+
+    def reveal_file(self) -> discord.File:
+        return discord.File(io.BytesIO(self.reveal_image), filename="club_reveal.png")
+
+    async def close(self, embed: discord.Embed | None = None):
+        for child in self.children:
+            child.disabled = True
+        if self.message is None:
+            return
+        try:
+            if embed is None:
+                await self.message.edit(view=self)
+                return
+            if self.winner:
+                embed.description = f"It was **{self.club.name}**! {self.winner} got it first."
+            embed.set_image(url="attachment://club_reveal.png")
+            await self.message.edit(embed=embed, view=self, attachments=[self.reveal_file()])
+            self.revealed = True
+        except discord.HTTPException:
+            pass
+
+    @discord.ui.button(label="Hint", style=discord.ButtonStyle.secondary)
+    async def hint_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.finished:
+            await self.too_late(interaction)
+            return
+        if self.hint_used:
+            await interaction.response.send_message("The hint has already been shown.", ephemeral=True)
+            return
+        self.hint_used = True
+        button.disabled = True
+        legacy = "This **IS** a legacy club." if self.club.is_legacy else "This is **NOT** a legacy club."
+        self.embed.add_field(
+            name="Hint",
+            value=f"Family: **{club_family_name(self.club)}**\n`{make_hint(self.club.name)}`\n{legacy}",
+            inline=False,
+        )
+        await interaction.response.edit_message(embed=self.embed, view=self)
+
+    @discord.ui.button(label="Skip", style=discord.ButtonStyle.danger)
+    async def skip_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.finished:
+            await self.too_late(interaction)
+            return
+        if interaction.user.id != self.starter_id:
+            await interaction.response.send_message("Only the person who started this round can skip it.", ephemeral=True)
+            return
+        self.finished = True
+        self.stop()
+        self.embed.title = "Skipped!"
+        self.embed.description = f"It was **{self.club.name}**."
+        self.embed.color = RED
+        self.embed.set_image(url="attachment://club_reveal.png")
+        for child in self.children:
+            child.disabled = True
+        await interaction.response.edit_message(embed=self.embed, view=self, attachments=[self.reveal_file()])
+        self.revealed = True
 
 
 class BlurQuizView(QuizView):
@@ -8598,7 +8791,7 @@ class Scudettini(commands.GroupCog, name="earncoins"):
 
 
 # ---------------------------------------------------------------------------
-# /club inventory, /club leaderboard and /club itemgive
+# /club inventory, /club leaderboards and /club itemgive
 # ---------------------------------------------------------------------------
 
 GIVE_ITEMS = (
@@ -9082,7 +9275,7 @@ def club_board_embed(boards: dict, page: int, user_id: int, pages: int | None = 
 
 
 class ClubBoardView(PagedView):
-    """/club leaderboard: the whole server's top 10 for every kind of club, one page each."""
+    """/club leaderboards: the whole server's top 10 for every kind of club, one page each."""
 
     def __init__(self, user_id: int, boards: dict):
         super().__init__(user_id, len(CLUB_BOARD_PAGES), {})
@@ -9093,7 +9286,7 @@ class ClubBoardView(PagedView):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
-            await interaction.response.send_message("This isn't your leaderboard. Run /club leaderboard yourself!", ephemeral=True)
+            await interaction.response.send_message("This isn't your leaderboard. Run /club leaderboards yourself!", ephemeral=True)
             return False
         return True
 
@@ -9758,12 +9951,12 @@ async def load_scout_rows() -> list[tuple[int, int, int, int]]:
 # ---------------------------------------------------------------------------
 
 HELP_GROUPS = ("earncoins", CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash")  # command groups that belong to the package
-HELP_TOP = (GUESS_COMMAND, HARD_COMMAND, BLUR_COMMAND)  # single commands that belong to the package
+HELP_TOP = (GUESS_COMMAND, HARD_COMMAND, BLUR_COMMAND, PALETTE_COMMAND)  # single commands that belong to the package
 HELP_ADMIN = ("club resetprogress", "club itemgive", "auction channel", "derbyclash grant")  # only shown to admins
 HELP_CATEGORIES = (
-    ("📚", "Your collection", ("club gallery", "club info", "club showcase", "club favourite", "club theme", "club frame", "club title", "club rankup", "club leaderboard", "club inventory", "club help")),
-    ("🪙", "Earn and shop", ("earncoins daily", "earncoins weekly", "club pack-daily", "club scout", "club scout-gold", "club lottery", "club shop", "club pass")),
-    ("🎮", "Games", (GUESS_COMMAND, HARD_COMMAND, BLUR_COMMAND, "club puzzle", "club puzzle-hard", "club quickmatch", "penalty", "redcard")),
+    ("📚", "Your collection", ("club gallery", "club info", "club showcase", "club favourite", "club theme", "club frame", "club title", "club rankup", "club leaderboards", "club inventory", "club help")),
+    ("🪙", "Economy", ("earncoins daily", "earncoins weekly", "club pack-daily", "club scout", "club scout-gold", "club shop", "club pass")),
+    ("🎮", "Games", (GUESS_COMMAND, HARD_COMMAND, BLUR_COMMAND, PALETTE_COMMAND, "club lottery", "club puzzle", "club puzzle-hard", "club quickmatch", "penalty", "redcard")),
     ("🔨", "Auctions", ("auction",)),
     ("📜", "Quests", ("quests",)),
     ("⚔️", "Derby Clash", ("derbyclash",)),
@@ -10518,7 +10711,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         """Attack and defend with left, centre or right. Beat the bot or a friend for a club pack."""
         await quickmatch_command(interaction, friend)
 
-    @app_commands.command(name="leaderboard")
+    @app_commands.command(name="leaderboards")
     async def leaderboard(self, interaction: discord.Interaction):
         """See who has the most clubs: total, different, normal, legacy, shiny, prismatic, cosmic and eclipse."""
         await interaction.response.defer()
@@ -10723,7 +10916,7 @@ BOARD_MEDALS = ("🥇", "🥈", "🥉")
 
 
 def board_embed(entries: list[dict], page: str) -> discord.Embed:
-    """One page of /penalty leaderboard: "endless", "winrate" or "keeper"."""
+    """One page of /penalty leaderboards: "endless", "winrate" or "keeper"."""
     if page == "endless":
         ranked = sorted((e for e in entries if e["streak"] > 0), key=lambda e: (e["streak"], e["wins"]), reverse=True)
         title, empty = "🔥 Endless leaderboard", "Nobody has a streak yet. Try /penalty endless!"
@@ -10753,7 +10946,7 @@ def board_embed(entries: list[dict], page: str) -> discord.Embed:
 
 
 class PenaltyBoardView(discord.ui.View):
-    """/penalty leaderboard: one page for endless streaks, one for win rate and one for goalkeeper saves."""
+    """/penalty leaderboards: one page for endless streaks, one for win rate and one for goalkeeper saves."""
 
     def __init__(self, user_id: int, entries: list[dict], page: str = "endless"):
         super().__init__(timeout=180)
@@ -10787,7 +10980,7 @@ class PenaltyBoardView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
-            await interaction.response.send_message("Run /penalty leaderboard yourself to flip through the pages!", ephemeral=True)
+            await interaction.response.send_message("Run /penalty leaderboards yourself to flip through the pages!", ephemeral=True)
             return False
         return True
 
@@ -11441,7 +11634,7 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
         )
         view.message = await interaction.original_response()
 
-    @app_commands.command(name="leaderboard")
+    @app_commands.command(name="leaderboards")
     async def leaderboard(self, interaction: discord.Interaction):
         """See the best penalty players: endless streaks, win rate and goalkeeper saves."""
         await interaction.response.defer()
@@ -11458,6 +11651,7 @@ class ClubGame(commands.Cog):
         self.cooldowns: dict[int, float] = {}
         self.hard_cooldowns: dict[int, float] = {}
         self.blur_cooldowns: dict[int, float] = {}
+        self.palette_cooldowns: dict[int, float] = {}
         self.rounds: dict = {}
 
     @app_commands.command(name=GUESS_COMMAND)
@@ -11529,6 +11723,56 @@ class ClubGame(commands.Cog):
 
         await interaction.response.defer()
         await self.start_blur(interaction, picks[0][0], picks[0][1], now)
+
+    @app_commands.command(name=PALETTE_COMMAND)
+    async def guess_the_club_palette(self, interaction: discord.Interaction):
+        """Guess the club from the main colours of its logo, shown as a pie chart."""
+        current = self.rounds.get(interaction.channel_id)
+        if current is not None and not current.finished:
+            await interaction.response.send_message("There's already a round running in this channel!", ephemeral=True)
+            return
+
+        now = time.monotonic()
+        wait = self.palette_cooldowns.get(interaction.user.id, 0) - now
+        if wait > 0:
+            await interaction.response.send_message(f"Slow down! Try again in {int(wait) + 1} seconds.", ephemeral=True)
+            return
+
+        picks = await pick_clubs(1)
+        if not picks:
+            await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
+            return
+
+        await interaction.response.defer()
+        await self.start_palette(interaction, picks[0][0], now)  # the version rolled for the spawn is ignored: palette rounds are always normal
+
+    async def start_palette(self, interaction: discord.Interaction, club: Club, now: float):
+        try:
+            data = await asyncio.to_thread(read_image, club)
+            pie = await asyncio.to_thread(build_palette_image, data)
+            reveal = await asyncio.to_thread(build_spawn_image, data, club_kind(club, "normal"), "normal")
+        except Exception:
+            log.exception("Could not build the palette round for club %s", club.name)
+            await interaction.followup.send("Couldn't load this club's image, try again.")
+            return
+
+        self.palette_cooldowns[interaction.user.id] = now + PALETTE_COOLDOWN
+        reward_amount = palette_reward(club)
+        reward = f" The first correct answer wins {reward_amount} {settings.currency_name}." if settings.currency_name else ""
+        embed = discord.Embed(
+            title="Guess the club! (PALETTE)",
+            description=(
+                f"These are the main colours of a club's logo. Which club is it? You have {PALETTE_TIME} seconds.{reward}\n"
+                "One wrong guess and you're out for this round."
+            ),
+        )
+        embed.set_image(url="attachment://club.png")
+        view = PaletteQuizView(club, accepted_answers(club), embed, interaction.user.id, reward_amount, reveal)
+        message = await interaction.followup.send(
+            embed=embed, file=discord.File(io.BytesIO(pie), filename="club.png"), view=view, wait=True
+        )
+        view.message = message
+        self.rounds[interaction.channel_id] = view
 
     async def start_blur(self, interaction: discord.Interaction, club: Club, tier: str, now: float):
         try:
@@ -11669,9 +11913,16 @@ AUCTION_MAX_ACTIVE = 3  # running auctions one player may have
 AUCTION_MAX_DAYS = 30  # a player auction ends by itself after this (the seller can end it sooner)
 AUCTION_RAISE_PERCENT = 5  # a new bid must beat the last one by this much...
 AUCTION_MIN_RAISE = 10  # ...and by at least this many coins
-BOT_AUCTION_DAYS = 7  # the weekly bot auction runs this long
+BOT_AUCTION_DAYS = 7  # every bot auction runs this long
 BOT_AUCTION_START = 100
-BOT_AUCTION_COSMIC_CHANCE = 0.25  # the weekly club is prismatic, or cosmic with this chance
+# The bot's auctions: (weekday, 0 = Monday ... 6 = Sunday, version of the club, chance). A new one starts on its day (UK time), a random club,
+# and ends at midnight a week later, when the next one starts. The eclipse is rolled once on its day (the same roll all day).
+BOT_AUCTION_SCHEDULE = (
+    (0, "cosmic", 1.0),
+    (3, "prismatic", 1.0),
+    (3, "eclipse", 0.25),
+)
+BOT_AUCTION_WEEKDAY = {0: "Monday", 1: "Tuesday", 2: "Wednesday", 3: "Thursday", 4: "Friday", 5: "Saturday", 6: "Sunday"}
 AUCTION_CHECK_SECONDS = 60  # how often finished auctions are settled and the weekly auction is started
 AUCTION_PER_PAGE = 5  # auctions per page of /auction market
 AUCTION_LOCK = asyncio.Lock()  # one auction change at a time (bids, endings), so coins and clubs never get mixed up
@@ -12103,7 +12354,7 @@ async def post_listing(bot, auction):
     data = await asyncio.to_thread(read_image, club)
     image = await asyncio.to_thread(build_spawn_image, data, club_kind(club, auction.tier), auction.tier)
     if auction.is_bot:
-        content = "🌟 **This week's bot auction!** The highest bidder after 7 days wins it."
+        content = f"🌟 **New bot auction: a {auction.tier} club!** The highest bidder when it ends wins it."
     else:
         content = f"💰 New auction from <@{auction.seller.discord_id}>!"
     message = await channel.send(
@@ -12175,7 +12426,7 @@ async def announce_result(bot, auction, result: dict, full_price: bool = False, 
         if seller:
             text = f"⌛ Nobody bid on {club_text}, so the auction ended and the club is back with <@{seller}>."
         else:
-            text = f"⌛ Nobody bid on this week's bot auction ({club_text}). A new one starts next Monday."
+            text = f"⌛ Nobody bid on the bot auction ({club_text}). {bot_auction_next_text(auction.tier)}"
     await announce(bot, text, pings)
     await refresh_listing(bot, auction.id)
     if result["kind"] == "sold":
@@ -12213,33 +12464,73 @@ async def finish_auction(bot, auction_id: int, how: str, by_user_id: int | None 
     return None
 
 
-async def create_weekly_auction(bot):
-    """Start this week's bot auction if there isn't one yet (a random prismatic or cosmic club, from 100 coins, for 7 days)."""
+def uk_midnight(day) -> datetime:
+    """The moment (UTC) when this date starts in UK time."""
+    probe = datetime(day.year, day.month, day.day, 12, tzinfo=dt_timezone.utc)
+    return datetime(day.year, day.month, day.day, tzinfo=dt_timezone.utc) - uk_offset(probe)
+
+
+def bot_auctions_due(now: datetime | None = None) -> list:
+    """The versions of the bot auctions that start today (UK time): a cosmic on Mondays, a prismatic on Thursdays and, one Thursday in four, an eclipse."""
+    now = now or timezone.now()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=dt_timezone.utc)
+    today = (now + uk_offset(now)).date()
+    due = []
+    for weekday, tier, chance in BOT_AUCTION_SCHEDULE:
+        if today.weekday() != weekday:
+            continue
+        if chance < 1 and random.Random(f"bot-auction-{tier}-{today.isoformat()}").random() >= chance:
+            continue  # the same roll every time it is asked today
+        due.append(tier)
+    return due
+
+
+def bot_auction_next_text(tier: str) -> str:
+    """When the next bot auction of this version appears (for the "nobody bid" message)."""
+    for weekday, name, chance in BOT_AUCTION_SCHEDULE:
+        if name == tier:
+            day = BOT_AUCTION_WEEKDAY[weekday]
+            if chance < 1:
+                return f"A new {tier} auction appears on some {day}s."
+            return f"A new {tier} auction starts next {day}."
+    return "A new one starts soon."
+
+
+async def create_weekly_auction(bot, now: datetime | None = None) -> list:
+    """Start the bot auctions that are due today (see BOT_AUCTION_SCHEDULE), each a random club from 100 coins, until midnight a week later.
+
+    Each version starts at most once a day. Returns the auctions that were started."""
     config = await load_auction_settings()
     if not config.bot_auctions or not config.channel_id:
-        return None
-    _key, reset = quest_week()
-    week_start = reset - timedelta(days=7)
-    async with AUCTION_LOCK:
-        if await Auction.objects.filter(is_bot=True, created_at__gte=week_start).aexists():
-            return None
-        ids = [club_id async for club_id in Club.objects.filter(enabled=True).values_list("id", flat=True)]
-        if not ids:
-            return None
-        club = await Club.objects.filter(id=random.choice(ids)).afirst()
-        tier = "cosmic" if random.random() < BOT_AUCTION_COSMIC_CHANCE else "prismatic"
-        auction = await Auction.objects.acreate(
-            club=club, tier=tier, start_price=BOT_AUCTION_START, is_bot=True,
-            ends_at=timezone.now() + timedelta(days=BOT_AUCTION_DAYS),
-        )
-    auction = await load_auction(auction.id)
-    try:
-        await post_listing(bot, auction)
-    except Exception:
-        log.exception("Could not post the weekly bot auction")
-        await Auction.objects.filter(id=auction.id).adelete()  # tried again next minute
-        return None
-    return auction
+        return []
+    now = now or timezone.now()
+    due = bot_auctions_due(now)
+    if not due:
+        return []
+    local_today = (now + uk_offset(now)).date()
+    day_start = uk_midnight(local_today)
+    ends_at = uk_midnight(local_today + timedelta(days=BOT_AUCTION_DAYS))
+    started = []
+    for tier in due:
+        async with AUCTION_LOCK:
+            if await Auction.objects.filter(is_bot=True, tier=tier, created_at__gte=day_start).aexists():
+                continue
+            running = {club_id async for club_id in Auction.objects.filter(is_bot=True, status=Auction.ACTIVE).values_list("club_id", flat=True)}
+            ids = [club_id async for club_id in Club.objects.filter(enabled=True).values_list("id", flat=True) if club_id not in running]
+            if not ids:
+                continue
+            club = await Club.objects.filter(id=random.choice(ids)).afirst()
+            auction = await Auction.objects.acreate(club=club, tier=tier, start_price=BOT_AUCTION_START, is_bot=True, ends_at=ends_at)
+        auction = await load_auction(auction.id)
+        try:
+            await post_listing(bot, auction)
+        except Exception:
+            log.exception("Could not post the bot auction")
+            await Auction.objects.filter(id=auction.id).adelete()  # tried again next minute
+            continue
+        started.append(auction)
+    return started
 
 
 async def run_auction_tick(bot):
@@ -12330,6 +12621,7 @@ def build_market_image(entries) -> bytes:
     pad, strip_h, gap, tile = 24, 170, 16, 150
     width = 1120
     weekly = bool(entries) and entries[0][1].is_bot
+    bot_count = sum(1 for entry in entries if entry[1].is_bot)
     banner = 70 if weekly else 0
     height = pad + (banner + gap if weekly else 0) + len(entries) * strip_h + max(0, len(entries) - 1) * gap + pad
     canvas = Image.new("RGB", (width, height), theme["bg"])
@@ -12339,9 +12631,10 @@ def build_market_image(entries) -> bytes:
     if weekly:
         auction = entries[0][1]
         draw.rounded_rectangle([pad, pad, width - pad, pad + banner], radius=20, fill=(214, 170, 50), outline=(255, 226, 140), width=3)
-        draw.text((pad + 26, pad + 16), "WEEKLY BOT AUCTION", font=big, fill=(60, 40, 5))
-        ends = f"ends in {time_left_text(auction.ends_at)}"
-        draw.text((width - pad - 26 - draw.textlength(ends, font=mid), pad + 20), ends, font=mid, fill=(60, 40, 5))
+        draw.text((pad + 26, pad + 16), "WEEKLY BOT AUCTION" if bot_count == 1 else "WEEKLY BOT AUCTIONS", font=big, fill=(60, 40, 5))
+        if bot_count == 1:  # with several the end time is on each strip
+            ends = f"ends in {time_left_text(auction.ends_at)}"
+            draw.text((width - pad - 26 - draw.textlength(ends, font=mid), pad + 20), ends, font=mid, fill=(60, 40, 5))
         top = pad + banner + gap
     for index, entry in enumerate(entries):
         data, a, seller = entry[:3]
