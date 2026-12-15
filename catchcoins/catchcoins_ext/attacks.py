@@ -15,9 +15,9 @@ TIER_RGB = {"starter": (150, 152, 160), "common": (80, 190, 100), "rare": (70, 1
 TIER_COOLDOWN = {"starter": 0, "common": 0, "rare": 2, "legendary": 3, "ultimate": 5}  # an attack can be used once every N of your turns
 CHEST_ODDS = {"common": 58, "rare": 30, "legendary": 10, "ultimate": 2}  # percent, for an attack chest (fixed, not in admin)
 
-SLOTS = 5  # attacks per club; slots 1-3 take anything but an ultimate, slot 4 only a legendary, slot 5 only an ultimate
-ULTIMATE_SLOT = 4  # the index of slot 5
-MAX_LEGENDARY = 2  # per club (slots 1-4)
+SLOTS = 4  # attacks per club; slots 1-3 take anything but an ultimate, slot 4 only a legendary or an ultimate
+ULTIMATE_SLOT = 3  # the index of slot 4, the only slot an ultimate can go in (so 1 per club)
+MAX_LEGENDARY = 2  # per club (slots 1-4; an ultimate doesn't count)
 DEX_CAP = 50  # Dexter Glove can lift a club at most this far above its max HP
 MAX_PER_FAMILY = 2  # clubs of one family in a squad of 3
 SQUAD_SIZE = 3
@@ -179,7 +179,7 @@ ATTACK_LIST = (
     _a("ambi", "Ambidexterity", "legendary", "Use 2 of your attacks at once: any attack, then a rare or lower one", double=True),
     _a("gegen", "Gegenpress", "legendary", "30 to every club", all_each=30),
     _a("lastman", "Last Man", "legendary", "60 to the active club, 150 if all your other clubs have fainted", active=60, bonus=90, bonus_if="last"),
-    # ultimate: cooldown 5, slot 5
+    # ultimate: cooldown 5, slot 4
     _a("hypnosis", "Hypnosis", "ultimate", "Their next attack hits them instead, and any heal or block it gives goes to you", hypno=True),
     _a("glove", "Dexter Glove", "ultimate", "Steal 50 HP from the active club and add it to yours, up to 50 above max", active=50, steal=50),
     _a("krnl", "Krnl Superuser", "ultimate", "30 to every club each turn for 2 turns, your clubs lose 5 each turn for 2 turns", drain=30, drain_turns=2, drain_all=True, self_drain=5, self_drain_turns=2),
@@ -191,7 +191,7 @@ ATTACK_LIST = (
 ATTACKS = {a.key: a for a in ATTACK_LIST}
 STARTERS = tuple(a.key for a in ATTACK_LIST if a.tier == "starter")
 RENAMED = {"strike2": "through"}  # an attack that was replaced: players who had the old one get the new one
-DEFAULT_LOADOUT = ["basic", "quick", "lowblock", None, None]
+DEFAULT_LOADOUT = ["basic", "quick", "lowblock", None]
 BOX_CHOICES = ("blitz", "dribble", "finishing")  # the free first attack box offers these three legendaries (never an ultimate)
 CHEST_POOL = tuple(a.key for a in ATTACK_LIST if a.tier != "starter")  # what an attack chest can give
 
@@ -225,10 +225,10 @@ def box_options(owned) -> list:
 
 
 def validate_loadout(slots, owned=None) -> str | None:
-    """None when a club's five slots are fine, else the reason they aren't."""
+    """None when a club's four slots are fine, else the reason they aren't."""
     slots = list(slots) + [None] * (SLOTS - len(slots))
     if len(slots) != SLOTS:
-        return "A club has 5 attack slots."
+        return "A club has 4 attack slots."
     if any(s is None for s in slots[:3]):
         return "Slots 1 to 3 can't be empty."
     chosen = [s for s in slots if s is not None]
@@ -236,12 +236,10 @@ def validate_loadout(slots, owned=None) -> str | None:
         return "That attack doesn't exist."
     if len(set(chosen)) != len(chosen):
         return "A club can't have the same attack twice."
-    if slots[3] is not None and ATTACKS[slots[3]].tier != "legendary":
-        return "Slot 4 only takes a legendary attack."
-    if slots[ULTIMATE_SLOT] is not None and ATTACKS[slots[ULTIMATE_SLOT]].tier != "ultimate":
-        return "Slot 5 only takes an ultimate attack."
+    if slots[ULTIMATE_SLOT] is not None and ATTACKS[slots[ULTIMATE_SLOT]].tier not in ("legendary", "ultimate"):
+        return "Slot 4 only takes a legendary or an ultimate attack."
     if any(ATTACKS[s].tier == "ultimate" for s in slots[:ULTIMATE_SLOT] if s is not None):
-        return "An ultimate attack only goes in slot 5."
+        return "An ultimate attack only goes in slot 4."
     if sum(1 for s in chosen if ATTACKS[s].tier == "legendary") > MAX_LEGENDARY:
         return f"A club can have at most {MAX_LEGENDARY} legendary attacks."
     if not any(ATTACKS[s].tier in ("starter", "common") for s in chosen):
@@ -953,17 +951,17 @@ BOT_NEVER = ("ambi",)  # attacks a bot never uses (it can't pick two attacks); b
 
 
 def bot_kit(difficulty: str, rng=None) -> list:
-    """Five attack slots for one bot club (the last one, for an ultimate, is always empty).
+    """Four attack slots for one bot club (a bot never gets an ultimate).
     Easy: 3 common. Medium: 2 common, 1 rare. Hard: 2 common, 1 rare, 1 legendary. Extreme: 1 common, 1 rare, 2 legendary."""
     rng = rng or random
     commons = [a.key for a in ATTACK_LIST if a.tier in ("starter", "common")]
     rares = [a.key for a in ATTACK_LIST if a.tier == "rare"]
     legends = [a.key for a in ATTACK_LIST if a.tier == "legendary" and a.key not in BOT_NEVER]
     if difficulty == "easy":
-        return rng.sample(commons, 3) + [None, None]
+        return rng.sample(commons, 3) + [None]
     if difficulty == "medium":
-        return rng.sample(commons, 2) + rng.sample(rares, 1) + [None, None]
+        return rng.sample(commons, 2) + rng.sample(rares, 1) + [None]
     if difficulty == "hard":
-        return rng.sample(commons, 2) + rng.sample(rares, 1) + rng.sample(legends, 1) + [None]
+        return rng.sample(commons, 2) + rng.sample(rares, 1) + rng.sample(legends, 1)
     first_legend, second_legend = rng.sample(legends, 2)
-    return rng.sample(commons, 1) + rng.sample(rares, 1) + [first_legend, second_legend, None]
+    return rng.sample(commons, 1) + rng.sample(rares, 1) + [first_legend, second_legend]
