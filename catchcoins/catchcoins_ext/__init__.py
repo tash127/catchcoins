@@ -171,7 +171,7 @@ FRAME_HOT_STREAK = 20  # endless streak that unlocks the Hot streak frame
 FRAME_PITCH_WINS = 25  # /penalty bot wins that unlock the Pitch frame
 FRAME_MIDNIGHT_STREAK = 30  # daily streak that unlocks the Midnight frame
 PRISMATIC_PACK_PRICE = 15000  # price of a prismatic pack in /club shop (one guaranteed prismatic club, may be a duplicate)
-SHINY_PACK_PRICE = 500  # price of a shiny pack in /club shop (one guaranteed shiny club, may be a duplicate)
+SHINY_PACK_PRICE = 750  # price of a shiny pack in /club shop (one guaranteed shiny club, may be a duplicate)
 SPOTLIGHT_KEY = "catchcoins_spotlight"  # saved per player: {club id: copies bought}
 SPOTLIGHT_LIMIT = 2  # copies of each spotlight club one player can buy
 SPOTLIGHT_MAX = 5  # most spotlight clubs shown in the shop (the menu holds 25 choices; the other items take some, so it is lowered below SHOP_ITEMS)
@@ -3099,6 +3099,7 @@ def _build_quest_pool():
     _quest("playbot5", "easy", "botwin", "Play {target} games of /penalty bot", 5, _event("penalty", lambda e, q: e["mode"] == "bot" and e["completed"]))
     _quest("winlong1", "easy", "longwin", "Win a long game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
     _quest("puzzle1", "easy", "puzzle", "Win a puzzle with /club puzzle", 1, _event("puzzle", lambda e, q: e["win"]))
+    _quest("derby_play1", "easy", "derby", "Play 1 Derby Clash game with /derbyclash play", 1, _event("derby"))
     _quest("scout1", "easy", "scout", "Finish a scouting mission with /club scout", 1, _event("scout"))
     _quest("redcardplay1", "easy", "redcard", "Play a Red Card Run with /redcard run or /redcard run-extreme (a red card counts too)", 1, _event("redcard_play"))
     # The old cash-out quest: no longer handed out (replaced by the play quest), but kept so quests players already have still work.
@@ -3183,6 +3184,8 @@ def _build_quest_pool():
     _quest("blur5", "medium", "blur", "Win {target} rounds of /guesstheclubblur", 5, _event("catch", lambda e, q: bool(e.get("blur"))))
     _quest("redcardx1", "medium", "redcardx", "Cash out a Red Card Run with /redcard run-extreme", 1, _event("redcard", lambda e, q: e["extreme"]))
     _quest("qmwin3", "medium", "qmwinmany", "Win {target} quick matches (any mode, draws don't count)", 3, _event("quickmatch", lambda e, q: e["win"]))
+    _quest("derby_win3", "medium", "derby", "Win {target} Derby Clash games (any difficulty)", 3, _event("derby", lambda e, q: e["win"] and e["mode"] != "friend"))
+    _quest("derby_friend1", "medium", "derby", "Win 1 Derby Clash game against a friend with /derbyclash play", 1, _event("derby", lambda e, q: e["win"] and e["mode"] == "friend"))
     _quest("hardpuzzle1", "medium", "hardpuzzle", "Win a hard puzzle with /club puzzle-hard", 1, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
     _quest("buyticket5", "medium", "lottery", "Buy {target} lottery tickets", 5, _event("buy_ticket", lambda e, q: not e["gold"], amount=lambda e, q: e["n"]))
 
@@ -3226,6 +3229,7 @@ def _build_quest_pool():
     _quest("gkwin5", "hard", "keeperwin", "Win {target} games of /penalty goalkeeper", 5, _keeper_win)
     _quest("scout10", "hard", "scoutmany", "Finish {target} scouting missions (any mode)", 10, _event("scout"))
     _quest("qmwin10", "hard", "qmwinmany", "Win {target} quick matches (any mode, draws don't count)", 10, _event("quickmatch", lambda e, q: e["win"]))
+    _quest("derby_extreme1", "hard", "derby", "Win 1 Extreme Derby Clash game", 1, _event("derby", lambda e, q: e["win"] and e["mode"] == "extreme"))
     _quest("hardpuzzle5", "hard", "hardpuzzle", "Win {target} hard puzzles with /club puzzle-hard", 5, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
 
     # ---- quests that are only handed out as daily quests
@@ -3241,9 +3245,9 @@ _build_quest_pool()
 DAILY_POOL = {
     # easy
     "dclaim", "dclaimpack", "dcatch5", "hard3", "twin", "puzzle1", "winbot1", "freeplay5", "featured1", "spend250", "goals20",
-    "playbot5", "gkwin1", "gksaves2", "buyticket1", "new5", "speed5", "perfect_any", "modes3", "winlong1", "palette1",
+    "playbot5", "gkwin1", "gksaves2", "buyticket1", "new5", "speed5", "perfect_any", "modes3", "winlong1", "palette1", "derby_play1",
     # medium
-    "dcatch15", "endless5", "rankup_shiny", "hardpuzzle1", "directions", "speed4", "perfect_friend", "buyticket5", "winbot3",
+    "dcatch15", "derby_win3", "derby_friend1", "endless5", "rankup_shiny", "hardpuzzle1", "directions", "speed4", "perfect_friend", "buyticket5", "winbot3",
 }
 
 
@@ -8794,7 +8798,7 @@ class Scudettini(commands.GroupCog, name="earncoins"):
 # /club inventory, /club leaderboards and /club itemgive
 # ---------------------------------------------------------------------------
 
-GIVE_NOT_STORED = ("family_fragment", "xp_boost", "redcard_run", "redcard_extreme")  # shop items that are used the moment they're bought, so they never sit in an inventory
+GIVE_NOT_STORED = ("family_fragment", "xp_boost", "redcard_run", "redcard_extreme", "attack_box")  # (attack_box is the free first-time gift: /derbyclash grant box hands it out)  # shop items that are used the moment they're bought, so they never sit in an inventory
 GIVE_ITEMS = tuple(key for key, item in SHOP_ITEMS.items() if key not in GIVE_NOT_STORED and not item.get("instant"))[:25]
 # what /club itemgive can hand out: every shop item that is kept in the inventory (never clubs). A new shop item shows up here by itself;
 # only an item that is used straight away needs adding to GIVE_NOT_STORED. Discord allows 25 choices at most.
@@ -10049,7 +10053,7 @@ async def load_scout_rows() -> list[tuple[int, int, int, int]]:
 
 HELP_GROUPS = ("earncoins", CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash")  # command groups that belong to the package
 HELP_TOP = (GUESS_COMMAND, HARD_COMMAND, BLUR_COMMAND, PALETTE_COMMAND)  # single commands that belong to the package
-HELP_ADMIN = ("club resetprogress", "club itemgive", "auction channel", "derbyclash grant")  # only shown to admins
+HELP_ADMIN = ("club resetprogress", "club itemgive", "club spawnchannel", "auction channel", "derbyclash grant")  # only shown to admins
 HELP_CATEGORIES = (
     ("📚", "Your collection", ("club gallery", "club info", "club showcase", "club favourite", "club theme", "club frame", "club title", "club rankup", "club leaderboards", "club inventory", "club help")),
     ("🪙", "Economy", ("earncoins daily", "earncoins weekly", "club pack-daily", "club scout", "club shop", "club pass")),
@@ -10856,6 +10860,36 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         if added < amount:
             text += f"\n-# They can only hold {now_have} of these, so that's all they got."
         await interaction.response.send_message(text, allowed_mentions=discord.AllowedMentions(users=[user]))
+
+    @app_commands.command(name="spawnchannel", description="Admins: pick the channel where clubs spawn by themselves (no channel = off)")
+    @app_commands.describe(channel="The one channel for natural spawns. Leave empty to turn them off")
+    async def spawnchannel(self, interaction: discord.Interaction, channel: discord.TextChannel | None = None):
+        allowed = await is_admin(interaction)
+        if not allowed and interaction.guild is not None:
+            allowed = bool(getattr(interaction.user, "guild_permissions", None) and interaction.user.guild_permissions.manage_guild)
+        if not allowed:
+            await interaction.response.send_message("Only admins (Manage Server) can set the spawn channel.", ephemeral=True)
+            return
+        cog = interaction.client.get_cog("SpawnCog")
+        if cog is None:
+            await interaction.response.send_message("Natural spawns aren't loaded right now.", ephemeral=True)
+            return
+        if channel is None:
+            await cog.set_channel(None)
+            await interaction.response.send_message("✅ Natural club spawns are off.", ephemeral=True)
+            return
+        me = channel.guild.me if channel.guild is not None else None
+        if me is not None:
+            perms = channel.permissions_for(me)
+            missing = [name for name, ok in (("View Channel", perms.view_channel), ("Send Messages", perms.send_messages), ("Embed Links", perms.embed_links), ("Attach Files", perms.attach_files)) if not ok]
+            if missing:
+                await interaction.response.send_message(f"I need these permissions in {channel.mention} first: {', '.join(missing)}.", ephemeral=True)
+                return
+        await cog.set_channel(channel.id)
+        await interaction.response.send_message(
+            f"✅ A club will spawn in {channel.mention} every {load_sibling('spawn').SPAWN_MINUTES} minutes, as long as someone sent a message there in that time. The first one is due in {load_sibling('spawn').SPAWN_MINUTES} minutes.",
+            ephemeral=True,
+        )
 
     @app_commands.command(name="favourite")
     @app_commands.describe(slot="Which favourite slot to fill (1-3)", club="One of the clubs you have found")
@@ -14048,6 +14082,10 @@ async def setup(bot):
         await load_sibling("derby").setup(bot)
     except Exception:
         log.exception("Could not add the Derby Clash commands")
+    try:
+        await load_sibling("spawn").setup(bot)
+    except Exception:
+        log.exception("Could not add the natural club spawns")
 
 
 async def teardown(bot):
