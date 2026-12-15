@@ -197,7 +197,7 @@ DIRECTIONS = ("left", "middle", "right")
 # /penalty goalkeeper: you dive, the bot shoots. 6 zones (top row, then bottom row, each left to right).
 KEEPER_SHOTS = 5  # shots you face
 KEEPER_WIN_SAVES = 2  # saves needed to win
-KEEPER_SAVE_COINS = 5  # coins for every save (win or lose)
+KEEPER_SAVE_COINS = 10  # coins for every save (win or lose)
 KEEPER_PACK = 3  # clubs in the prize pack for a win
 KEEPER_CLEAN_PACK = 5  # clubs in the prize pack for a clean sheet (saving every shot)
 KEEPER_CLEAN_COINS = 250  # extra coins for a clean sheet
@@ -10510,7 +10510,10 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         copies = {"normal": normal, "shiny": shiny, "prismatic": prismatic, "cosmic": cosmic, "eclipse": eclipse}
         have = {tier: amount > 0 for tier, amount in copies.items()}
         icons = {"normal": "⚪", "shiny": "💎", "prismatic": "🌈", "cosmic": "🌌", "eclipse": "🌑"}
-        checklist = " ".join(f"{icons[tier]}{'✅' if have[tier] else '❌'}" for tier in ("normal", "shiny", "prismatic", "cosmic", "eclipse"))
+        checklist = " ".join(
+            f"{icons[tier]}{'✅' if have[tier] else '❌'}" + (f" (x{copies[tier]})" if copies[tier] >= 2 else "")  # the number of copies, from 2 up
+            for tier in ("normal", "shiny", "prismatic", "cosmic", "eclipse")
+        )
 
         top = best_tier(shiny, prismatic, cosmic, eclipse)
         found = await ClubOwnership.objects.filter(club=target).acount()
