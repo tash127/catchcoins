@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Auction, AuctionSettings, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, DerbyReward, DerbySettings, LeagueLogo, Manager, RedCardPrize, RedCardSettings, ShopItem, SpotlightClub
+from .models import Auction, AuctionSettings, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, DerbyReward, DerbySettings, LeagueLogo, Manager, RedCardPrize, RedCardSettings, ShopItem, SpawnSettings, SpotlightClub
 
 
 @admin.register(ClubFamily)
@@ -96,6 +96,17 @@ class AuctionSettingsAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return not AuctionSettings.objects.exists()  # one row only
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(SpawnSettings)
+class SpawnSettingsAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "channel_id", "next_due")
+
+    def has_add_permission(self, request):
+        return not SpawnSettings.objects.exists()  # one row only
 
     def has_delete_permission(self, request, obj=None):
         return False
