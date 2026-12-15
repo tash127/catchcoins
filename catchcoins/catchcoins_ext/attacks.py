@@ -183,7 +183,7 @@ ATTACK_LIST = (
     _a("hypnosis", "Hypnosis", "ultimate", "Their next attack hits them instead, and any heal or block it gives goes to you", hypno=True),
     _a("glove", "Dexter Glove", "ultimate", "Steal 50 HP from the active club and add it to yours, up to 50 above max", active=50, steal=50),
     _a("krnl", "Krnl Superuser", "ultimate", "30 to every club each turn for 2 turns, your clubs lose 5 each turn for 2 turns", drain=30, drain_turns=2, drain_all=True, self_drain=5, self_drain_turns=2),
-    _a("vsyk", "VS yk son", "ultimate", "100 to a random club of theirs", random_hit=100),
+    _a("vsyk", "Max Effort Sprint", "ultimate", "100 to a random club of theirs", random_hit=100),
     _a("goldcard", "Gold Card", "ultimate", "Their next turn is skipped so you attack again, and your cooldowns go down by 1", extra_turn=True, cd_minus=1),
     _a("lifeline", "Miracle Lifeline", "ultimate", "Bring back one fainted club with half its HP", revive=50),
     _a("glow", "Ayxanov Glow", "ultimate", "Heal all your clubs 30 HP, a club already at full HP gets +30 max HP (once)", glow=30),
