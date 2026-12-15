@@ -70,7 +70,7 @@ def blank_derby() -> dict:
     return {
         "squad": [None, None, None],
         "attacks": [],  # attacks owned besides the starters
-        "loadouts": {},  # club id (text) -> 5 slots
+        "loadouts": {},  # club id (text) -> 4 slots
         "mgr": {"shards": {}, "owned": [], "equipped": None},
         "stats": {"easy": 0, "medium": 0, "hard": 0, "extreme": 0, "friend": 0, "losses": 0},
         "last": {},  # mode (easy, medium, hard, extreme, friend) -> when the last match of that kind ended (ISO)
@@ -81,19 +81,20 @@ def blank_derby() -> dict:
 
 
 def normalise_slots(slots) -> list:
-    """A saved loadout as exactly 5 slots: unknown attacks dropped, an ultimate that sits in slots 1-4 moved to slot 5, slots 1-3 never empty."""
-    slots = [A.RENAMED.get(s, s) for s in list(slots)[: A.SLOTS]]
-    slots = [s if s in A.ATTACKS else None for s in slots]
-    slots += [None] * (A.SLOTS - len(slots))
+    """A saved loadout as exactly 4 slots: unknown attacks dropped, an ultimate found anywhere but slot 4 (older saves had a 5th slot)
+    moves to slot 4 if it is empty (a legendary already there stays), slots 1-3 never empty."""
+    saved = [A.RENAMED.get(s, s) for s in list(slots)]
+    saved = [s if s in A.ATTACKS else None for s in saved]
     last = A.ULTIMATE_SLOT
+    slots = (saved + [None] * A.SLOTS)[: A.SLOTS]
+    spare = [s for i, s in enumerate(saved) if s and A.ATTACKS[s].tier == "ultimate" and i != last]
     for i in range(last):
-        key = slots[i]
-        if key and A.ATTACKS[key].tier == "ultimate":
-            if slots[last] is None:
-                slots[last] = key
+        if slots[i] and A.ATTACKS[slots[i]].tier == "ultimate":
             slots[i] = None
-    if slots[last] and A.ATTACKS[slots[last]].tier != "ultimate":
+    if slots[last] and A.ATTACKS[slots[last]].tier not in ("legendary", "ultimate"):
         slots[last] = None
+    if slots[last] is None and spare:
+        slots[last] = spare[0]
     for i in range(3):
         if slots[i] is None:
             slots[i] = next((k for k in A.STARTERS if k not in slots), None)
@@ -792,7 +793,7 @@ class Match:
         lines = []
         for slot, key in enumerate(club.attacks):
             if key is None:
-                if slot == A.SLOTS - 2:
+                if slot == A.SLOTS - 1:
                     lines.append("🔒 Slot 4: empty")
                 continue
             a = A.ATTACKS[key]
@@ -1365,7 +1366,7 @@ def slot_text(slots: list) -> str:
     lines = []
     for i, key in enumerate(slots):
         if key is None:
-            lines.append(f"**{i + 1}.** 🔒 Empty" + (" (legendary only)" if i == 3 else " (ultimate only)" if i == A.ULTIMATE_SLOT else ""))
+            lines.append(f"**{i + 1}.** 🔒 Empty" + (" (legendary or ultimate only)" if i == A.ULTIMATE_SLOT else ""))
         else:
             a = A.ATTACKS[key]
             lines.append(f"**{i + 1}.** {a.dot} **{a.name}**: {a.info}")
@@ -1407,7 +1408,7 @@ def attack_list_messages(owned: set) -> list:
 
 
 # ---------------------------------------------------------------------------
-# /derbyclash setup (the 5 attacks of each club)
+# /derbyclash setup (the 4 attacks of each club)
 # ---------------------------------------------------------------------------
 
 
@@ -1419,7 +1420,7 @@ ATTACK_PAGES = (  # a slot's list shows one page at a time (a menu holds 25 opti
 
 
 class AttacksView(discord.ui.View):
-    """Pick a club, then pick its 5 attacks. Every change is saved at once. Slots 1-3 show their attacks a page at a time (common / rare / legendary)."""
+    """Pick a club, then pick its 4 attacks. Every change is saved at once. Slots 1-3 show their attacks a page at a time (common / rare / legendary)."""
 
     def __init__(self, user_id: int, derby: dict, owned: dict):
         super().__init__(timeout=600)
@@ -1435,35 +1436,19 @@ class AttacksView(discord.ui.View):
             button.callback = self.club_callback(i)
             self.club_buttons.append(button)
             self.add_item(button)
-        self.page = 1  # page 1: slots 1-3, page 2: slots 4-5
-        self.copy_button = discord.ui.Button(label="Copy to all 3", emoji="📋", style=discord.ButtonStyle.secondary, row=4)
+        self.copy_button = discord.ui.Button(label="Copy to all 3", emoji="📋", style=discord.ButtonStyle.secondary, row=0)
         self.copy_button.callback = self.copy_pressed
+        self.add_item(self.copy_button)
         self.version_button = discord.ui.Button(label="Version", emoji="🎨", style=discord.ButtonStyle.secondary, row=0)
         self.version_button.callback = self.version_pressed
         self.add_item(self.version_button)
-        self.page_button = discord.ui.Button(label="Slots 4-5", emoji="▶️", style=discord.ButtonStyle.secondary, row=0)
-        self.page_button.callback = self.page_pressed
-        self.add_item(self.page_button)
         self.slot_selects = []
         for slot in range(A.SLOTS):
-            select = discord.ui.Select(placeholder=f"Slot {slot + 1}", options=[discord.SelectOption(label="-", value="-")], row=slot + 1 if slot < 3 else slot - 2)
+            select = discord.ui.Select(placeholder=f"Slot {slot + 1}", options=[discord.SelectOption(label="-", value="-")], row=slot + 1)
             select.callback = self.slot_callback(slot)
             self.slot_selects.append(select)
-        self.sync()
-
-    def show_page(self):
-        """Page 1 shows slots 1-3, page 2 shows slots 4 and 5 (a message holds 5 rows)."""
-        for item in list(self.children):
-            if item in self.slot_selects or item is self.copy_button:
-                self.remove_item(item)
-        wanted = self.slot_selects[:3] if self.page == 1 else self.slot_selects[3:]
-        for select in wanted:
-            select.row = (wanted.index(select) + 1)
             self.add_item(select)
-        self.copy_button.row = 4 if self.page == 1 else 3
-        self.add_item(self.copy_button)
-        self.page_button.label = "Slots 4-5" if self.page == 1 else "Slots 1-3"
-        self.page_button.emoji = "▶️" if self.page == 1 else "◀️"
+        self.sync()
 
     @property
     def club_id(self) -> int:
@@ -1486,19 +1471,17 @@ class AttacksView(discord.ui.View):
         self.version_button.label = f"Version: {TIER_TEXT[current][2:].strip()}" + (" (best)" if auto else "")
         self.version_button.emoji = TIER_TEXT[current][0]
         self.version_button.disabled = len(tiers) < 2
-        self.show_page()
         ordered = [a for a in A.ATTACK_LIST if a.key in owned_attacks_now]
         for slot, select in enumerate(self.slot_selects):
-            if slot in (3, A.ULTIMATE_SLOT):  # slot 4 takes legendaries, slot 5 ultimates (there are fewer than 25 of each)
-                only = "legendary" if slot == 3 else "ultimate"
+            if slot == A.ULTIMATE_SLOT:  # slot 4 takes legendaries and ultimates (17 in all, fewer than 25)
                 options = [
                     discord.SelectOption(label=a.name, value=a.key, emoji=a.dot, description=a.info[:100], default=slots[slot] == a.key)
                     for a in ordered
-                    if a.tier == only
+                    if a.tier in ("legendary", "ultimate")
                 ]
-                options.append(discord.SelectOption(label="Empty (locked)", value="none", emoji="🔒", description=f"No {slot + 1}th attack", default=slots[slot] is None))
+                options.append(discord.SelectOption(label="Empty (locked)", value="none", emoji="🔒", description="No 4th attack", default=slots[slot] is None))
                 select.options = options[:25]
-                select.placeholder = f"Slot {slot + 1} ({only} only)" + ("" if options[:-1] else " - none owned yet")
+                select.placeholder = f"Slot {slot + 1} (legendary or ultimate only)"
                 continue
             pages = [p for p in ATTACK_PAGES if any(a.tier in p[3] for a in ordered)]
             current = A.ATTACKS[slots[slot]].tier if slots[slot] else "starter"
@@ -1527,7 +1510,7 @@ class AttacksView(discord.ui.View):
         embed = discord.Embed(title=f"Attacks: {row.club.name}", description=header + slot_text(slots), color=CORE.GOLD)
         legends = sum(1 for k in slots if k and A.ATTACKS[k].tier == "legendary")
         embed.set_footer(
-            text=f"Slots 1-3 are needed, slot 4 is legendary only, slot 5 is ultimate only (1 per club). Max {A.MAX_LEGENDARY} legendaries and at least 1 starter or common attack per club. "
+            text=f"Slots 1-3 are needed, slot 4 is legendary or ultimate only (1 ultimate per club). Max {A.MAX_LEGENDARY} legendaries and at least 1 starter or common attack per club. "
             f"Saved automatically. ({legends}/{A.MAX_LEGENDARY} legendary)"
         )
         return embed
@@ -1592,11 +1575,6 @@ class AttacksView(discord.ui.View):
             await interaction.response.edit_message(embed=self.make_embed(), view=self)
 
         return callback
-
-    async def page_pressed(self, interaction: discord.Interaction):
-        self.page = 2 if self.page == 1 else 1
-        self.sync()
-        await interaction.response.edit_message(embed=self.make_embed(), view=self)
 
     async def version_pressed(self, interaction: discord.Interaction):
         """Cycle through the versions of this club you own: your best (automatic), then each one you hold."""
@@ -2320,7 +2298,7 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
         for rest in groups[1:]:
             await interaction.followup.send(embeds=rest)
 
-    @app_commands.command(name="setup", description="Choose the 5 attacks of each club in your squad")
+    @app_commands.command(name="setup", description="Choose the 4 attacks of each club in your squad")
     async def setup_attacks(self, interaction: discord.Interaction):
         if await busy(interaction):
             return
