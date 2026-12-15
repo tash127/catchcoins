@@ -470,6 +470,34 @@ class AuctionSettings(models.Model):
         return "Auction settings"
 
 
+class SpawnSettings(models.Model):
+    """The settings of the natural club spawns (/club spawnchannel). There is only one row."""
+
+    channel_id = models.BigIntegerField(
+        null=True,
+        blank=True,
+        help_text="The one channel where a club spawns by itself every 30 minutes (only if someone sent a message there in that time). "
+        "Set it in Discord with /club spawnchannel (run it with no channel to turn spawns off), or type the channel's ID here.",
+    )
+    next_due = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the next spawn is due. The bot fills this in by itself.",
+    )
+    message_id = models.BigIntegerField(
+        null=True,
+        blank=True,
+        help_text="The last spawn message, so it can be closed if the bot restarts. The bot fills this in by itself.",
+    )
+
+    class Meta:
+        verbose_name = "spawn settings"
+        verbose_name_plural = "spawn settings"
+
+    def __str__(self):
+        return "Natural spawn settings"
+
+
 class Auction(models.Model):
     ACTIVE = "active"
     SOLD = "sold"
@@ -674,6 +702,7 @@ class RedCardPrize(models.Model):
 
 DERBY_OUTCOMES = [
     ("easy", "Win against the Easy bot"),
+    ("medium", "Win against the Medium bot"),
     ("hard", "Win against the Hard bot"),
     ("extreme", "Win against the Extreme bot"),
     ("friend_win", "Win against a friend"),
