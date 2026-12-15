@@ -28,9 +28,9 @@ log = logging.getLogger("catchcoins")
 GROUP = "derbyclash"
 DERBY_KEY = "catchcoins_derby"
 BOT_ID_BASE = 0  # id of the plain manager that exists when no starter manager is set
-DIFFICULTIES = ("easy", "hard", "extreme")
-DIFF_NAME = {"easy": "Easy", "hard": "Hard", "extreme": "Extreme"}
-DIFF_EMOJI = {"easy": "🟢", "hard": "🟠", "extreme": "🔴"}
+DIFFICULTIES = ("easy", "medium", "hard", "extreme")
+DIFF_NAME = {"easy": "Easy", "medium": "Medium", "hard": "Hard", "extreme": "Extreme"}
+DIFF_EMOJI = {"easy": "🟢", "medium": "🟡", "hard": "🟠", "extreme": "🔴"}
 CHEST_PRICE = 2000
 SHARD_BOX_PRICE = 2000
 DERBY_ITEMS = ("attack_box", "attack_chest", "shard_box")  # stored items this file opens
@@ -46,13 +46,14 @@ LOG_LINES = 3
 
 DEFAULT_REWARDS = {  # used when the admin panel has no rows (coins, [(item, amount)])
     "easy": (250, [("club_pack", 1), ("lottery_ticket", 1)]),
-    "hard": (500, [("club_pack", 2), ("gold_ticket", 1)]),
-    "extreme": (1000, [("club_pack", 5), ("shiny_pack", 1)]),
+    "medium": (300, [("club_pack", 1), ("gold_ticket", 1)]),
+    "hard": (500, [("club_pack", 3), ("gold_ticket", 1), ("legacy_pack", 1)]),
+    "extreme": (1250, [("club_pack", 3), ("shiny_pack", 1), ("gold_ticket", 1)]),
     "friend_win": (750, [("gold_ticket", 2), ("legacy_pack", 1)]),
     "loss": (100, [("lottery_ticket", 1)]),
 }
 
-COOLDOWN_MODES = ("easy", "hard", "extreme", "friend")  # each one has its own cooldown
+COOLDOWN_MODES = ("easy", "medium", "hard", "extreme", "friend")  # each one has its own cooldown
 TIER_ORDER = ("normal", "shiny", "prismatic", "cosmic", "eclipse")
 TIER_TEXT = {"normal": "⚪ Normal", "shiny": "💎 Shiny", "prismatic": "🌈 Prismatic", "cosmic": "🌌 Cosmic", "eclipse": "🌑 Eclipse"}
 
@@ -69,14 +70,34 @@ def blank_derby() -> dict:
     return {
         "squad": [None, None, None],
         "attacks": [],  # attacks owned besides the starters
-        "loadouts": {},  # club id (text) -> 4 slots
+        "loadouts": {},  # club id (text) -> 5 slots
         "mgr": {"shards": {}, "owned": [], "equipped": None},
-        "stats": {"easy": 0, "hard": 0, "extreme": 0, "friend": 0, "losses": 0},
-        "last": {},  # mode (easy, hard, extreme, friend) -> when the last match of that kind ended (ISO)
+        "stats": {"easy": 0, "medium": 0, "hard": 0, "extreme": 0, "friend": 0, "losses": 0},
+        "last": {},  # mode (easy, medium, hard, extreme, friend) -> when the last match of that kind ended (ISO)
         "versions": {},  # club id (text) -> the version (tier) to use in matches; missing = your best
         "box_given": False,
         "box_opened": False,
     }
+
+
+def normalise_slots(slots) -> list:
+    """A saved loadout as exactly 5 slots: unknown attacks dropped, an ultimate that sits in slots 1-4 moved to slot 5, slots 1-3 never empty."""
+    slots = [A.RENAMED.get(s, s) for s in list(slots)[: A.SLOTS]]
+    slots = [s if s in A.ATTACKS else None for s in slots]
+    slots += [None] * (A.SLOTS - len(slots))
+    last = A.ULTIMATE_SLOT
+    for i in range(last):
+        key = slots[i]
+        if key and A.ATTACKS[key].tier == "ultimate":
+            if slots[last] is None:
+                slots[last] = key
+            slots[i] = None
+    if slots[last] and A.ATTACKS[slots[last]].tier != "ultimate":
+        slots[last] = None
+    for i in range(3):
+        if slots[i] is None:
+            slots[i] = next((k for k in A.STARTERS if k not in slots), None)
+    return slots
 
 
 def get_derby(extra_data) -> dict:
@@ -97,9 +118,7 @@ def get_derby(extra_data) -> dict:
     if isinstance(loadouts, dict):
         for key, slots in loadouts.items():
             if isinstance(slots, list):
-                slots = [A.RENAMED.get(s, s) for s in slots[:4]]
-                slots = [s if s in A.ATTACKS else None for s in slots]
-                data["loadouts"][str(key)] = slots + [None] * (4 - len(slots))
+                data["loadouts"][str(key)] = normalise_slots(slots)
     mgr = raw.get("mgr")
     if isinstance(mgr, dict):
         shards = mgr.get("shards")
@@ -482,9 +501,13 @@ async def make_bot_side(difficulty: str, rng=None):
     plan: list = []  # (club, tier)
     if difficulty == "easy":
         plan = [(c, "normal") for c in choose_clubs(normal, 3, [], rng)]
-    elif difficulty == "hard":  # 1 normal club and 2 shiny clubs
+    elif difficulty == "medium":  # 2 normal clubs and 1 shiny club
         base = choose_clubs(normal, 3, [], rng)
-        plan = [(c, "normal") for c in base[:1]] + [(c, "shiny") for c in base[1:3]]
+        plan = [(c, "normal") for c in base[:2]] + [(c, "shiny") for c in base[2:3]]
+    elif difficulty == "hard":  # 2 shiny clubs and 1 legacy club (its normal version)
+        old = choose_clubs(legacy, 1, [], rng) if legacy else []
+        rest = choose_clubs(normal, 3 - len(old), old, rng)
+        plan = [(c, "shiny") for c in rest[:2]] + [(c, "normal") for c in old] + [(c, "normal") for c in rest[2:]]
     else:  # 1 prismatic club, 1 shiny club and 1 club that is shiny and legacy
         legends = choose_clubs(legacy, 1, [], rng) if legacy else []
         rest = choose_clubs(normal, 3 - len(legends), legends, rng)
@@ -769,13 +792,16 @@ class Match:
         lines = []
         for slot, key in enumerate(club.attacks):
             if key is None:
-                if slot == A.SLOTS - 1:
+                if slot == A.SLOTS - 2:
                     lines.append("🔒 Slot 4: empty")
                 continue
             a = A.ATTACKS[key]
             wait = club.cd.get(key, 0)
+            why = self.battle.blocked_reason(side_index, slot) if wait <= 0 else ""
             if wait > 0:
                 lines.append(f"{a.dot} *{a.name}: {a.info}* · ready in {turn_word(wait)}")
+            elif why:
+                lines.append(f"{a.dot} *{a.name}: {a.info}* · {why}")
             else:
                 lines.append(f"{a.dot} **{a.name}**: {a.info}")
         return "\n".join(lines)
@@ -868,7 +894,8 @@ class Match:
         if side.missed >= MISSED_LIMIT:
             self.log.extend(b.resign(index, "timeout"))
         elif picking:
-            self.log.extend(b.pick(index, random.choice(side.alive_clubs())))
+            choices = [i for i in side.alive_clubs() if not (side.swapping and i == side.active)] or side.alive_clubs()
+            self.log.extend(b.pick(index, random.choice(choices)))
             self.log.append(f"⏱️ {side.name} ran out of time, so a club was sent in.")
         else:
             self.log.extend(b.skip())
@@ -922,13 +949,38 @@ class Match:
                 return
             club = b.active_club(side)
             key = club.attacks[slot] if 0 <= slot < len(club.attacks) else None
-            if key is None or club.cd.get(key, 0) > 0:
-                await interaction.response.send_message("That attack isn't ready yet.", ephemeral=True)
+            if key is None or not b.usable(side, slot):
+                reason = b.blocked_reason(side, slot) if key is not None and club.cd.get(key, 0) <= 0 else ""
+                await interaction.response.send_message(f"{reason}." if reason else "That attack isn't ready yet.", ephemeral=True)
+                return
+            if A.ATTACKS[key].double:  # Ambidexterity: pick the two attacks first
+                view = ComboView(self, side, slot)
+                await interaction.response.send_message(embed=view.make_embed(), view=view, ephemeral=True)
                 return
             await interaction.response.defer()
             self.cancel_timer()
             b.sides[side].missed = 0
             self.log.extend(b.act(slot))
+            self.turn_started = False
+            await self.advance()
+
+    async def on_combo(self, interaction: discord.Interaction, slot: int, combo: tuple):
+        """Ambidexterity with its two chosen attacks."""
+        async with self.lock:
+            b = self.battle
+            side = self.side_of(interaction.user.id)
+            if self.done or side is None or b.need_pick or b.turn != side:
+                await interaction.response.edit_message(content="It isn't your turn any more.", embed=None, view=None)
+                return
+            try:
+                events = b.act(slot, combo=combo)
+            except ValueError as error:
+                await interaction.response.edit_message(content=f"{error}", embed=None, view=None)
+                return
+            await interaction.response.edit_message(content="Both attacks are on their way!", embed=None, view=None)
+            self.cancel_timer()
+            b.sides[side].missed = 0
+            self.log.extend(events)
             self.turn_started = False
             await self.advance()
 
@@ -1011,6 +1063,11 @@ class Match:
             except Exception:
                 log.exception("Could not save a Derby Clash result")
             await pay_reward(side.user_id, coins, items)
+            if outcome:  # the quests: Derby Clash games that paid (or were lost without leaving) count
+                try:
+                    await CORE.fire_quest(side.user_id, {"kind": "derby", "mode": ("friend" if self.kind == "friend" else self.difficulty), "win": won}, channel=self.channel)
+                except Exception:
+                    log.exception("Could not tell the quests about a Derby Clash game")
             who = f"**{side.name}**"
             if won:
                 lines.append(f"🏆 {who} won: {reward_text(coins, items)}" if outcome else f"🏆 {who} won.")
@@ -1047,6 +1104,51 @@ class Match:
             log.exception("Could not show the end of a Derby Clash match")
 
 
+class ComboView(discord.ui.View):
+    """Ambidexterity: choose the two attacks to use together (the first any non-ultimate, the second rare or lower)."""
+
+    def __init__(self, match: Match, side: int, slot: int):
+        super().__init__(timeout=60)
+        self.match, self.side, self.slot = match, side, slot
+        self.first: int | None = None
+        firsts = [s for s in match.battle.combo_firsts(side, slot) if match.battle.combo_seconds(side, slot, s)]
+        self.first_select = discord.ui.Select(placeholder="First attack", options=self.options(firsts), row=0)
+        self.first_select.callback = self.first_picked
+        self.add_item(self.first_select)
+        self.second_select = None
+
+    def options(self, slots: list) -> list:
+        club = self.match.battle.active_club(self.side)
+        out = []
+        for s in slots:
+            a = A.ATTACKS[club.attacks[s]]
+            out.append(discord.SelectOption(label=a.name, value=str(s), emoji=a.dot, description=a.info[:100], default=(s == self.first and self.second_select is None)))
+        return out[:25]
+
+    def make_embed(self) -> discord.Embed:
+        text = "Pick two attacks to use together. The second one can be rare or lower. Both go on cooldown."
+        if self.first is not None:
+            club = self.match.battle.active_club(self.side)
+            text = f"First: **{A.ATTACKS[club.attacks[self.first]].name}**. Now pick the second attack."
+        return discord.Embed(title="Ambidexterity", description=text, color=CORE.GOLD)
+
+    async def first_picked(self, interaction: discord.Interaction):
+        self.first = int(self.first_select.values[0])
+        seconds = self.match.battle.combo_seconds(self.side, self.slot, self.first)
+        for option in self.first_select.options:
+            option.default = option.value == str(self.first)
+        if self.second_select is not None:
+            self.remove_item(self.second_select)
+        self.second_select = discord.ui.Select(placeholder="Second attack (rare or lower)", options=self.options(seconds), row=1)
+        self.second_select.callback = self.second_picked
+        self.add_item(self.second_select)
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+    async def second_picked(self, interaction: discord.Interaction):
+        self.stop()
+        await self.match.on_combo(interaction, self.slot, (self.first, int(self.second_select.values[0])))
+
+
 class MatchView(discord.ui.View):
     """The buttons under the match message: the attacks (or the clubs to pick from) and Resign."""
 
@@ -1060,7 +1162,7 @@ class MatchView(discord.ui.View):
                 button = discord.ui.Button(
                     label=f"{club.name} ({club.hp} HP)"[:80],
                     style=discord.ButtonStyle.primary,
-                    disabled=not club.alive,
+                    disabled=not club.alive or (side.swapping and i == side.active),
                     row=0,
                 )
                 button.callback = self.pick_callback(i)
@@ -1073,13 +1175,13 @@ class MatchView(discord.ui.View):
                 if key is None:
                     continue
                 a = A.ATTACKS[key]
-                ready = human_turn and club.cd.get(key, 0) <= 0
+                ready = human_turn and b.usable(index, slot)
                 button = discord.ui.Button(
                     label=a.name,
                     emoji=a.dot,
                     style=discord.ButtonStyle.success if ready else discord.ButtonStyle.secondary,
                     disabled=not ready,
-                    row=0 if slot < 2 else 1,
+                    row=0 if slot < 3 else 1,
                 )
                 button.callback = self.attack_callback(slot)
                 self.add_item(button)
@@ -1263,7 +1365,7 @@ def slot_text(slots: list) -> str:
     lines = []
     for i, key in enumerate(slots):
         if key is None:
-            lines.append(f"**{i + 1}.** 🔒 Empty" + (" (legendary only)" if i == A.SLOTS - 1 else ""))
+            lines.append(f"**{i + 1}.** 🔒 Empty" + (" (legendary only)" if i == 3 else " (ultimate only)" if i == A.ULTIMATE_SLOT else ""))
         else:
             a = A.ATTACKS[key]
             lines.append(f"**{i + 1}.** {a.dot} **{a.name}**: {a.info}")
@@ -1291,7 +1393,7 @@ def attack_list_messages(owned: set) -> list:
                 color=discord.Color.from_rgb(*A.TIER_RGB[tier]),
             )
         )
-    embeds[-1].set_footer(text=f"✅ = you own it. Rare attacks can be used every {A.TIER_COOLDOWN['rare']} turns, legendaries every {A.TIER_COOLDOWN['legendary']}. Pick yours with /{GROUP} setup.")
+    embeds[-1].set_footer(text=f"✅ = you own it. Rare attacks can be used every {A.TIER_COOLDOWN['rare']} turns, legendaries every {A.TIER_COOLDOWN['legendary']}, ultimates every {A.TIER_COOLDOWN['ultimate']}. Pick yours with /{GROUP} setup.")
     messages: list = [[]]
     size = 0
     for embed in embeds:
@@ -1305,7 +1407,7 @@ def attack_list_messages(owned: set) -> list:
 
 
 # ---------------------------------------------------------------------------
-# /derbyclash setup (the 4 attacks of each club)
+# /derbyclash setup (the 5 attacks of each club)
 # ---------------------------------------------------------------------------
 
 
@@ -1317,7 +1419,7 @@ ATTACK_PAGES = (  # a slot's list shows one page at a time (a menu holds 25 opti
 
 
 class AttacksView(discord.ui.View):
-    """Pick a club, then pick its 4 attacks. Every change is saved at once. Slots 1-3 show their attacks a page at a time (common / rare / legendary)."""
+    """Pick a club, then pick its 5 attacks. Every change is saved at once. Slots 1-3 show their attacks a page at a time (common / rare / legendary)."""
 
     def __init__(self, user_id: int, derby: dict, owned: dict):
         super().__init__(timeout=600)
@@ -1333,19 +1435,35 @@ class AttacksView(discord.ui.View):
             button.callback = self.club_callback(i)
             self.club_buttons.append(button)
             self.add_item(button)
-        self.copy_button = discord.ui.Button(label="Copy to all 3", emoji="📋", style=discord.ButtonStyle.secondary, row=0)
+        self.page = 1  # page 1: slots 1-3, page 2: slots 4-5
+        self.copy_button = discord.ui.Button(label="Copy to all 3", emoji="📋", style=discord.ButtonStyle.secondary, row=4)
         self.copy_button.callback = self.copy_pressed
-        self.add_item(self.copy_button)
         self.version_button = discord.ui.Button(label="Version", emoji="🎨", style=discord.ButtonStyle.secondary, row=0)
         self.version_button.callback = self.version_pressed
         self.add_item(self.version_button)
+        self.page_button = discord.ui.Button(label="Slots 4-5", emoji="▶️", style=discord.ButtonStyle.secondary, row=0)
+        self.page_button.callback = self.page_pressed
+        self.add_item(self.page_button)
         self.slot_selects = []
         for slot in range(A.SLOTS):
-            select = discord.ui.Select(placeholder=f"Slot {slot + 1}", options=[discord.SelectOption(label="-", value="-")], row=slot + 1)
+            select = discord.ui.Select(placeholder=f"Slot {slot + 1}", options=[discord.SelectOption(label="-", value="-")], row=slot + 1 if slot < 3 else slot - 2)
             select.callback = self.slot_callback(slot)
             self.slot_selects.append(select)
-            self.add_item(select)
         self.sync()
+
+    def show_page(self):
+        """Page 1 shows slots 1-3, page 2 shows slots 4 and 5 (a message holds 5 rows)."""
+        for item in list(self.children):
+            if item in self.slot_selects or item is self.copy_button:
+                self.remove_item(item)
+        wanted = self.slot_selects[:3] if self.page == 1 else self.slot_selects[3:]
+        for select in wanted:
+            select.row = (wanted.index(select) + 1)
+            self.add_item(select)
+        self.copy_button.row = 4 if self.page == 1 else 3
+        self.add_item(self.copy_button)
+        self.page_button.label = "Slots 4-5" if self.page == 1 else "Slots 1-3"
+        self.page_button.emoji = "▶️" if self.page == 1 else "◀️"
 
     @property
     def club_id(self) -> int:
@@ -1368,17 +1486,19 @@ class AttacksView(discord.ui.View):
         self.version_button.label = f"Version: {TIER_TEXT[current][2:].strip()}" + (" (best)" if auto else "")
         self.version_button.emoji = TIER_TEXT[current][0]
         self.version_button.disabled = len(tiers) < 2
+        self.show_page()
         ordered = [a for a in A.ATTACK_LIST if a.key in owned_attacks_now]
         for slot, select in enumerate(self.slot_selects):
-            if slot == A.SLOTS - 1:  # slot 4 only takes legendaries (there are fewer than 25)
+            if slot in (3, A.ULTIMATE_SLOT):  # slot 4 takes legendaries, slot 5 ultimates (there are fewer than 25 of each)
+                only = "legendary" if slot == 3 else "ultimate"
                 options = [
                     discord.SelectOption(label=a.name, value=a.key, emoji=a.dot, description=a.info[:100], default=slots[slot] == a.key)
                     for a in ordered
-                    if a.tier == "legendary"
+                    if a.tier == only
                 ]
-                options.append(discord.SelectOption(label="Empty (locked)", value="none", emoji="🔒", description="No 4th attack", default=slots[slot] is None))
+                options.append(discord.SelectOption(label="Empty (locked)", value="none", emoji="🔒", description=f"No {slot + 1}th attack", default=slots[slot] is None))
                 select.options = options[:25]
-                select.placeholder = f"Slot {slot + 1} (legendary only)"
+                select.placeholder = f"Slot {slot + 1} ({only} only)" + ("" if options[:-1] else " - none owned yet")
                 continue
             pages = [p for p in ATTACK_PAGES if any(a.tier in p[3] for a in ordered)]
             current = A.ATTACKS[slots[slot]].tier if slots[slot] else "starter"
@@ -1407,7 +1527,7 @@ class AttacksView(discord.ui.View):
         embed = discord.Embed(title=f"Attacks: {row.club.name}", description=header + slot_text(slots), color=CORE.GOLD)
         legends = sum(1 for k in slots if k and A.ATTACKS[k].tier == "legendary")
         embed.set_footer(
-            text=f"Slots 1-3 are needed, slot 4 is legendary only. Max {A.MAX_LEGENDARY} legendaries and at least 1 starter or common attack per club. "
+            text=f"Slots 1-3 are needed, slot 4 is legendary only, slot 5 is ultimate only (1 per club). Max {A.MAX_LEGENDARY} legendaries and at least 1 starter or common attack per club. "
             f"Saved automatically. ({legends}/{A.MAX_LEGENDARY} legendary)"
         )
         return embed
@@ -1472,6 +1592,11 @@ class AttacksView(discord.ui.View):
             await interaction.response.edit_message(embed=self.make_embed(), view=self)
 
         return callback
+
+    async def page_pressed(self, interaction: discord.Interaction):
+        self.page = 2 if self.page == 1 else 1
+        self.sync()
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
 
     async def version_pressed(self, interaction: discord.Interaction):
         """Cycle through the versions of this club you own: your best (automatic), then each one you hold."""
@@ -1804,7 +1929,7 @@ async def play_check(user_id: int, minutes: int, name: str = "You", mode: str | 
         return (problem if name == "You" else f"{name} hasn't set up their squad yet."), derby, owned
     until = cooldown_left(derby, minutes, mode) if mode else None
     if until is not None:
-        what = {"friend": "a friend match", "easy": "an Easy match", "hard": "a Hard match", "extreme": "an Extreme match"}[mode]
+        what = {"friend": "a friend match", "easy": "an Easy match", "medium": "a Medium match", "hard": "a Hard match", "extreme": "an Extreme match"}[mode]
         return f"{name} can play {what} again <t:{int(until.timestamp())}:R>.", derby, owned
     return None, derby, owned
 
@@ -1856,7 +1981,8 @@ class DifficultyView(discord.ui.View):
         coach = equipped_coach(self.derby, self.coaches)
         lines = [
             f"{DIFF_EMOJI['easy']} **Easy**: 3 normal clubs, simple attacks. Win: {reward_text(*self.rewards['easy'])}",
-            f"{DIFF_EMOJI['hard']} **Hard**: 1 normal club and 2 shiny clubs, rare and legendary attacks. Win: {reward_text(*self.rewards['hard'])}",
+            f"{DIFF_EMOJI['medium']} **Medium**: 2 normal clubs and 1 shiny club, common and rare attacks. Win: {reward_text(*self.rewards['medium'])}",
+            f"{DIFF_EMOJI['hard']} **Hard**: 2 shiny clubs and 1 legacy club, rare and legendary attacks. Win: {reward_text(*self.rewards['hard'])}",
             f"{DIFF_EMOJI['extreme']} **Extreme**: 1 prismatic, 1 shiny and 1 shiny legacy club, 2 legendary attacks each. Win: {reward_text(*self.rewards['extreme'])}",
             "",
             *self.cooldown_lines(),
@@ -2194,7 +2320,7 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
         for rest in groups[1:]:
             await interaction.followup.send(embeds=rest)
 
-    @app_commands.command(name="setup", description="Choose the 4 attacks of each club in your squad")
+    @app_commands.command(name="setup", description="Choose the 5 attacks of each club in your squad")
     async def setup_attacks(self, interaction: discord.Interaction):
         if await busy(interaction):
             return
@@ -2361,7 +2487,7 @@ class BoardView(discord.ui.View):
         self.rows = []
         async for discord_id, extra in Player.objects.filter(extra_data__has_key=DERBY_KEY).values_list("discord_id", "extra_data"):
             stats = get_derby(extra)["stats"]
-            self.rows.append((discord_id, stats["easy"] + stats["hard"] + stats["extreme"], stats["friend"]))
+            self.rows.append((discord_id, stats["easy"] + stats["medium"] + stats["hard"] + stats["extreme"], stats["friend"]))
 
     def make_embed(self) -> discord.Embed:
         if self.page == "bot":
