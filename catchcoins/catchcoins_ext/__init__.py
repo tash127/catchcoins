@@ -26,7 +26,7 @@ from django.utils import timezone
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from bd_models.models import BallInstance, Player
-from catchcoins.models import Auction, AuctionSettings, Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, RedCardPrize, RedCardSettings, ShopItem, SpotlightClub
+from catchcoins.models import Auction, AuctionSettings, Bounty, Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, RedCardPrize, RedCardSettings, ShopItem, SpotlightClub
 from settings.models import settings
 
 CATCH_REWARD = 5  # coins for catching a ball
@@ -189,6 +189,7 @@ PASS_XP = {"normal": 1, "legacy": 2, "shiny": 2, "prismatic": 3, "cosmic": 3, "e
 FRAME_PUZZLE_WINS = 25  # puzzles (normal or hard) you must win to unlock the Puzzle master frame
 FRAME_SCOUTS = 50  # scouting missions (any mode, failed ones too) that unlock the Cloud Nine frame
 FRAME_GLOVES_SAVES = 100  # saves in /penalty goalkeeper that unlock the Golden gloves frame
+FRAME_ODYSSEYS = 5  # Derby Clash Odysseys finished that unlock the Tidebound frame
 STATS_KEY = "catchcoins_penalty_stats"  # wins and games for /penalty bot and /penalty friend
 PENALTY_PICK_TIME = 20  # seconds each player has to pick a direction in /penalty friend
 PENALTY_IDLE_TIME = 60  # seconds before a solo shootout is abandoned
@@ -369,6 +370,7 @@ FRAMES = {
     "stainedglass": "Stained glass",
     "goldengloves": "Golden gloves",
     "cloud": "Cloud Nine",
+    "tidebound": "Tidebound",
     "aurora": "Aurora",
     "lava": "Lava",
     "artdeco": "Art deco",
@@ -404,7 +406,8 @@ DAILY_PACK_KEY = "catchcoins_daily_pack"
 DAILY_PACK_COOLDOWN = timedelta(hours=24)
 DAILY_PACK_SIZE = 3  # clubs in /club pack-daily
 SHOP_BULK = (1, 5, 10)  # the "Buy x1 / x5 / x10" buttons in /club shop
-PENALTY_PASS_PRICE = 5000  # price of the Penalty pass in /club shop (bought once, kept for good)
+DERBY_SHOP_BULK = (1, 2, 3)  # the "Buy x1 / x2 / x3" buttons in /derbyclash shop (the items there cost more)
+PENALTY_PASS_PRICE = 10000  # price of the Penalty pass in /club shop (bought once, kept for good)
 
 PUZZLE_KEY = "catchcoins_puzzle"
 PUZZLE_COOLDOWN = timedelta(minutes=30)  # a new /club puzzle every 30 minutes, counted from when you first open it
@@ -555,6 +558,35 @@ SHOP_ITEMS = {
         "price": 2000,
         "info": "1 random Derby Clash attack you don't own yet. Open it from /club inventory",
         "derby_cap": True,
+        "shop": "derby",
+        "group": "ATTACKS",
+    },
+    "attack_chest_plus": {
+        "name": "Attack chest plus",
+        "emoji": "🗡️",
+        "price": 5000,
+        "info": "1 attack you don't own: 65% rare, 30% legendary, 5% ultimate. Open it from /club inventory",
+        "derby_cap": True,
+        "shop": "derby",
+        "group": "ATTACKS",
+    },
+    "attack_token": {
+        "name": "Attack token",
+        "emoji": "💥",
+        "price": 5000,
+        "info": "Pick an attack you own: +10 to the active club, +5 to each bench club (max 2 bought)",
+        "buy_limit": 2,
+        "shop": "derby",
+        "group": "ATTACKS",
+    },
+    "hp_token": {
+        "name": "HP token",
+        "emoji": "💪",
+        "price": 5000,
+        "info": "+25 HP for good on one copy of a club, in one version (max 2 bought)",
+        "buy_limit": 2,
+        "shop": "derby",
+        "group": "CLUB UPGRADES",
     },
     "shard_box": {
         "name": "Manager shard box",
@@ -562,6 +594,36 @@ SHOP_ITEMS = {
         "price": 1500,
         "info": "1 random shard for a manager you haven't unlocked. Open it from /club inventory",
         "derby_cap": True,
+        "shop": "derby",
+        "group": "MANAGERS",
+    },
+    "odyssey_charm": {
+        "name": "Odyssey charm",
+        "emoji": "🔮",
+        "price": 5000,
+        "info": "A random charm for /derbyclash odyssey, once per run. A charm you have pays back 1000",
+        "derby_cap": True,
+        "shop": "derby",
+        "group": "ODYSSEY",
+    },
+    "charm_slot": {
+        "name": "Extra charm slot",
+        "emoji": "🧿",
+        "price": 7500,
+        "info": "Use it to equip 2 Odyssey charms instead of 1 (you can only have one)",
+        "hold_max": 1,
+        "derby_once": True,
+        "shop": "derby",
+        "group": "ODYSSEY",
+    },
+    "arena_skin": {
+        "name": "Arena skin",
+        "emoji": "🏟️",
+        "price": 1500,
+        "info": "A random arena skin you don't own yet, for your matches. Pick it with /derbyclash arena",
+        "derby_cap": True,
+        "shop": "derby",
+        "group": "COSMETICS",
     },
     "attack_box": {
         "name": "Attack box",
@@ -614,7 +676,7 @@ SHOP_ITEMS = {
     },
 }
 
-SPOTLIGHT_MAX = min(SPOTLIGHT_MAX, 25 - len([item for item in SHOP_ITEMS.values() if not item.get("noshop")]))  # the shop menu holds 25 choices; every other item takes one
+SPOTLIGHT_MAX = min(SPOTLIGHT_MAX, 25 - len([item for item in SHOP_ITEMS.values() if not item.get("noshop") and item.get("shop", "club") == "club"]))  # the shop menu holds 25 choices; every other item takes one
 
 CLUB_GROUP = "club"  # the /club command group
 QUESTS_GROUP = "quests"  # the /quests command group (weekly and daily quests)
@@ -1998,6 +2060,50 @@ def frame_ring(canvas, box, grow: int, width: int, fill, radius: int, blur: floa
     canvas.paste(source, (0, 0), mask)
 
 
+_SEIGAIHA: dict = {}
+
+
+def seigaiha_pattern(size) -> Image.Image:
+    """The classic wave-scale pattern (kept for the next time: it only depends on the size)."""
+    if size in _SEIGAIHA:
+        return _SEIGAIHA[size]
+    width, height = size
+    pattern = Image.new("RGB", size, (8, 34, 86))
+    pd = ImageDraw.Draw(pattern)
+    radius = 21
+    palette = [(10, 52, 128), (24, 110, 190), (80, 190, 228), (206, 244, 252)]
+    rows = int(height / (radius * 0.55)) + 3
+    for row in range(rows - 1, -1, -1):
+        cy = row * radius * 0.55
+        off = radius if row % 2 else 0
+        for col in range(-1, int(width / (radius * 2)) + 3):
+            cx = col * radius * 2 + off
+            for i, rr in enumerate((radius, radius * 0.74, radius * 0.48, radius * 0.22)):
+                pd.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=palette[i % 4] if i else (6, 30, 78), outline=(5, 22, 60))
+            for i, rr in enumerate((radius * 0.74, radius * 0.48, radius * 0.22)):
+                pd.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=palette[(i + 1) % 4], outline=(5, 22, 60))
+    if len(_SEIGAIHA) > 6:
+        _SEIGAIHA.clear()
+    _SEIGAIHA[size] = pattern
+    return pattern
+
+
+def draw_tidebound(canvas, box, radius: int):
+    """The Tidebound frame (Derby Clash Odysseys): a band of wave scales with gold pearls in the corners and white pearls on top."""
+    x0, y0, x1, y1 = box
+    frame_ring(canvas, box, 24, 40, (60, 190, 235), radius, blur=12)
+    frame_ring(canvas, box, 28, 28, seigaiha_pattern(canvas.size), radius)
+    frame_ring(canvas, box, 28, 3, (6, 24, 70), radius)
+    frame_ring(canvas, box, 1, 2, (6, 24, 70), radius)
+    frame_ring(canvas, box, 4, 3, (206, 244, 252), radius)
+    pen = ImageDraw.Draw(canvas)
+    for cx, cy in ((x0 - 2, y0 - 2), (x1 + 2, y0 - 2), (x0 - 2, y1 + 2), (x1 + 2, y1 + 2)):
+        pen.ellipse([cx - 13, cy - 13, cx + 13, cy + 13], fill=(255, 226, 130), outline=(110, 74, 10), width=2)
+        pen.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=(255, 250, 220))
+    for cx in ((x0 + x1) / 2 - 36, (x0 + x1) / 2, (x0 + x1) / 2 + 36):
+        pen.ellipse([cx - 8, y0 - 24, cx + 8, y0 - 8], fill=(240, 252, 255), outline=(90, 160, 210), width=2)
+
+
 def draw_frame(canvas, box, style: str, radius: int = 28):
     """Draw a decorative frame around one showcase slot."""
     if style in FRAME_COLORS:
@@ -2580,6 +2686,8 @@ def draw_special_frame(canvas, box, style: str, radius: int = 28):
             draw_star(pen, cx, cy, 6, (255, 244, 190))
         for cx, cy in ((x0 + wide * 0.18, y0 - 26), (x1 - wide * 0.2, y1 + 26), (x0 - 26, y1 - tall * 0.22), (x1 + 26, y0 + tall * 0.2)):
             draw_star(pen, cx, cy, 6, (255, 226, 120))
+    elif style == "tidebound":
+        draw_tidebound(canvas, box, radius)
     elif style == "goldengloves":
         gold = ImageOps.colorize(diagonal(canvas.size), black=(150, 100, 14), white=(255, 232, 140))
         frame_ring(canvas, box, 24, 30, (255, 200, 60), radius, blur=14)
@@ -2673,6 +2781,11 @@ async def frame_lock_reason(player: Player, key: str) -> str | None:
         if saves >= FRAME_GLOVES_SAVES:
             return None
         return f"make {FRAME_GLOVES_SAVES} saves in /penalty goalkeeper ({min(saves, FRAME_GLOVES_SAVES)}/{FRAME_GLOVES_SAVES})"
+    if key == "tidebound":
+        done = int(stats.get("odysseys", 0) or 0)
+        if done >= FRAME_ODYSSEYS:
+            return None
+        return f"finish {FRAME_ODYSSEYS} Derby Clash Odysseys with /derbyclash odyssey ({min(done, FRAME_ODYSSEYS)}/{FRAME_ODYSSEYS})"
     if key == "puzzlemaster":
         if int(stats.get("puzzle_wins", 0) or 0) >= FRAME_PUZZLE_WINS:
             return None
@@ -3100,6 +3213,8 @@ def _build_quest_pool():
     _quest("winlong1", "easy", "longwin", "Win a long game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
     _quest("puzzle1", "easy", "puzzle", "Win a puzzle with /club puzzle", 1, _event("puzzle", lambda e, q: e["win"]))
     _quest("derby_play1", "easy", "derby", "Play 1 Derby Clash game with /derbyclash play", 1, _event("derby"))
+    _quest("odyssey_play1", "easy", "derby_odyssey", "Play 1 Derby Clash Odyssey with /derbyclash odyssey", 1, _event("odyssey_start"))
+    _quest("roulette_play1", "easy", "derby_roulette", "Play 1 Derby Clash game with /derbyclash roulette", 1, _event("derby", lambda e, q: bool(e.get("roulette"))))
     _quest("scout1", "easy", "scout", "Finish a scouting mission with /club scout", 1, _event("scout"))
     _quest("redcardplay1", "easy", "redcard", "Play a Red Card Run with /redcard run or /redcard run-extreme (a red card counts too)", 1, _event("redcard_play"))
     # The old cash-out quest: no longer handed out (replaced by the play quest), but kept so quests players already have still work.
@@ -3186,6 +3301,7 @@ def _build_quest_pool():
     _quest("qmwin3", "medium", "qmwinmany", "Win {target} quick matches (any mode, draws don't count)", 3, _event("quickmatch", lambda e, q: e["win"]))
     _quest("derby_win3", "medium", "derby", "Win {target} Derby Clash games (any difficulty)", 3, _event("derby", lambda e, q: e["win"] and e["mode"] != "friend"))
     _quest("derby_friend1", "medium", "derby", "Win 1 Derby Clash game against a friend with /derbyclash play", 1, _event("derby", lambda e, q: e["win"] and e["mode"] == "friend"))
+    _quest("roulette_win3", "medium", "derby_roulette", "Win {target} Derby Clash games with /derbyclash roulette", 3, _event("derby", lambda e, q: e["win"] and bool(e.get("roulette"))))
     _quest("hardpuzzle1", "medium", "hardpuzzle", "Win a hard puzzle with /club puzzle-hard", 1, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
     _quest("buyticket5", "medium", "lottery", "Buy {target} lottery tickets", 5, _event("buy_ticket", lambda e, q: not e["gold"], amount=lambda e, q: e["n"]))
 
@@ -3245,9 +3361,9 @@ _build_quest_pool()
 DAILY_POOL = {
     # easy
     "dclaim", "dclaimpack", "dcatch5", "hard3", "twin", "puzzle1", "winbot1", "freeplay5", "featured1", "spend250", "goals20",
-    "playbot5", "gkwin1", "gksaves2", "buyticket1", "new5", "speed5", "perfect_any", "modes3", "winlong1", "palette1", "derby_play1",
+    "playbot5", "gkwin1", "gksaves2", "buyticket1", "new5", "speed5", "perfect_any", "modes3", "winlong1", "palette1", "derby_play1", "odyssey_play1", "roulette_play1",
     # medium
-    "dcatch15", "derby_win3", "derby_friend1", "endless5", "rankup_shiny", "hardpuzzle1", "directions", "speed4", "perfect_friend", "buyticket5", "winbot3",
+    "dcatch15", "derby_win3", "derby_friend1", "roulette_win3", "endless5", "rankup_shiny", "hardpuzzle1", "directions", "speed4", "perfect_friend", "buyticket5", "winbot3",
 }
 
 
@@ -3533,6 +3649,9 @@ def update_stats(stats: dict, ev: dict) -> bool:
         if field:
             stats[field] = int(stats.get(field, 0) or 0) + 1
         return True
+    if kind == "odyssey_done":
+        stats["odysseys"] = int(stats.get("odysseys", 0) or 0) + 1
+        return True
     if kind == "round" and ev["size"] == 3 and ev["caught"] == 3 and not stats.get("hattrick"):
         stats["hattrick"] = True
         return True
@@ -3545,7 +3664,7 @@ def update_stats(stats: dict, ev: dict) -> bool:
 
 TRACKED_FRAMES = (
     "shiny", "legacy", "prismatic", "cosmic", "eclipse", "questmaster", "hotstreak", "pitch", "midnight",
-    "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass", "goldengloves", "cloud",
+    "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass", "goldengloves", "cloud", "tidebound",
 )  # frames that get a "frame unlocked" pop-up
 OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle", "pack_open", "spotlight", "pass_claim", "xp", "auction_won"}  # events after which you may own new clubs
 POPUP_TIER_COLOR = {"easy": GREEN, "medium": ORANGE, "hard": RED}
@@ -4570,8 +4689,8 @@ async def give_pass_reward(player: Player, stats: dict, tier) -> dict:
         inventory = get_inventory(data)
         if spec is None or spec.get("limit_week") or spec.get("limit_day") or spec.get("spotlight") or spec.get("instant"):
             result["note"] = "That item isn't available."
-        elif spec.get("once") and inventory.get(tier.item):
-            result["note"] = f"You already own the {spec['name']}."
+        elif (spec.get("once") and inventory.get(tier.item)) or already_unlocked(player.extra_data, tier.item):
+            result["note"] = f"You already own the {spec['name']}."  # (the tier's compensation coins, if it has any, are paid below)
         elif spec.get("hold_max") and inventory.get(tier.item, 0) >= spec["hold_max"]:
             result["note"] = f"You already have a {spec['name']}."
         else:
@@ -4687,7 +4806,7 @@ async def reward_message(item: dict, theme: dict, old: bool):
         if tier.reward_type == "frame":
             text += f"\nWear it with /{CLUB_GROUP} frame."
         elif tier.reward_type == "item":
-            where = "lottery" if tier.item in ("lottery_ticket", "gold_ticket") else "inventory" if tier.item in RC_TICKET_KEYS.values() else "shop"
+            where = "lottery" if tier.item in ("lottery_ticket", "gold_ticket") else "inventory" if tier.item in RC_TICKET_KEYS.values() or SHOP_ITEMS.get(tier.item, {}).get("shop") == "derby" or tier.item == "attack_box" else "shop"
             text += f"\nIt's in your inventory. Use it from /{CLUB_GROUP} {where}."
     else:
         text = f"{name}\n{result['note'] or 'This reward could not be given.'}"
@@ -6018,12 +6137,15 @@ def reroll_limit() -> int:
     return shop_limit("quest_reroll", QUEST_REROLL_LIMIT)
 
 
-def build_shop_catalog(rows: dict, now: datetime | None = None) -> dict[str, dict]:
-    """SHOP_ITEMS with the admin panel's changes applied: hidden items left out, new prices, sales, names and order."""
+def build_shop_catalog(rows: dict, now: datetime | None = None, shop: str = "club") -> dict[str, dict]:
+    """SHOP_ITEMS with the admin panel's changes applied: hidden items left out, new prices, sales, names and order.
+    `shop` is "club" (/club shop) or "derby" (/derbyclash shop): each item is sold in one of them."""
     now = now or timezone.now()
     entries = []
     for index, (key, base) in enumerate(SHOP_ITEMS.items()):
         if base.get("noshop"):  # stored tickets are never sold
+            continue
+        if base.get("shop", "club") != shop:
             continue
         item = dict(base)
         position = (index + 1) * 10
@@ -6059,8 +6181,8 @@ def build_shop_catalog(rows: dict, now: datetime | None = None) -> dict[str, dic
     return {key: item for _position, _index, key, item in entries}
 
 
-async def load_shop_catalog() -> dict[str, dict]:
-    return build_shop_catalog(await load_shop_rows())
+async def load_shop_catalog(shop: str = "club") -> dict[str, dict]:
+    return build_shop_catalog(await load_shop_rows(), shop=shop)
 
 
 def shop_price_text(item: dict) -> str:
@@ -6075,6 +6197,9 @@ def shop_price_text(item: dict) -> str:
 class ShopView(discord.ui.View):
     """/club shop: buy packs and tokens (in bulk if you like) and open the packs you have stored, one at a time."""
 
+    shop = "club"  # which shop this is (the Derby shop is a subclass)
+    bulk = SHOP_BULK
+
     def __init__(self, user_id: int, money: int, extra_data, spotlights=None, catalog=None):
         super().__init__(timeout=300)
         self.user_id = user_id
@@ -6085,7 +6210,8 @@ class ShopView(discord.ui.View):
         self.boost_until = xp_boost_end(extra_data)
         self.selected = "club_pack"
         self.origin: discord.Interaction | None = None
-        self.items = dict(catalog if catalog is not None else {k: v for k, v in SHOP_ITEMS.items() if not v.get("noshop")})
+        self.items = dict(catalog if catalog is not None else {k: v for k, v in SHOP_ITEMS.items() if not v.get("noshop") and v.get("shop", "club") == self.shop})
+        self.derby = self.derby_data(extra_data)  # the buy limits and what you already unlocked in Derby Clash (only the Derby shop needs it)
         self.run_left = {mode: rc_buys_left(extra_data, mode) for mode in RC_SHOP_KEYS}
         self.caps: dict = {}  # attack chests / shard boxes worth holding (filled in by /club shop)
         if self.selected not in self.items:
@@ -6108,7 +6234,7 @@ class ShopView(discord.ui.View):
             for key, item in self.items.items()
         ]
         self.buy_buttons = []
-        for qty in SHOP_BULK:
+        for qty in self.bulk:
             button = discord.ui.Button(label=f"Buy x{qty}", style=discord.ButtonStyle.success, row=1)
             button.callback = self.make_buy_callback(qty)
             self.buy_buttons.append(button)
@@ -6126,7 +6252,7 @@ class ShopView(discord.ui.View):
         for option in self.item_select.options:
             option.default = option.value == self.selected
         owned = bool(item.get("once")) and bool(self.inventory.get(self.selected))
-        for button, qty in zip(self.buy_buttons, SHOP_BULK):
+        for button, qty in zip(self.buy_buttons, self.bulk):
             button.label = f"Buy x{qty} ({item['price'] * qty})"
             button.disabled = self.money < item["price"] * qty
             if item.get("unavailable"):  # can't be bought (for example the Spotlight club token)
@@ -6142,7 +6268,7 @@ class ShopView(discord.ui.View):
                 if left <= 0:
                     button.label = f"✅ Maxed ({SPOTLIGHT_LIMIT}/{SPOTLIGHT_LIMIT})" if qty == 1 else f"Buy x{qty}"
             elif item.get("hold_max"):  # one at a time, and only while you don't already hold one
-                have = self.inventory.get(self.selected, 0) >= item["hold_max"]
+                have = self.inventory.get(self.selected, 0) >= item["hold_max"] or self.derby_owned(self.selected, item)
                 button.disabled = qty != 1 or have or self.money < item["price"]
                 button.label = ("✅ You have one" if have else f"Buy ({item['price']})") if qty == 1 else f"Buy x{qty}"
             elif item.get("run_mode"):  # a Red Card Run: starts at once, one at a time, a few a day, never while one is open
@@ -6154,6 +6280,11 @@ class ShopView(discord.ui.View):
                 left = self.fragment_left
                 button.disabled = qty != 1 or left <= 0 or self.money < item["price"]
                 button.label = ("Sold out this week" if left <= 0 else f"Buy ({item['price']})") if qty == 1 else f"Buy x{qty}"
+            elif item.get("buy_limit"):  # a few can be bought, ever (tokens)
+                left = max(0, item["buy_limit"] - self.derby["bought"].get(self.selected, 0))
+                button.disabled = qty > left or self.money < item["price"] * qty
+                if left <= 0:
+                    button.label = f"✅ Maxed ({item['buy_limit']}/{item['buy_limit']})" if qty == 1 else f"Buy x{qty}"
             elif item.get("derby_cap"):  # chests and boxes: only as many as there are attacks / shards left to find
                 left = max(0, self.caps.get(self.selected, 0) - self.inventory.get(self.selected, 0))
                 button.disabled = qty > left or self.money < item["price"] * qty
@@ -6178,11 +6309,27 @@ class ShopView(discord.ui.View):
         self.use_token.label = f"Use spotlight token ({tokens})"
         self.use_token.disabled = tokens <= 0 or not item.get("spotlight")
 
+    title = "Club shop"
+    footer = "Packs you buy here are stored and opened one at a time."
+
+    def derby_data(self, extra_data) -> dict:
+        if self.shop == "derby":
+            return load_sibling("derby").get_derby(extra_data)
+        return {"bought": {}, "charm_slots": 1}
+
+    def derby_owned(self, key: str, item: dict) -> bool:
+        """The extra charm slot is already unlocked (it lives in your Derby Clash data, not in your inventory)."""
+        return bool(item.get("derby_once")) and key == "charm_slot" and self.derby["charm_slots"] >= 2
+
     def make_embed(self) -> discord.Embed:
         lines = []
         spotlight_lines = []
+        last_group = None
         for key, item in self.items.items():
             pointer = "▶ " if key == self.selected else ""
+            if item.get("group") and item["group"] != last_group:  # the Derby shop is split in groups
+                last_group = item["group"]
+                lines.append(f"**━━ {last_group} ━━**")
             if item.get("spotlight"):
                 bought = self.spot_bought.get(item["spotlight"].club_id, 0)
                 spotlight_lines.append(
@@ -6190,6 +6337,8 @@ class ShopView(discord.ui.View):
                 )
                 continue
             owned = " ✅ **Owned**" if item.get("once") and self.inventory.get(key) else ""
+            if self.derby_owned(key, item):
+                owned = " ✅ **Unlocked**"
             if item.get("unavailable"):
                 have = self.inventory.get(key, 0)
                 lines.append(f"{pointer}{item['emoji']} **{item['name']}**: Only available in the club pass" + (f" (you have {have})" if have else "") + f"\n{item['info']}")
@@ -6202,19 +6351,24 @@ class ShopView(discord.ui.View):
                 owned = f" ({self.fragment_left}/{item['limit_week']} left this week)"
             if item.get("limit_day"):
                 owned = f" ({self.run_left.get(item['run_mode'], 0)}/{item['limit_day']} left today)"
+            if item.get("buy_limit"):
+                owned = f" ({self.derby['bought'].get(key, 0)}/{item['buy_limit']} bought)"
             line = f"{pointer}{item['emoji']} **{item['name']}**: {shop_price_text(item)}{owned}\n{item['info']}"
             if key == self.selected and item.get("details"):
                 line += "\n" + "\n".join(f"• {detail}" for detail in item["details"])
             lines.append(line)
         text = "\n\n".join(lines)
+        if self.shop != "club":  # a heading sits right above its first item
+            for item in {i["group"] for i in self.items.values() if i.get("group")}:
+                text = text.replace(f"**━━ {item} ━━**\n\n", f"**━━ {item} ━━**\n")
         if spotlight_lines:
             text += f"\n\n🌟 **SPOTLIGHT CLUBS** 🌟\nLimited picks, max {SPOTLIGHT_LIMIT} copies each.\n" + "\n".join(spotlight_lines)
         text += f"\n\n💰 Balance: **{self.money} {settings.currency_name}**"
         inventory = inventory_line({INVENTORY_KEY: self.inventory})
         if inventory:
             text += f"\n{inventory}"
-        embed = discord.Embed(title="Club shop", description=text, color=GOLD)
-        embed.set_footer(text="Packs you buy here are stored and opened one at a time.")
+        embed = discord.Embed(title=self.title, description=text, color=GOLD)
+        embed.set_footer(text=self.footer)
         return embed
 
     async def payload(self) -> dict:
@@ -6539,9 +6693,9 @@ class ShopView(discord.ui.View):
             return
         if not item.get("spotlight") and not item.get("unavailable"):
             # the admin panel may have changed this item since the shop was opened
-            fresh = (await load_shop_catalog()).get(key)
+            fresh = (await load_shop_catalog(self.shop)).get(key)
             if fresh is None:
-                await interaction.response.send_message(f"The {item['name']} isn't in the shop any more. Run /{CLUB_GROUP} shop again.", ephemeral=True)
+                await interaction.response.send_message(f"The {item['name']} isn't in the shop any more. Run the shop command again.", ephemeral=True)
                 return
             if fresh["price"] != item["price"]:
                 self.items[key] = fresh
@@ -6572,20 +6726,34 @@ class ShopView(discord.ui.View):
         error = None
         async with user_lock(self.user_id):
             player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
-            if item.get("hold_max") and (qty != 1 or get_inventory(player.extra_data).get(key, 0) >= item["hold_max"]):
+            if item.get("hold_max") and (qty != 1 or get_inventory(player.extra_data).get(key, 0) >= item["hold_max"] or (item.get("derby_once") and load_sibling("derby").get_derby(player.extra_data)["charm_slots"] >= 2)):
                 self.money = player.money
                 self.inventory = get_inventory(player.extra_data)
+                self.derby = self.derby_data(player.extra_data)
                 self.sync()
                 await interaction.response.edit_message(**await self.payload())
-                await interaction.followup.send(f"You already have a {item['name']}. It's used up when it saves a streak.", ephemeral=True)
+                await interaction.followup.send(
+                    f"You already have the {item['name']}." if item.get("derby_once") else f"You already have a {item['name']}. It's used up when it saves a streak.",
+                    ephemeral=True,
+                )
                 return
             if item.get("once") and (qty != 1 or get_inventory(player.extra_data).get(key)):
                 self.money = player.money
                 self.inventory = get_inventory(player.extra_data)
+                self.derby = self.derby_data(player.extra_data)
                 self.sync()
                 await interaction.response.edit_message(**await self.payload())
                 await interaction.followup.send(f"You already own the {item['name']}.", ephemeral=True)
                 return
+            if item.get("buy_limit"):
+                bought = load_sibling("derby").get_derby(player.extra_data)["bought"].get(key, 0)
+                if bought + qty > item["buy_limit"]:
+                    self.money = player.money
+                    self.derby = self.derby_data(player.extra_data)
+                    self.sync()
+                    await interaction.response.edit_message(**await self.payload())
+                    await interaction.followup.send(f"You can only buy {item['buy_limit']} {item['name']}s in total ({bought} bought). You weren't charged.", ephemeral=True)
+                    return
             if item.get("derby_cap"):
                 self.caps = await derby_caps(player.extra_data)
                 room = max(0, self.caps.get(key, 0) - get_inventory(player.extra_data).get(key, 0))
@@ -6610,6 +6778,11 @@ class ShopView(discord.ui.View):
                     inventory = get_inventory(data)
                     inventory[key] = inventory.get(key, 0) + qty
                     data[INVENTORY_KEY] = inventory
+                    if item.get("buy_limit"):  # bought tokens count towards the limit (gifts don't)
+                        derby_module = load_sibling("derby")
+                        derby = derby_module.get_derby(data)
+                        derby["bought"][key] = derby["bought"].get(key, 0) + qty
+                        data[derby_module.DERBY_KEY] = derby
                     player.extra_data = data
                     await player.asave(update_fields=["extra_data"])
                 except Exception:
@@ -6618,6 +6791,9 @@ class ShopView(discord.ui.View):
                     error = "Something went wrong, so you were refunded."
             self.money = player.money
             self.inventory = get_inventory(player.extra_data)
+            self.derby = self.derby_data(player.extra_data)
+            if item.get("derby_cap"):
+                self.caps = await derby_caps(player.extra_data)
         if error:
             self.sync()
             await interaction.response.edit_message(**await self.payload())
@@ -6677,6 +6853,37 @@ class ShopView(discord.ui.View):
     @discord.ui.button(label="Use spotlight token", emoji="🌟", style=discord.ButtonStyle.primary, row=2)
     async def use_token(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.redeem_token(interaction)
+
+
+class DerbyShopView(ShopView):
+    """/derbyclash shop: attacks, club upgrades, managers, Odyssey charms and arena skins. Same screen as the club shop, bulk x1 / x2 / x3."""
+
+    shop = "derby"
+    bulk = DERBY_SHOP_BULK
+    title = "⚽ Derby Clash shop"
+    footer = "What you buy is stored: open or use it from /club inventory."
+
+    def __init__(self, user_id: int, money: int, extra_data, catalog=None):
+        super().__init__(user_id, money, extra_data, None, catalog)
+        for button in (self.open_club, self.open_legacy, self.open_shiny, self.open_prismatic, self.use_token):
+            self.remove_item(button)  # no packs or spotlight tokens in this shop
+
+
+async def derby_shop_command(interaction: discord.Interaction):
+    """/derbyclash shop (the Derby Clash file calls this)."""
+    if not settings.currency_name:
+        await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
+        return
+    player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+    catalog = await load_shop_catalog("derby")
+    if not catalog:
+        await interaction.response.send_message("The Derby Clash shop is empty right now.", ephemeral=True)
+        return
+    view = DerbyShopView(interaction.user.id, player.money, player.extra_data, catalog)
+    view.caps = await derby_caps(player.extra_data)
+    view.sync()
+    await interaction.response.send_message(embed=view.make_embed(), view=view)
+    view.origin = interaction
 
 
 class RerollView(discord.ui.View):
@@ -8798,10 +9005,10 @@ class Scudettini(commands.GroupCog, name="earncoins"):
 # /club inventory, /club leaderboards and /club itemgive
 # ---------------------------------------------------------------------------
 
-GIVE_NOT_STORED = ("family_fragment", "xp_boost", "redcard_run", "redcard_extreme", "attack_box")  # (attack_box is the free first-time gift: /derbyclash grant box hands it out)  # shop items that are used the moment they're bought, so they never sit in an inventory
-GIVE_ITEMS = tuple(key for key, item in SHOP_ITEMS.items() if key not in GIVE_NOT_STORED and not item.get("instant"))[:25]
-# what /club itemgive can hand out: every shop item that is kept in the inventory (never clubs). A new shop item shows up here by itself;
-# only an item that is used straight away needs adding to GIVE_NOT_STORED. Discord allows 25 choices at most.
+GIVE_NOT_STORED = ("family_fragment", "xp_boost", "redcard_run", "redcard_extreme")  # shop items that are used the moment they're bought, so they never sit in an inventory
+GIVE_ITEMS = tuple(key for key, item in SHOP_ITEMS.items() if key not in GIVE_NOT_STORED and not item.get("instant"))
+# what /club itemgive and the club pass can hand out: every item of both shops that is kept in the inventory (never clubs). A new shop item shows up here
+# by itself; only an item that is used straight away needs adding to GIVE_NOT_STORED. /club itemgive uses autocomplete (a choice list stops at 25).
 GIVE_MAX = 100  # most items one /club itemgive can give
 INVENTORY_NOTES = {
     "lottery_ticket": "use it with the menu below",
@@ -8814,10 +9021,17 @@ INVENTORY_NOTES = {
     "attack_chest": "use it with the menu below",
     "shard_box": "use it with the menu below",
     "attack_box": "use it with the menu below",
+    "attack_chest_plus": "use it with the menu below",
+    "attack_token": "use it with the menu below",
+    "hp_token": "use it with the menu below",
+    "odyssey_charm": "use it with the menu below",
+    "charm_slot": "use it with the menu below",
+    "arena_skin": "use it with the menu below",
 }
 
 
-USE_ITEMS = ("club_pack", "legacy_pack", "shiny_pack", "prismatic_pack", "lottery_ticket", "gold_ticket", "rc_ticket", "rc_extreme_ticket", "attack_box", "attack_chest", "shard_box")  # in the "Use an item" menu
+USE_ITEMS = ("club_pack", "legacy_pack", "shiny_pack", "prismatic_pack", "lottery_ticket", "gold_ticket", "rc_ticket", "rc_extreme_ticket", "attack_box", "attack_chest", "shard_box", "attack_chest_plus", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # in the "Use an item" menu
+DERBY_USE_ITEMS = ("attack_box", "attack_chest", "attack_chest_plus", "shard_box", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # opened by the Derby Clash file
 USE_ITEM_TEXT = {
     "club_pack": "Open it: you get a random club",
     "legacy_pack": "Open it: you get a legacy club",
@@ -8830,6 +9044,12 @@ USE_ITEM_TEXT = {
     "attack_box": "Open it: choose 1 of 3 legendary attacks",
     "attack_chest": "Open it: you get a random attack",
     "shard_box": "Open it: you get a manager shard",
+    "attack_chest_plus": "Open it: a rare, legendary or ultimate attack",
+    "attack_token": "Choose an attack: +10 to the active club, +5 to the bench",
+    "hp_token": "Choose a club: +25 HP for good",
+    "odyssey_charm": "Open it: a random Odyssey charm",
+    "charm_slot": "Use it: equip 2 Odyssey charms",
+    "arena_skin": "Open it: a random arena skin",
 }
 
 
@@ -9056,7 +9276,7 @@ class InventoryView(discord.ui.View):
             await interaction.response.edit_message(embed=await self.make_embed(), view=self)
             await interaction.followup.send("You don't have one of those to use.", ephemeral=True)
             return
-        if key in ("attack_box", "attack_chest", "shard_box"):
+        if key in DERBY_USE_ITEMS:
             await load_sibling("derby").open_item(interaction, self, key)
             return
         if key == "lottery_ticket" and plain_left <= 0:
@@ -9296,6 +9516,17 @@ class ClubBoardView(PagedView):
     async def show(self, interaction: discord.Interaction):
         self.update_buttons()
         await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+
+def already_unlocked(extra_data, key: str) -> bool:
+    """The extra charm slot lives in the Derby Clash data: once it is unlocked, another one can't be given."""
+    item = SHOP_ITEMS.get(key) or {}
+    if not item.get("derby_once"):
+        return False
+    try:
+        return load_sibling("derby").get_derby(extra_data)["charm_slots"] >= 2
+    except Exception:
+        return False
 
 
 async def give_item(user_id: int, key: str, amount: int) -> tuple[int, int]:
@@ -10053,10 +10284,10 @@ async def load_scout_rows() -> list[tuple[int, int, int, int]]:
 
 HELP_GROUPS = ("earncoins", CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash")  # command groups that belong to the package
 HELP_TOP = (GUESS_COMMAND, HARD_COMMAND, BLUR_COMMAND, PALETTE_COMMAND)  # single commands that belong to the package
-HELP_ADMIN = ("club resetprogress", "club itemgive", "club spawnchannel", "auction channel", "derbyclash grant")  # only shown to admins
+HELP_ADMIN = ("club resetprogress", "club itemgive", "club spawnchannel", "auction channel", "auction pingrole", "derbyclash grant")  # only shown to admins
 HELP_CATEGORIES = (
     ("📚", "Your collection", ("club gallery", "club info", "club showcase", "club favourite", "club theme", "club frame", "club title", "club rankup", "club leaderboards", "club inventory", "club help")),
-    ("🪙", "Economy", ("earncoins daily", "earncoins weekly", "club pack-daily", "club scout", "club shop", "club pass")),
+    ("🪙", "Economy", ("earncoins daily", "earncoins weekly", "club pack-daily", "club scout", "club shop", "club bounty", "club pass")),
     ("🎮", "Games", (GUESS_COMMAND, HARD_COMMAND, BLUR_COMMAND, PALETTE_COMMAND, "club lottery", "club puzzle", "club puzzle-hard", "club quickmatch", "penalty", "redcard")),
     ("🔨", "Auctions", ("auction",)),
     ("📜", "Quests", ("quests",)),
@@ -10140,6 +10371,305 @@ class HelpView(discord.ui.View):
         index = int(self.menu.values[0])
         embed = self.overview() if index < 0 else self.page(index)
         await interaction.response.edit_message(embed=embed, view=self)
+
+
+# ===================================================================== Bounties (/club bounty)
+BOUNTY_PLAN = {
+    # kind: (bounties running at once, copies that fill one, coins per copy, prismatic packs per copy)
+    "normal": (3, 10, 500, 0),
+    "shiny": (1, 5, 1500, 0),
+    "special": (1, 2, 5000, 1),
+}
+BOUNTY_KIND_TEXT = {"normal": "🟢 Normal copies", "shiny": "💎 Shiny copies", "special": "🌈 Prismatic, cosmic or eclipse copies"}
+BOUNTY_KIND_TIERS = {"normal": ("normal",), "shiny": ("shiny",), "special": ("prismatic", "cosmic", "eclipse")}
+BOUNTY_REFRESH_DAYS = 7  # a bounty nobody has put a single copy into is swapped for a new one after this long
+BOUNTY_LOCK = asyncio.Lock()  # one bounty change at a time
+
+
+def bounty_reward_text(kind: str) -> str:
+    _, _, coins, packs = BOUNTY_PLAN[kind]
+    text = f"**{coins:,}** {money_name()}"
+    if packs:
+        text += f" + {packs} 🌈 prismatic pack"
+    return text + " per copy"
+
+
+async def ensure_bounties() -> list:
+    """The running bounties, in order (normal, normal, normal, shiny, special). Finished ones are replaced here, and so are
+    bounties that nobody touched for a week."""
+    async with BOUNTY_LOCK:
+        old = timezone.now() - timedelta(days=BOUNTY_REFRESH_DAYS)
+        await Bounty.objects.filter(active=True, filled=0, created__lt=old).aupdate(active=False)
+        active = [b async for b in Bounty.objects.select_related("club").filter(active=True, club__enabled=True)]
+        clubs = [pk async for pk in Club.objects.filter(enabled=True).values_list("id", flat=True)]
+        out = []
+        for kind, (count, needed, _coins, _packs) in BOUNTY_PLAN.items():
+            mine = [b for b in active if b.kind == kind][:count]
+            while len(mine) < count and clubs:
+                taken = {b.club_id for b in mine}
+                choices = [pk for pk in clubs if pk not in taken] or clubs
+                bounty = await Bounty.objects.acreate(club_id=random.choice(choices), kind=kind, needed=needed)
+                mine.append(await Bounty.objects.select_related("club").aget(pk=bounty.pk))
+            out.extend(mine)
+        return out
+
+
+def bounty_copies(row, kind: str) -> dict:
+    """{tier: copies} of the versions of a club that count for this bounty kind."""
+    if row is None:
+        return {}
+    return {tier: copies_of(row, tier) for tier in BOUNTY_KIND_TIERS[kind] if copies_of(row, tier) > 0}
+
+
+async def sacrifice_copies(user_id: int, bounty_id: int, tier: str, qty: int):
+    """Give copies of a club to a bounty. Returns (error text or None, info dict)."""
+    async with BOUNTY_LOCK:
+        bounty = await Bounty.objects.select_related("club").filter(pk=bounty_id, active=True).afirst()
+        if bounty is None or bounty.filled >= bounty.needed:
+            return "That bounty is already finished. A new one took its place.", None
+        if tier not in BOUNTY_KIND_TIERS[bounty.kind]:
+            return "That version doesn't count for this bounty.", None
+        qty = max(1, min(int(qty), bounty.needed - bounty.filled))
+        _count, _needed, coins, packs = BOUNTY_PLAN[bounty.kind]
+        async with user_lock(user_id):
+            player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+            row = await ClubOwnership.objects.filter(player=player, club_id=bounty.club_id).afirst()
+            have = copies_of(row, tier) if row else 0
+            if have < qty:
+                return f"You only have {have} of those copies.", None
+            try:
+                derby = load_sibling("derby").get_derby(player.extra_data)
+                if bounty.club_id in derby["squad"] and row.count - qty <= 0:
+                    return f"That's your last copy of {bounty.club.name} and it's in your Derby Clash squad. Swap it out in /derbyclash setup first.", None
+            except Exception:
+                log.exception("Could not check the Derby Clash squad")
+            if qty >= row.count:
+                try:
+                    await keep_unlocked_frames(player)  # before the last copy leaves: earned frames stay yours
+                except Exception:
+                    log.exception("Could not keep the unlocked frames")
+            taken = 0
+            for _ in range(qty):
+                if await take_copy(player, bounty.club_id, tier):
+                    taken += 1
+                else:
+                    break
+            if taken < qty:  # should never happen: give back what was taken
+                for _ in range(taken):
+                    await record_find(player, bounty.club, tier)
+                return "Your copies changed while this was running. Nothing was taken.", None
+        player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        if not await ClubOwnership.objects.filter(player=player, club_id=bounty.club_id).aexists():
+            await drop_favourite(user_id, bounty.club_id)
+        bounty.filled += taken
+        finished = bounty.filled >= bounty.needed
+        if finished:
+            bounty.active = False
+        await bounty.asave(update_fields=["filled", "active"])
+    total = coins * taken
+    if total:
+        await pay_coins(user_id, total)
+    if packs:
+        await give_item(user_id, "prismatic_pack", packs * taken)
+    if finished:
+        await ensure_bounties()  # the next one is there at once
+    return None, {"club": bounty.club, "tier": tier, "qty": taken, "coins": total, "packs": packs * taken, "finished": finished, "kind": bounty.kind}
+
+
+def bounty_embed(bounties: list, selected: int | None, balance: int | None) -> discord.Embed:
+    lines = []
+    for number, b in enumerate(bounties, start=1):
+        pointer = "▶ " if b.id == selected else ""
+        bar_len = 10
+        filled = round(bar_len * b.filled / b.needed) if b.needed else 0
+        bar = "█" * filled + "░" * (bar_len - filled)
+        refresh = ""
+        if b.filled == 0:
+            refresh = f" • new one <t:{int((b.created + timedelta(days=BOUNTY_REFRESH_DAYS)).timestamp())}:R> if nobody helps"
+        lines.append(
+            f"{pointer}**{number}. {b.club.name}**  {BOUNTY_KIND_TEXT[b.kind]}\n"
+            f"`{bar}` {b.filled}/{b.needed} • {bounty_reward_text(b.kind)}{refresh}"
+        )
+    text = "\n\n".join(lines) if lines else "No bounties right now."
+    if balance is not None and settings.currency_name:
+        text += f"\n\n💰 Your balance: **{balance:,}** {settings.currency_name}"
+    embed = discord.Embed(title="🎯 Club bounties", description=text, color=GOLD)
+    embed.set_footer(text="Everyone fills the same bounties. When one is full, a new one appears. Sacrificed copies are gone for good.")
+    return embed
+
+
+class BountyAmountModal(discord.ui.Modal, title="Sacrifice copies"):
+    def __init__(self, view: "BountyView", bounty, tier: str, owned: int):
+        super().__init__()
+        self.view_ref = view
+        self.bounty = bounty
+        self.tier = tier
+        self.owned = owned
+        room = bounty.needed - bounty.filled
+        self.amount = discord.ui.TextInput(label=f"How many? (you have {owned}, it needs {room} more)"[:45], default="1", min_length=1, max_length=3)
+        self.add_item(self.amount)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        try:
+            qty = int(str(self.amount.value).strip())
+        except ValueError:
+            await interaction.response.send_message("Please type a number.", ephemeral=True)
+            return
+        room = self.bounty.needed - self.bounty.filled
+        qty = max(1, min(qty, self.owned, room))
+        _count, _needed, coins, packs = BOUNTY_PLAN[self.bounty.kind]
+        reward = f"**{coins * qty:,}** {money_name()}" + (f" and **{packs * qty}** 🌈 prismatic pack{'s' if packs * qty != 1 else ''}" if packs else "")
+        version = "" if self.tier == "normal" else f" {TIER_EMOJI[self.tier]} {TIER_NAME[self.tier]}"
+        text = (
+            f"Sacrifice **{qty}x {self.bounty.club.name}**{version}?\n"
+            f"You own **{self.owned}** of that version. You'll get {reward}.\n"
+            "The copies are gone for good."
+        )
+        if qty >= self.owned and self.tier == "normal":
+            text += "\n⚠️ That's all your copies of that version."
+
+        async def do_it(button_interaction: discord.Interaction):
+            error, info = await sacrifice_copies(interaction.user.id, self.bounty.id, self.tier, qty)
+            if error:
+                await button_interaction.edit_original_response(content=error)
+                return
+            done = f"🎯 You gave **{info['qty']}x {info['club'].name}** and got **{info['coins']:,}** {money_name()}"
+            if info["packs"]:
+                done += f" and **{info['packs']}** 🌈 prismatic pack{'s' if info['packs'] != 1 else ''} (open them in /{CLUB_GROUP} inventory)"
+            done += "."
+            if info["finished"]:
+                done += "\n✅ You filled the bounty! A new one took its place."
+            await button_interaction.edit_original_response(content=done)
+            await self.view_ref.refresh()
+
+        await interaction.response.send_message(text, view=AuctionConfirmView(interaction.user.id, do_it, "Sacrifice"), ephemeral=True)
+
+
+class BountyTierPick(discord.ui.View):
+    """For the special bounty: which version (prismatic, cosmic or eclipse) to give, when you have more than one."""
+
+    def __init__(self, user_id: int, parent: "BountyView", bounty, owned: dict):
+        super().__init__(timeout=60)
+        self.user_id = user_id
+        self.parent = parent
+        self.bounty = bounty
+        self.owned = owned
+        for tier, amount in owned.items():
+            button = discord.ui.Button(label=f"{TIER_NAME[tier]} (x{amount})", emoji=TIER_EMOJI[tier], style=discord.ButtonStyle.primary)
+            button.callback = self.make_callback(tier)
+            self.add_item(button)
+
+    def make_callback(self, tier: str):
+        async def callback(interaction: discord.Interaction):
+            await interaction.response.send_modal(BountyAmountModal(self.parent, self.bounty, tier, self.owned[tier]))
+
+        return callback
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return interaction.user.id == self.user_id
+
+
+class BountyView(discord.ui.View):
+    """/club bounty: the running bounties. Pick one, then press Sacrifice."""
+
+    def __init__(self, user_id: int, bounties: list):
+        super().__init__(timeout=300)
+        self.user_id = user_id
+        self.bounties = bounties
+        self.selected = bounties[0].id if bounties else None
+        self.balance: int | None = None
+        self.origin: discord.Interaction | None = None
+        self.sync()
+
+    def sync(self):
+        self.pick.options = [
+            discord.SelectOption(
+                label=f"{number}. {b.club.name}"[:100],
+                value=str(b.id),
+                description=f"{BOUNTY_KIND_TEXT[b.kind][2:]} • {b.filled}/{b.needed}"[:100],
+                default=b.id == self.selected,
+            )
+            for number, b in enumerate(self.bounties, start=1)
+        ] or [discord.SelectOption(label="-", value="0")]
+        self.sacrifice.disabled = not self.bounties
+
+    async def payload(self) -> dict:
+        try:
+            me, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            self.balance = int(me.money)
+        except Exception:
+            log.warning("Could not read the balance for the bounties", exc_info=True)
+        embed = bounty_embed(self.bounties, self.selected, self.balance)
+        files = []
+        chosen = next((b for b in self.bounties if b.id == self.selected), None)
+        if chosen is not None:
+            try:
+                data = await asyncio.to_thread(read_image, chosen.club)
+                name = "bounty" + (os.path.splitext(chosen.club.image.name)[1] or ".png")
+                embed.set_thumbnail(url=f"attachment://{name}")
+                files.append(discord.File(io.BytesIO(data), filename=name))
+            except Exception:
+                log.exception("Could not load the bounty club picture")
+        return {"embed": embed, "view": self, "attachments": files}
+
+    async def refresh(self):
+        """After a sacrifice: show the newest numbers."""
+        if self.origin is None:
+            return
+        try:
+            self.bounties = await ensure_bounties()
+            if self.selected not in [b.id for b in self.bounties]:
+                self.selected = self.bounties[0].id if self.bounties else None
+            self.sync()
+            await self.origin.edit_original_response(**await self.payload())
+        except Exception:
+            log.warning("Could not refresh the bounties", exc_info=True)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your bounty board. Run /club bounty yourself!", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        for child in self.children:
+            child.disabled = True
+        if self.origin is not None:
+            try:
+                await self.origin.edit_original_response(view=self)
+            except discord.HTTPException:
+                pass
+
+    @discord.ui.select(placeholder="Pick a bounty...", options=[discord.SelectOption(label="-", value="0")], row=0)
+    async def pick(self, interaction: discord.Interaction, select: discord.ui.Select):
+        self.selected = int(select.values[0])
+        self.sync()
+        await interaction.response.edit_message(**await self.payload())
+
+    @discord.ui.button(label="Sacrifice copies", emoji="🎯", style=discord.ButtonStyle.success, row=1)
+    async def sacrifice(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.bounties = await ensure_bounties()
+        bounty = next((b for b in self.bounties if b.id == self.selected), None)
+        if bounty is None:
+            self.selected = self.bounties[0].id if self.bounties else None
+            self.sync()
+            await interaction.response.edit_message(**await self.payload())
+            await interaction.followup.send("That bounty is finished. A new one took its place.", ephemeral=True)
+            return
+        player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+        row = await ClubOwnership.objects.filter(player=player, club_id=bounty.club_id).afirst()
+        owned = bounty_copies(row, bounty.kind)
+        if not owned:
+            what = BOUNTY_KIND_TEXT[bounty.kind][2:].lower()
+            await interaction.response.send_message(f"You don't have any {what} of **{bounty.club.name}** to give.", ephemeral=True)
+            return
+        if len(owned) == 1:
+            tier, amount = next(iter(owned.items()))
+            await interaction.response.send_modal(BountyAmountModal(self, bounty, tier, amount))
+            return
+        await interaction.response.send_message(
+            f"Which version of **{bounty.club.name}** do you want to give?", view=BountyTierPick(self.user_id, self, bounty, owned), ephemeral=True
+        )
 
 
 class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
@@ -10829,13 +11359,12 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         view.origin = interaction
 
     @app_commands.command(name="itemgive")
-    @app_commands.describe(user="Who gets the items", item="Which shop item", amount=f"How many (1-{GIVE_MAX})")
-    @app_commands.choices(item=[app_commands.Choice(name=SHOP_ITEMS[key]["name"], value=key) for key in GIVE_ITEMS])
+    @app_commands.describe(user="Who gets the items", item="Which shop item (start typing)", amount=f"How many (1-{GIVE_MAX})")
     async def itemgive(
         self,
         interaction: discord.Interaction,
         user: discord.User,
-        item: app_commands.Choice[str],
+        item: str,
         amount: app_commands.Range[int, 1, GIVE_MAX] = 1,
     ):
         """Bot owner only: give someone shop items for free (no clubs)."""
@@ -10850,12 +11379,24 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         if user.bot:
             await interaction.response.send_message("You can't give items to a bot.", ephemeral=True)
             return
-        key = item.value
+        key = item
         if key not in GIVE_ITEMS:
-            await interaction.response.send_message("You can only give stored shop items.", ephemeral=True)
+            await interaction.response.send_message("Pick one of the stored shop items from the list.", ephemeral=True)
             return
-        added, now_have = await give_item(user.id, key, amount)
         info = SHOP_ITEMS[key]
+        if info.get("once") or info.get("derby_once"):  # something you only get once: an owner gets its price in coins instead
+            player, _ = await Player.objects.aget_or_create(discord_id=user.id)
+            if (info.get("once") and get_inventory(player.extra_data).get(key)) or already_unlocked(player.extra_data, key):
+                if settings.currency_name and info.get("price"):
+                    await player.add_money(info["price"])
+                    await interaction.response.send_message(
+                        f"🎁 {user.mention} already has the {info['name']}, so they got **{info['price']} {settings.currency_name}** instead.",
+                        allowed_mentions=discord.AllowedMentions(users=[user]),
+                    )
+                else:
+                    await interaction.response.send_message(f"{user.mention} already has the {info['name']}.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+                return
+        added, now_have = await give_item(user.id, key, amount)
         if not added:
             await interaction.response.send_message(f"{user.mention} already has the {info['name']}.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
             return
@@ -10863,6 +11404,35 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         if added < amount:
             text += f"\n-# They can only hold {now_have} of these, so that's all they got."
         await interaction.response.send_message(text, allowed_mentions=discord.AllowedMentions(users=[user]))
+
+    @app_commands.command(name="bounty")
+    async def bounty(self, interaction: discord.Interaction):
+        """Sacrifice clubs to the running bounties for coins. When one is full, a new one appears."""
+        if not settings.currency_name:
+            await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
+            return
+        await interaction.response.defer()
+        bounties = await ensure_bounties()
+        if not bounties:
+            await interaction.followup.send("There are no bounties right now.")
+            return
+        view = BountyView(interaction.user.id, bounties)
+        view.origin = interaction
+        payload = await view.payload()
+        await interaction.followup.send(embed=payload["embed"], view=view, files=payload["attachments"])
+
+    @itemgive.autocomplete("item")
+    async def itemgive_autocomplete(self, interaction: discord.Interaction, current: str):
+        """The item picker: every stored item of both shops (Discord only shows 25 at a time)."""
+        needle = (current or "").strip().lower()
+        out = []
+        for key in GIVE_ITEMS:
+            name = SHOP_ITEMS[key]["name"]
+            if needle in name.lower() or needle in key.lower():
+                out.append(app_commands.Choice(name=f"{SHOP_ITEMS[key]['emoji']} {name}"[:100], value=key))
+            if len(out) >= 25:
+                break
+        return out
 
     @app_commands.command(name="spawnchannel", description="Admins: pick the channel where clubs spawn by themselves (no channel = off)")
     @app_commands.describe(channel="The one channel for natural spawns. Leave empty to turn them off")
@@ -12253,6 +12823,10 @@ async def settle_locked(auction, how: str) -> dict:
     """Finish a running auction. The caller holds AUCTION_LOCK. how: "expired", "accepted" or "cancelled"."""
     club = auction.club
     seller_id = auction.seller.discord_id if auction.seller_id else None
+    refunded = None
+    if how == "cancelled" and auction.bid_count > 0 and auction.bidder_id:
+        refunded = (auction.bidder.discord_id, auction.bid)  # the seller pulled it after a bid: the bidder gets the coins back
+        await pay_coins(refunded[0], refunded[1])
     if how != "cancelled" and auction.bid_count > 0 and auction.bidder_id:
         winner_id = auction.bidder.discord_id
         winner, _ = await Player.objects.aget_or_create(discord_id=winner_id)
@@ -12266,7 +12840,7 @@ async def settle_locked(auction, how: str) -> dict:
             seller, _ = await Player.objects.aget_or_create(discord_id=seller_id)
             await record_find(seller, club, auction.tier)
         auction.status = Auction.CANCELLED if how == "cancelled" else Auction.ENDED
-        result = {"kind": "cancelled" if how == "cancelled" else "ended", "seller": seller_id, "price": 0, "how": how}
+        result = {"kind": "cancelled" if how == "cancelled" else "ended", "seller": seller_id, "price": 0, "how": how, "refunded": refunded}
     auction.finished_at = timezone.now()
     await auction.asave(update_fields=["status", "finished_at"])
     return result
@@ -12352,8 +12926,6 @@ async def end_auction(auction_id: int, how: str, by_user_id: int | None = None):
                 return "That isn't your auction.", None
             if how == "accepted" and auction.bid_count < 1:
                 return "Nobody has bid yet, so there's nothing to accept. You can cancel it instead.", None
-            if how == "cancelled" and auction.bid_count > 0:
-                return "Someone has already bid, so you can't withdraw it. Accept the highest bid or let it run.", None
         result = await settle_locked(auction, how)
     return None, result
 
@@ -12486,12 +13058,17 @@ async def post_listing(bot, auction):
         content = f"🌟 **New bot auction: a {auction.tier} club!** The highest bidder when it ends wins it."
     else:
         content = f"💰 New auction from <@{auction.seller.discord_id}>!"
+    role_id = (await load_auction_settings()).ping_role_id  # the role that is pinged for a new listing (set with /auction pingrole)
+    mentions = discord.AllowedMentions.none()
+    if role_id:
+        content = f"<@&{role_id}> {content}"
+        mentions = discord.AllowedMentions(users=False, roles=[discord.Object(id=role_id)])
     message = await channel.send(
         content=content,
         embed=auction_embed(auction),
         file=discord.File(io.BytesIO(image), filename="auction.png"),
         view=auction_view(auction.id),
-        allowed_mentions=discord.AllowedMentions.none(),
+        allowed_mentions=mentions,
     )
     auction.channel_id = channel.id
     auction.message_id = message.id
@@ -12551,6 +13128,9 @@ async def announce_result(bot, auction, result: dict, full_price: bool = False, 
             text += f"\n<@{outbid[0]}> was outbid and their {outbid[1]:,} {money_name()} have been refunded."  # named, not pinged
     elif result["kind"] == "cancelled":
         text = f"↩️ <@{seller}> withdrew {club_text} from the auction."
+        if result.get("refunded"):
+            text += f"\n<@{result['refunded'][0]}> had the highest bid, and their {result['refunded'][1]:,} {money_name()} have been refunded."
+            pings.append(result["refunded"][0])
     else:
         if seller:
             text = f"⌛ Nobody bid on {club_text}, so the auction ended and the club is back with <@{seller}>."
@@ -13059,7 +13639,7 @@ class AuctionGroup(commands.GroupCog, name=AUCTION_GROUP):
             f"Starting bid **{start:,}**, your target **{target:,}** {money_name()}.\n"
             f"It costs **{AUCTION_LIST_COST} {money_name()}** (not refunded, even if you withdraw it). "
             "The copy leaves your collection until it sells or you take it back.\n"
-            "End it any time with `/auction accept` (once someone has bid) or `/auction cancel` (before any bid). "
+            "End it any time with `/auction accept` (once someone has bid) or `/auction cancel` (a bidder gets their coins back). "
             f"After {AUCTION_MAX_DAYS} days it ends by itself: the highest bidder wins, or it comes back to you."
         )
         if last_copy:
@@ -13172,7 +13752,7 @@ class AuctionGroup(commands.GroupCog, name=AUCTION_GROUP):
         if player is None:
             return []
         rows = Auction.objects.select_related("club").filter(seller=player, status=Auction.ACTIVE)
-        rows = rows.filter(bid_count__gt=0) if with_bids else rows.filter(bid_count=0)
+        rows = rows.filter(bid_count__gt=0) if with_bids else rows
         if current:
             rows = rows.filter(club__name__icontains=current)
         choices = []
@@ -13224,7 +13804,7 @@ class AuctionGroup(commands.GroupCog, name=AUCTION_GROUP):
     @app_commands.command(name="cancel")
     @app_commands.describe(auction="Your auction to take back, or the weekly bot auction you want your bid back from")
     async def cancel(self, interaction: discord.Interaction, auction: str):
-        """Take your club back (before any bid), or take back your bid on the weekly bot auction."""
+        """Take your club back from the auction (a bidder is refunded), or take back your bid on the weekly bot auction."""
         try:
             auction_id = int(auction)
         except ValueError:
@@ -13254,16 +13834,14 @@ class AuctionGroup(commands.GroupCog, name=AUCTION_GROUP):
         if found is None or found.status != Auction.ACTIVE or not found.seller_id or found.seller.discord_id != interaction.user.id:
             await interaction.response.send_message("That isn't one of your running auctions.", ephemeral=True)
             return
-        if found.bid_count > 0:
-            await interaction.response.send_message("Someone has already bid, so you can't withdraw it. Accept the highest bid or let it run.", ephemeral=True)
-            return
 
         async def do_cancel(button_interaction: discord.Interaction):
             error = await finish_auction(interaction.client, auction_id, "cancelled", interaction.user.id)
             await button_interaction.edit_original_response(content=error or "↩️ Withdrawn. The club is back in your collection.")
 
+        warning = f"\n<@{found.bidder.discord_id}> has bid **{found.bid:,}** {money_name()}: they get it all back." if found.bid_count > 0 and found.bidder_id else ""
         await interaction.response.send_message(
-            f"Take {auction_label(found.club, found.tier)} back? The {AUCTION_LIST_COST} {money_name()} listing fee isn't refunded.",
+            f"Take {auction_label(found.club, found.tier)} back? The {AUCTION_LIST_COST} {money_name()} listing fee isn't refunded.{warning}",
             view=AuctionConfirmView(interaction.user.id, do_cancel, "Take it back"),
             ephemeral=True,
         )
@@ -13273,6 +13851,24 @@ class AuctionGroup(commands.GroupCog, name=AUCTION_GROUP):
         return await self.own_auction_choices(interaction, current, False)
 
     # ---- channel
+    @app_commands.command(name="pingrole")
+    @app_commands.describe(role="The role to ping for new auctions and the weekly bot auction (leave empty to turn it off)")
+    async def pingrole(self, interaction: discord.Interaction, role: discord.Role | None = None):
+        """Admins: ping a role when a new auction is listed or the weekly bot auction starts."""
+        allowed = await is_admin(interaction)
+        if not allowed and interaction.guild is not None:
+            allowed = bool(getattr(interaction.user, "guild_permissions", None) and interaction.user.guild_permissions.manage_guild)
+        if not allowed:
+            await interaction.response.send_message("Only admins (Manage Server) can set the auction ping role.", ephemeral=True)
+            return
+        config = await load_auction_settings()
+        config.ping_role_id = role.id if role is not None else None
+        await config.asave(update_fields=["ping_role_id"])
+        if role is None:
+            await interaction.response.send_message("✅ New auctions won't ping anyone any more.", ephemeral=True)
+        else:
+            await interaction.response.send_message(f"✅ {role.mention} will be pinged for new auctions and the weekly bot auction.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
     @app_commands.command(name="channel")
     @app_commands.describe(channel="Where auctions, bids and results are posted")
     async def channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
