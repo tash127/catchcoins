@@ -620,7 +620,7 @@ SHOP_ITEMS = {
         "name": "Arena skin",
         "emoji": "🏟️",
         "price": 1500,
-        "info": "A random arena skin you don't own yet, for your matches. Pick it with /derbyclash arena",
+        "info": "A random arena skin you don't own yet, for your matches. Pick it with /derbyclash skins",
         "derby_cap": True,
         "shop": "derby",
         "group": "COSMETICS",
@@ -3212,7 +3212,7 @@ def _build_quest_pool():
     _quest("playbot5", "easy", "botwin", "Play {target} games of /penalty bot", 5, _event("penalty", lambda e, q: e["mode"] == "bot" and e["completed"]))
     _quest("winlong1", "easy", "longwin", "Win a long game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
     _quest("puzzle1", "easy", "puzzle", "Win a puzzle with /club puzzle", 1, _event("puzzle", lambda e, q: e["win"]))
-    _quest("derby_play1", "easy", "derby", "Play 1 Derby Clash game with /derbyclash play", 1, _event("derby"))
+    _quest("derby_play1", "easy", "derby", "Play 1 Derby Clash game with /derbyclash standard", 1, _event("derby"))
     _quest("odyssey_play1", "easy", "derby_odyssey", "Play 1 Derby Clash Odyssey with /derbyclash odyssey", 1, _event("odyssey_start"))
     _quest("roulette_play1", "easy", "derby_roulette", "Play 1 Derby Clash game with /derbyclash roulette", 1, _event("derby", lambda e, q: bool(e.get("roulette"))))
     _quest("scout1", "easy", "scout", "Finish a scouting mission with /club scout", 1, _event("scout"))
@@ -3300,7 +3300,7 @@ def _build_quest_pool():
     _quest("redcardx1", "medium", "redcardx", "Cash out a Red Card Run with /redcard run-extreme", 1, _event("redcard", lambda e, q: e["extreme"]))
     _quest("qmwin3", "medium", "qmwinmany", "Win {target} quick matches (any mode, draws don't count)", 3, _event("quickmatch", lambda e, q: e["win"]))
     _quest("derby_win3", "medium", "derby", "Win {target} Derby Clash games (any difficulty)", 3, _event("derby", lambda e, q: e["win"] and e["mode"] != "friend"))
-    _quest("derby_friend1", "medium", "derby", "Win 1 Derby Clash game against a friend with /derbyclash play", 1, _event("derby", lambda e, q: e["win"] and e["mode"] == "friend"))
+    _quest("derby_friend1", "medium", "derby", "Win 1 Derby Clash game against a friend with /derbyclash standard", 1, _event("derby", lambda e, q: e["win"] and e["mode"] == "friend"))
     _quest("roulette_win3", "medium", "derby_roulette", "Win {target} Derby Clash games with /derbyclash roulette", 3, _event("derby", lambda e, q: e["win"] and bool(e.get("roulette"))))
     _quest("hardpuzzle1", "medium", "hardpuzzle", "Win a hard puzzle with /club puzzle-hard", 1, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
     _quest("buyticket5", "medium", "lottery", "Buy {target} lottery tickets", 5, _event("buy_ticket", lambda e, q: not e["gold"], amount=lambda e, q: e["n"]))
