@@ -167,7 +167,7 @@ class DerbyRewardInline(admin.TabularInline):
 
 @admin.register(DerbySettings)
 class DerbySettingsAdmin(admin.ModelAdmin):
-    list_display = ("__str__", "enabled", "cooldown_minutes", "roulette_cooldown_minutes", "odyssey_cooldown_hours", "turn_seconds")
+    list_display = ("__str__", "enabled", "cooldown_minutes", "roulette_cooldown_minutes", "roulette_friend_cooldown_minutes", "odyssey_cooldown_hours", "turn_seconds")
     inlines = (DerbyRewardInline,)
 
     def has_add_permission(self, request):
