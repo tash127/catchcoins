@@ -804,8 +804,13 @@ class DerbySettings(models.Model):
     )
     roulette_cooldown_minutes = models.PositiveIntegerField(
         default=30,
-        help_text="Minutes a player waits after a /derbyclash roulette match (against the bot or a friend) before the next roulette match. "
-        "Roulette has its own cooldown, separate from the normal matches.",
+        help_text="Minutes a player waits after a /derbyclash roulette match against the bot before the next one. "
+        "Roulette has its own cooldown, separate from the normal matches and from roulette against a friend.",
+    )
+    roulette_friend_cooldown_minutes = models.PositiveIntegerField(
+        default=30,
+        help_text="Minutes a player waits after a /derbyclash roulette match against a friend before the next one. "
+        "Separate from roulette against the bot.",
     )
     odyssey_cooldown_hours = models.PositiveIntegerField(
         default=24,
