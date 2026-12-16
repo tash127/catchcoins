@@ -831,6 +831,8 @@ async def training_bot(types: list, difficulty: str, kits: list, rng=None):
     for club, kit in zip(side.clubs, kits):
         if kit:
             club.attacks = list(kit)
+    for club, kit in zip(side.clubs, A.limit_ultimates([c.attacks for c in side.clubs])):
+        club.attacks = kit  # a squad holds 1 ultimate at most
     return side, pictures
 
 
@@ -1032,7 +1034,7 @@ class TrainingAttacks(discord.ui.View):
         kit = self.kit()
         lines = [f"{A.ATTACKS[k].dot} **{A.ATTACKS[k].name}**: {A.ATTACKS[k].info}" if k else "🔒 Slot 4: empty" for k in kit]
         embed = discord.Embed(title=f"🏋️ Bot club {self.index + 1}: attacks", description="\n".join(lines), color=CORE.GOLD)
-        embed.set_footer(text="Same rules as yours: at least 1 common, max 2 legendaries, slot 4 legendary or ultimate. Bots can't use Ambidexterity, Irish Goodbye or Max Effort Sprint.")
+        embed.set_footer(text="Same rules as yours: at least 1 common, max 2 legendaries, slot 4 legendary or ultimate, 1 ultimate in the whole squad. Bots can't use Ambidexterity, Irish Goodbye or Max Effort Sprint.")
         return embed
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -1051,7 +1053,8 @@ class TrainingAttacks(discord.ui.View):
         return callback
 
     async def random_pressed(self, interaction: discord.Interaction):
-        self.parent.kits[self.index] = A.roll_loadout(random.Random(), bot=True)
+        taken = any(k is not None and A.has_ultimate(k) for i, k in enumerate(self.parent.kits) if i != self.index)
+        self.parent.kits[self.index] = A.roll_loadout(random.Random(), bot=True, allow_ultimate=not taken)
         self.pages = [None] * A.SLOTS
         self.sync()
         await interaction.response.edit_message(embed=self.make_embed(), view=self)
@@ -1078,6 +1081,8 @@ class TrainingAttacks(discord.ui.View):
             else:
                 new[slot] = chosen
             problem = A.validate_loadout(new)
+            if not problem and A.has_ultimate(new) and any(k is not None and A.has_ultimate(k) for i, k in enumerate(self.parent.kits) if i != self.index):
+                problem = "Your whole bot squad can only have 1 ultimate attack. Take it off the other club first."
             if problem:
                 self.sync()
                 await interaction.response.edit_message(embed=self.make_embed(), view=self)
@@ -1122,14 +1127,24 @@ async def roulette_minutes() -> int:
     return D.ROULETTE_COOLDOWN_MINUTES
 
 
+async def roulette_friend_minutes() -> int:
+    try:
+        row = await D.DerbySettings.objects.afirst()
+        if row is not None:
+            return row.roulette_friend_cooldown_minutes
+    except Exception:
+        log.exception("Could not read the Roulette friend cooldown")
+    return D.ROULETTE_FRIEND_COOLDOWN_MINUTES
+
+
 async def roulette_command(interaction: discord.Interaction, opponent):
     enabled, _m, seconds, rewards = await D.load_settings()
     if not enabled:
         await interaction.response.send_message("Derby Clash is switched off right now.", ephemeral=True)
         return
-    minutes = await roulette_minutes()
     uid = interaction.user.id
-    problem, derby, owned = await D.play_check(uid, minutes, mode="roulette")
+    minutes = await (roulette_minutes() if opponent is None else roulette_friend_minutes())  # the bot and a friend have separate cooldowns
+    problem, derby, owned = await D.play_check(uid, minutes, mode="roulette" if opponent is None else "roulette_friend")
     if problem:
         await interaction.response.send_message(problem, ephemeral=True)
         return
@@ -1142,7 +1157,7 @@ async def roulette_command(interaction: discord.Interaction, opponent):
     if opponent.bot or opponent.id == uid:
         await interaction.response.send_message("Pick another player (not yourself or a bot).", ephemeral=True)
         return
-    problem, _, _ = await D.play_check(opponent.id, minutes, opponent.display_name, mode="roulette")
+    problem, _, _ = await D.play_check(opponent.id, minutes, opponent.display_name, mode="roulette_friend")
     if problem:
         await interaction.response.send_message(problem, ephemeral=True)
         return
@@ -1189,7 +1204,7 @@ def charm_embed(title: str, key: str, note: str = "") -> discord.Embed:
 
 
 def skin_embed(title: str, skin: str, note: str = "") -> discord.Embed:
-    embed = discord.Embed(title=title, description=f"{D.SKIN_EMOJI[skin]} **{D.SKIN_NAMES[skin]}**" + (f"\n{note}" if note else "") + f"\nPick it with /{GROUP} arena.", color=CORE.GOLD)
+    embed = discord.Embed(title=title, description=f"{D.SKIN_EMOJI[skin]} **{D.SKIN_NAMES[skin]}**" + (f"\n{note}" if note else "") + f"\nPick it with /{GROUP} skins.", color=CORE.GOLD)
     return embed
 
 
@@ -1677,7 +1692,7 @@ async def profile_command(interaction: discord.Interaction, target):
 
 
 # ---------------------------------------------------------------------------
-# /derbyclash arena
+# /derbyclash skins
 # ---------------------------------------------------------------------------
 
 
@@ -1724,7 +1739,7 @@ class ArenaView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
-            await interaction.response.send_message("This isn't your menu. Run /derbyclash arena yourself!", ephemeral=True)
+            await interaction.response.send_message("This isn't your menu. Run /derbyclash skins yourself!", ephemeral=True)
             return False
         return True
 
@@ -1806,11 +1821,18 @@ class CharmEquip(discord.ui.View):
         slots = self.parent.slots()
         ids = [i for i in self.derby["squad"] if i is not None]
 
+        source = self.parent.club_id
+        has_ultimate = A.has_ultimate(slots)
+        copied = list(slots)
+        if has_ultimate:  # only 1 ultimate in the squad: the other clubs get an empty slot 4
+            copied = [None if (k and A.ATTACKS[k].tier == "ultimate") else k for k in slots]
+
         def save(d, p, extra):
             for cid in ids:
-                d["loadouts"][str(cid)] = list(slots)
+                d["loadouts"][str(cid)] = list(slots) if cid == source else list(copied)
             return d
 
         self.parent.derby = await D.derby_edit(self.parent.user_id, save)
         self.parent.sync()
-        await interaction.response.edit_message(content="Copied these attacks to all 3 clubs.", embed=self.make_embed(), view=self)
+        note = " Your squad can only have 1 ultimate, so it stays on this club and the others have an empty slot 4." if has_ultimate else ""
+        await interaction.response.edit_message(content="Copied these attacks to all 3 clubs." + note, embed=self.make_embed(), view=self)
