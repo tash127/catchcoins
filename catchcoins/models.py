@@ -174,6 +174,12 @@ SHOP_ITEM_CHOICES = [
     ("redcard_extreme", "Extreme extra try"),
     ("attack_chest", "Attack chest"),
     ("shard_box", "Manager shard box"),
+    ("attack_chest_plus", "Attack chest plus"),
+    ("attack_token", "Attack token"),
+    ("hp_token", "HP token"),
+    ("odyssey_charm", "Odyssey charm"),
+    ("charm_slot", "Extra charm slot"),
+    ("arena_skin", "Arena skin"),
 ]
 
 
@@ -267,6 +273,12 @@ PASS_ITEMS = [
     ("rc_extreme_ticket", "Extreme run ticket"),
     ("attack_chest", "Attack chest"),
     ("shard_box", "Manager shard box"),
+    ("attack_chest_plus", "Attack chest plus"),
+    ("attack_token", "Attack token"),
+    ("hp_token", "HP token"),
+    ("odyssey_charm", "Odyssey charm"),
+    ("charm_slot", "Extra charm slot"),
+    ("arena_skin", "Arena skin"),
 ]
 PASS_FRAMES = [
     ("shiny", "Shiny"),
@@ -460,6 +472,12 @@ class AuctionSettings(models.Model):
         help_text="Tick to run the weekly bot auctions: every Monday a random cosmic club, and every Thursday a random "
         "prismatic club (plus a 1 in 4 chance of a random eclipse club). Each starts at 100 coins and runs 7 days, "
         "ending at midnight UK time. Untick to stop new ones.",
+    )
+    ping_role_id = models.BigIntegerField(
+        null=True,
+        blank=True,
+        help_text="A role that is pinged when a new club is listed and when a weekly bot auction starts (not for bids or results). "
+        "Set it in Discord with /auction pingrole, or type the role's ID here. Leave blank for no ping.",
     )
 
     class Meta:
@@ -719,6 +737,12 @@ DERBY_REWARD_ITEMS = [
     ("shard_box", "Manager shard box"),
     ("rc_ticket", "Red Card Run ticket"),
     ("rc_extreme_ticket", "Extreme run ticket"),
+    ("attack_chest_plus", "Attack chest plus"),
+    ("attack_token", "Attack token"),
+    ("hp_token", "HP token"),
+    ("odyssey_charm", "Odyssey charm"),
+    ("charm_slot", "Extra charm slot"),
+    ("arena_skin", "Arena skin"),
 ]
 
 
@@ -778,6 +802,15 @@ class DerbySettings(models.Model):
         validators=[MinValueValidator(10)],
         help_text="Seconds a player has to pick an attack. Three turns in a row without a pick counts as a resign.",
     )
+    roulette_cooldown_minutes = models.PositiveIntegerField(
+        default=30,
+        help_text="Minutes a player waits after a /derbyclash roulette match (against the bot or a friend) before the next roulette match. "
+        "Roulette has its own cooldown, separate from the normal matches.",
+    )
+    odyssey_cooldown_hours = models.PositiveIntegerField(
+        default=24,
+        help_text="Hours a player waits to start a new /derbyclash odyssey after the last one ended (won, lost or resigned).",
+    )
 
     class Meta:
         verbose_name = "derby clash settings"
@@ -815,3 +848,31 @@ class DerbyReward(models.Model):
     def clean(self):
         if not self.coins and not self.item:
             raise ValidationError("Give some coins, an item, or delete this line.")
+
+
+
+class Bounty(models.Model):
+    """One /club bounty: a club the server is collecting copies of. Players sacrifice copies for coins until it is full."""
+
+    NORMAL = "normal"
+    SHINY = "shiny"
+    SPECIAL = "special"
+    KIND_CHOICES = [
+        (NORMAL, "Normal (base, legacy or featured copies)"),
+        (SHINY, "Shiny copies"),
+        (SPECIAL, "Prismatic, cosmic or eclipse copies"),
+    ]
+
+    club = models.ForeignKey(Club, related_name="bounties", on_delete=models.CASCADE)
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES)
+    needed = models.PositiveSmallIntegerField(help_text="How many copies fill the bounty.")
+    filled = models.PositiveSmallIntegerField(default=0)
+    created = models.DateTimeField(auto_now_add=True)
+    active = models.BooleanField(default=True, help_text="Untick to take this bounty away (a new one replaces it).")
+
+    class Meta:
+        ordering = ["id"]
+        verbose_name_plural = "bounties"
+
+    def __str__(self):
+        return f"{self.club} ({self.kind}, {self.filled}/{self.needed})"
