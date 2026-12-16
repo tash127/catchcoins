@@ -187,7 +187,6 @@ ATTACK_LIST = (
     _a("finishing", "Phenomenal Finishing", "legendary", "80 to the active club", active=80),
     _a("blitz", "Blitz Curler", "legendary", "50 to the active club, 20 to each other club", active=50, bench_each=20),
     _a("header", "Bullet Header", "legendary", "100 to the active club, your active club loses 10 HP", active=100, recoil=10),
-    _a("pulga", "Pulga's Instinct", "legendary", "300 to the active club, 0 against cosmic and eclipse", active=300, immune=("cosmic", "eclipse")),
     _a("retreat", "Retreat", "legendary", "Swap your active club for a bench club you pick, the club you take off heals 30 HP", retreat=30),
     _a("ambi", "Ambidexterity", "legendary", "Use 2 of your attacks at once: any attack, then a rare or lower one", double=True),
     _a("gegen", "Gegenpress", "legendary", "30 to every club", all_each=30),
@@ -198,7 +197,8 @@ ATTACK_LIST = (
     # ultimate: cooldown 5, slot 4
     _a("hypnosis", "Hypnosis", "ultimate", "Their next attack hits them instead, and any heal or block it gives goes to you", hypno=True),
     _a("glove", "Dexter Glove", "ultimate", "Steal 50 HP from the active club and add it to yours, up to 50 above max", active=50, steal=50),
-    _a("krnl", "Krnl Superuser", "ultimate", "30 to every club each turn for 2 turns, your clubs lose 5 each turn for 2 turns", drain=30, drain_turns=2, drain_all=True, self_drain=5, self_drain_turns=2),
+    _a("pulga", "Pulga's Instinct", "ultimate", "50% chance to deal 300 to the active club, otherwise 0", active=300, chance=50),
+    _a("krnl", "Krnl Superuser", "ultimate", "50 to every club each turn for 2 turns (300 in all), your clubs lose 5 each turn for 2 turns", drain=50, drain_turns=2, drain_all=True, self_drain=5, self_drain_turns=2),
     _a("vsyk", "Max Effort Sprint", "ultimate", "100 to a club of theirs that you choose", pick_hit=100),
     _a("goldcard", "Gold Card", "ultimate", "Their next turn is skipped so you attack again, and your cooldowns go down by 1", extra_turn=True, cd_minus=1),
     _a("lifeline", "Miracle Lifeline", "ultimate", "Bring back one fainted club with half its HP", revive=50),
@@ -283,6 +283,34 @@ def validate_loadout(slots, owned=None) -> str | None:
         if any(s not in owned for s in chosen):
             return "You don't own that attack."
     return None
+
+
+MAX_SQUAD_ULTIMATES = 1  # a whole squad (all 3 clubs together) can hold this many ultimate attacks
+
+
+def has_ultimate(kit) -> bool:
+    return any(k and ATTACKS[k].tier == "ultimate" for k in kit)
+
+
+def validate_squad(kits) -> str | None:
+    """None when the clubs' attacks together hold at most 1 ultimate, else the reason they don't."""
+    if sum(1 for kit in kits for k in kit if k and ATTACKS[k].tier == "ultimate") > MAX_SQUAD_ULTIMATES:
+        return "Your whole squad can only have 1 ultimate attack."
+    return None
+
+
+def limit_ultimates(kits) -> list:
+    """The same kits, but only the first ultimate in the squad is kept; any other ultimate leaves its slot 4 empty."""
+    out, seen = [], 0
+    for kit in kits:
+        kit = list(kit)
+        for i, k in enumerate(kit):
+            if k and ATTACKS[k].tier == "ultimate":
+                seen += 1
+                if seen > MAX_SQUAD_ULTIMATES:
+                    kit[i] = None
+        out.append(kit)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1160,12 +1188,12 @@ BOT_NEVER = ("ambi", "irish", "vsyk")  # attacks a bot never uses (it can't pick
 BOSS_ULTIMATES = tuple(a.key for a in ATTACK_LIST if a.tier == "ultimate" and a.key not in BOT_NEVER)  # what an Odyssey boss can hold
 
 
-def roll_loadout(rng=None, bot: bool = False) -> list:
+def roll_loadout(rng=None, bot: bool = False, allow_ultimate: bool = True) -> list:
     """Four completely random attacks for one club (Roulette): any attack, owned or not, within the usual rules (slot 4 a legendary or an ultimate,
-    at most 2 legendaries, at least 1 starter or common). A bot's club never gets an attack a bot can't use."""
+    at most 2 legendaries, at least 1 starter or common). A bot's club never gets an attack a bot can't use. `allow_ultimate` False: slot 4 is a legendary."""
     rng = rng or random
     pool = [a.key for a in ATTACK_LIST if not (bot and a.key in BOT_NEVER)]
-    top = [k for k in pool if ATTACKS[k].tier in ("legendary", "ultimate")]
+    top = [k for k in pool if ATTACKS[k].tier == "legendary" or (allow_ultimate and ATTACKS[k].tier == "ultimate")]
     low = [k for k in pool if ATTACKS[k].tier != "ultimate"]
     for _ in range(1000):
         last = rng.choice(top)
@@ -1173,6 +1201,17 @@ def roll_loadout(rng=None, bot: bool = False) -> list:
         if validate_loadout(kit) is None:
             return kit
     return list(DEFAULT_LOADOUT)
+
+
+def roll_squad(count: int, rng=None, bot: bool = False, have_ultimate: bool = False) -> list:
+    """Random kits for a whole squad (Roulette): at most 1 ultimate across all of them (none if `have_ultimate`)."""
+    rng = rng or random
+    kits = []
+    for _ in range(count):
+        kit = roll_loadout(rng, bot=bot, allow_ultimate=not have_ultimate)
+        have_ultimate = have_ultimate or has_ultimate(kit)
+        kits.append(kit)
+    return kits
 
 
 def bot_kit(difficulty: str, rng=None, boss: bool = False) -> list:
