@@ -53,9 +53,16 @@ CHARM_DUPLICATE_COINS = 1000  # what a charm you already have pays back
 ODYSSEY_PRIZE = (5000, [("prismatic_pack", 1), ("shiny_pack", 3)])  # finishing all 5 rounds of an Odyssey
 ODYSSEY_COOLDOWN_HOURS = 24
 ROULETTE_COOLDOWN_MINUTES = 30
-SKIN_ORDER = ("classic", "night", "snow", "sand", "neon", "tidebound", "sunset", "lava", "gold")
-SKIN_NAMES = {"classic": "Classic", "night": "Night Match", "snow": "Snow Pitch", "sand": "Sandy Beach", "neon": "Neon Grid", "tidebound": "Tidebound", "sunset": "Sunset", "lava": "Lava Field", "gold": "Gold Cup"}
-SKIN_EMOJI = {"classic": "🟩", "night": "🌙", "snow": "❄️", "sand": "🏖️", "neon": "🟣", "tidebound": "🌊", "sunset": "🌅", "lava": "🌋", "gold": "🏆"}
+ROULETTE_FRIEND_COOLDOWN_MINUTES = 30
+ROULETTE_SQUADS = {  # the bot's squad in Roulette, one entry per club: a version, or "legacy" (a legacy club in its normal version)
+    "easy": ("legacy", "normal", "normal"),
+    "medium": ("prismatic", "prismatic", "normal"),
+    "hard": ("prismatic", "prismatic", "cosmic"),
+    "extreme": ("eclipse", "cosmic", "shiny"),
+}
+SKIN_ORDER = ("classic", "night", "snow", "sand", "neon", "tidebound", "sunset", "lava", "gold", "cherry", "cage")
+SKIN_NAMES = {"classic": "Classic", "night": "Night Match", "snow": "Snow Pitch", "sand": "Sandy Beach", "neon": "Neon Grid", "tidebound": "Tidebound", "sunset": "Sunset", "lava": "Lava Field", "gold": "Gold Cup", "cherry": "Cherry Blossom", "cage": "Street Cage"}
+SKIN_EMOJI = {"classic": "🟩", "night": "🌙", "snow": "❄️", "sand": "🏖️", "neon": "🟣", "tidebound": "🌊", "sunset": "🌅", "lava": "🌋", "gold": "🏆", "cherry": "🌸", "cage": "⛓️"}
 LIGHT_SKINS = ("snow", "sand")  # names and BENCH get a dark outline on these
 FRIEND_ASK_SECONDS = 60
 STARTER_PICK_SECONDS = 60
@@ -76,7 +83,7 @@ DEFAULT_REWARDS = {  # used when the admin panel has no rows (coins, [(item, amo
     "loss": (100, [("lottery_ticket", 1)]),
 }
 
-COOLDOWN_MODES = ("easy", "medium", "hard", "extreme", "friend", "roulette", "odyssey")  # each one has its own cooldown (roulette and odyssey set their own length)
+COOLDOWN_MODES = ("easy", "medium", "hard", "extreme", "friend", "roulette", "roulette_friend", "odyssey")  # each one has its own cooldown (roulette and odyssey set their own length)
 TIER_ORDER = ("normal", "shiny", "prismatic", "cosmic", "eclipse")
 TIER_TEXT = {"normal": "⚪ Normal", "shiny": "💎 Shiny", "prismatic": "🌈 Prismatic", "cosmic": "🌌 Cosmic", "eclipse": "🌑 Eclipse"}
 
@@ -232,13 +239,38 @@ def loadout_for(derby: dict, club_id: int) -> list:
     return list(slots) if slots else list(A.DEFAULT_LOADOUT)
 
 
-def clean_loadout(derby: dict, club_id: int) -> list:
-    """A saved loadout cut down to attacks the player still owns (it always stays valid)."""
+def own_clean_loadout(derby: dict, club_id: int) -> list:
+    """A saved loadout cut down to attacks the player still owns (it always stays valid), before the squad's 1-ultimate rule."""
     owned = owned_attacks(derby)
     slots = [s if s in owned else None for s in loadout_for(derby, club_id)]
     if A.validate_loadout(slots, owned) is not None:
         slots = list(A.DEFAULT_LOADOUT)
     return slots
+
+
+def squad_ids(derby: dict) -> list:
+    return [i for i in derby["squad"] if i is not None]
+
+
+def clean_loadout(derby: dict, club_id: int) -> list:
+    """The attacks a club really uses: its saved loadout, but a whole squad can hold only 1 ultimate.
+    If saved loadouts have more, the club that comes first in the squad keeps its ultimate and the later ones have an empty slot 4."""
+    slots = own_clean_loadout(derby, club_id)
+    ids = squad_ids(derby)
+    if club_id in ids and A.has_ultimate(slots):
+        for earlier in ids[: ids.index(club_id)]:
+            if A.has_ultimate(own_clean_loadout(derby, earlier)):
+                slots = [None if (k and A.ATTACKS[k].tier == "ultimate") else k for k in slots]
+                break
+    return slots
+
+
+def other_ultimate_club(derby: dict, club_id: int):
+    """The id of another squad club that really has an ultimate equipped, or None."""
+    for cid in squad_ids(derby):
+        if cid != club_id and A.has_ultimate(clean_loadout(derby, cid)):
+            return cid
+    return None
 
 
 async def derby_edit(user_id: int, change):
@@ -573,9 +605,10 @@ def choose_clubs(pool: list, count: int, used: list, rng) -> list:
     return picked
 
 
-async def make_bot_side(difficulty: str, rng=None, boss: bool = False, plan_override=None):
+async def make_bot_side(difficulty: str, rng=None, boss: bool = False, plan_override=None, roulette: bool = False):
     """The bot's squad and attacks. Returns (side, {club id: picture bytes}). Raises ValueError with no clubs in the game.
-    `boss`: the prismatic club of an Extreme squad holds one ultimate (the Odyssey boss). `plan_override`: a list of (club, tier) to use instead (Training)."""
+    `boss`: the prismatic club of an Extreme squad holds one ultimate (the Odyssey boss). `plan_override`: a list of (club, tier) to use instead (Training).
+    `roulette`: the tougher Roulette squads (Easy: 1 legacy + 2 normal, Medium: 2 prismatic + 1 normal, Hard: 2 prismatic + 1 cosmic, Extreme: 1 eclipse + 1 cosmic + 1 shiny)."""
     rng = rng or random.Random()
     everyone = [c async for c in Club.objects.filter(enabled=True).select_related("family")]
     normal = [c for c in everyone if not c.is_legacy] or everyone
@@ -583,7 +616,16 @@ async def make_bot_side(difficulty: str, rng=None, boss: bool = False, plan_over
     if not everyone:
         raise ValueError("There are no clubs in the game yet.")
     plan: list = []  # (club, tier)
-    if difficulty == "easy":
+    if roulette:
+        kinds = ROULETTE_SQUADS[difficulty]
+        old = choose_clubs(legacy, kinds.count("legacy"), [], rng) if legacy else []
+        rest = choose_clubs(normal, 3 - len(old), old, rng)
+        for kind in kinds:
+            if kind == "legacy" and old:
+                plan.append((old.pop(0), "normal"))  # a legacy club in its normal version
+            else:
+                plan.append((rest.pop(0), "normal" if kind == "legacy" else kind))
+    elif difficulty == "easy":
         plan = [(c, "normal") for c in choose_clubs(normal, 3, [], rng)]
     elif difficulty == "medium":  # 2 normal clubs and 1 shiny club
         base = choose_clubs(normal, 3, [], rng)
@@ -780,6 +822,41 @@ def draw_skin(skin: str) -> Image.Image:
         for sx in range(PX0 + 60, PX1, 120):
             for sy in (PY0 + 18, PY1 - 18):
                 d.polygon([(sx, sy - 7), (sx + 6, sy), (sx, sy + 7), (sx - 6, sy)], fill=(246, 214, 110))
+    elif skin == "cherry":
+        _stripes(d, (248, 214, 226), (244, 204, 220))
+        _lines(d, (255, 248, 250))
+        bl = _blank()
+        bd = ImageDraw.Draw(bl)
+        for _ in range(70):  # petals on the grass
+            x, y = rng.randint(PX0, PX1), rng.randint(PY0, PY1)
+            w, h = rng.randint(5, 9), rng.randint(3, 6)
+            bd.ellipse([x - w, y - h, x + w, y + h], fill=rng.choice(((255, 170, 200, 200), (255, 192, 214, 210), (240, 140, 180, 190))))
+        _overlay(bg, bl)
+        d = ImageDraw.Draw(bg)
+        for (sx, sy, ex, ey) in ((PX0, PY0 + 26, PX0 + 250, PY0 - 4), (PX1, PY1 - 30, PX1 - 260, PY1 + 2)):  # a blossom branch in two corners
+            d.line([(sx, sy), ((sx + ex) / 2, (sy + ey) / 2 + 14), (ex, ey)], fill=(92, 58, 52), width=5)
+            for k in range(9):
+                t = (k + 1) / 10
+                x = sx + (ex - sx) * t + rng.randint(-8, 8)
+                y = sy + (ey - sy) * t + 14 * math.sin(t * math.pi) + rng.randint(-10, 10)
+                for _ in range(5):
+                    ox, oy = x + rng.randint(-7, 7), y + rng.randint(-7, 7)
+                    d.ellipse([ox - 5, oy - 5, ox + 5, oy + 5], fill=(255, 176, 206))
+                d.ellipse([x - 2, y - 2, x + 2, y + 2], fill=(255, 226, 120))
+    elif skin == "cage":
+        _stripes(d, (46, 48, 54), (52, 54, 61))
+        sc = _blank()
+        sd = ImageDraw.Draw(sc)
+        for _ in range(90):  # scratches on the concrete
+            x, y = rng.randint(PX0, PX1), rng.randint(PY0, PY1)
+            ln = rng.randint(14, 44)
+            sd.line([(x, y), (x + ln, y + rng.randint(-8, 8))], fill=(150, 152, 160, 60), width=1)
+        _overlay(bg, sc)
+        d = ImageDraw.Draw(bg)
+        _lines(d, (240, 150, 30))
+        for x in range(PX0, PX1, 14):  # the cage fence: a zig-zag along the top and bottom
+            d.line([(x, PY0 - 5), (x + 7, PY0 + 4), (x + 14, PY0 - 5)], fill=(120, 124, 134), width=2)
+            d.line([(x, PY1 + 5), (x + 7, PY1 - 4), (x + 14, PY1 + 5)], fill=(120, 124, 134), width=2)
     else:  # classic
         _stripes(d, (34, 120, 56), (38, 130, 62))
         _lines(d, (225, 240, 225))
@@ -1280,7 +1357,7 @@ class Match:
         now = timezone.now()
         next_time = now + timedelta(minutes=self.cooldown)
         friend = self.kind == "friend"
-        last_key = "roulette" if self.roulette else ("friend" if friend else self.difficulty)  # which cooldown this match starts
+        last_key = ("roulette_friend" if friend else "roulette") if self.roulette else ("friend" if friend else self.difficulty)  # which cooldown this match starts
         win_key = (("roulette_friend" if friend else "roulette_bot") if self.roulette else last_key)  # which win counter it adds to
         lines = []
         for i in self.human_sides():
@@ -1342,7 +1419,7 @@ class Match:
         self.final = {
             "headline": headline,
             "lines": lines,
-            "next": f"Next {'roulette' if self.roulette else ('friend' if friend else DIFF_NAME[self.difficulty])} match <t:{int(next_time.timestamp())}:R>",
+            "next": f"Next {('roulette friend' if friend else 'roulette') if self.roulette else ('friend' if friend else DIFF_NAME[self.difficulty])} match <t:{int(next_time.timestamp())}:R>",
         }
         data = await asyncio.to_thread(render_pitch, self.snapshot(), self.cache)
         embed = discord.Embed(
@@ -1791,7 +1868,7 @@ class AttacksView(discord.ui.View):
         embed = discord.Embed(title=f"Attacks: {row.club.name}", description=header + slot_text(slots), color=CORE.GOLD)
         legends = sum(1 for k in slots if k and A.ATTACKS[k].tier == "legendary")
         embed.set_footer(
-            text=f"Slots 1-3 are needed, slot 4 is legendary or ultimate only (1 ultimate per club). Max {A.MAX_LEGENDARY} legendaries and at least 1 starter or common attack per club. "
+            text=f"Slots 1-3 are needed, slot 4 is legendary or ultimate only (1 ultimate in your whole squad). Max {A.MAX_LEGENDARY} legendaries and at least 1 starter or common attack per club. "
             f"Saved automatically. ({legends}/{A.MAX_LEGENDARY} legendary)"
         )
         return embed
@@ -1840,6 +1917,11 @@ class AttacksView(discord.ui.View):
             else:
                 new[slot] = chosen
             problem = A.validate_loadout(new, owned_attacks(self.derby))
+            if not problem and A.has_ultimate(new):
+                holder = other_ultimate_club(self.derby, self.club_id)
+                if holder is not None:
+                    name = self.owned[holder].club.name if holder in self.owned else "another club"
+                    problem = f"Your whole squad can only have 1 ultimate attack, and {name} already has one. Take it off {name} first."
             if problem:
                 self.sync()
                 await interaction.response.edit_message(embed=self.make_embed(), view=self)
@@ -2182,7 +2264,7 @@ async def play_check(user_id: int, minutes: int, name: str = "You", mode: str | 
         return (problem if name == "You" else f"{name} hasn't set up their squad yet."), derby, owned
     until = cooldown_left(derby, minutes, mode) if mode else None
     if until is not None:
-        what = {"friend": "a friend match", "easy": "an Easy match", "medium": "a Medium match", "hard": "a Hard match", "extreme": "an Extreme match", "roulette": "a Roulette match", "odyssey": "an Odyssey"}[mode]
+        what = {"friend": "a friend match", "easy": "an Easy match", "medium": "a Medium match", "hard": "a Hard match", "extreme": "an Extreme match", "roulette": "a Roulette match against the bot", "roulette_friend": "a Roulette match against a friend", "odyssey": "an Odyssey"}[mode]
         return f"{name} can play {what} again <t:{int(until.timestamp())}:R>.", derby, owned
     return None, derby, owned
 
@@ -2208,11 +2290,12 @@ class Adapter:
 
 
 def roll_roulette(*sides, rng=None):
-    """Roulette: every club of every side gets 4 completely random attacks of its own (a bot club never gets an attack a bot can't use)."""
+    """Roulette: every club of every side gets 4 completely random attacks of its own, with at most 1 ultimate in a squad
+    (a bot club never gets an attack a bot can't use)."""
     rng = rng or random.Random()
     for side in sides:
-        for club in side.clubs:
-            club.attacks = A.roll_loadout(rng, bot=side.is_bot)
+        for club, kit in zip(side.clubs, A.roll_squad(len(side.clubs), rng, bot=side.is_bot)):
+            club.attacks = kit
 
 
 def roulette_text(side) -> str:
@@ -2252,11 +2335,25 @@ class DifficultyView(discord.ui.View):
 
     def make_embed(self) -> discord.Embed:
         coach = equipped_coach(self.derby, self.coaches)
+        if self.roulette:  # the Roulette bots are tougher, and every club has random attacks
+            squads = {
+                "easy": "1 legacy club and 2 normal clubs",
+                "medium": "2 prismatic clubs and 1 normal club",
+                "hard": "2 prismatic clubs and 1 cosmic club",
+                "extreme": "1 eclipse, 1 cosmic and 1 shiny club",
+            }
+        else:
+            squads = {
+                "easy": "3 normal clubs, simple attacks",
+                "medium": "2 normal clubs and 1 shiny club, common and rare attacks",
+                "hard": "2 shiny clubs and 1 legacy club, rare and legendary attacks",
+                "extreme": "1 prismatic, 1 shiny and 1 shiny legacy club, 2 legendary attacks each",
+            }
         lines = [
-            f"{DIFF_EMOJI['easy']} **Easy**: 3 normal clubs, simple attacks. Win: {reward_text(*self.rewards['easy'])}",
-            f"{DIFF_EMOJI['medium']} **Medium**: 2 normal clubs and 1 shiny club, common and rare attacks. Win: {reward_text(*self.rewards['medium'])}",
-            f"{DIFF_EMOJI['hard']} **Hard**: 2 shiny clubs and 1 legacy club, rare and legendary attacks. Win: {reward_text(*self.rewards['hard'])}",
-            f"{DIFF_EMOJI['extreme']} **Extreme**: 1 prismatic, 1 shiny and 1 shiny legacy club, 2 legendary attacks each. Win: {reward_text(*self.rewards['extreme'])}",
+            f"{DIFF_EMOJI['easy']} **Easy**: {squads['easy']}. Win: {reward_text(*self.rewards['easy'])}",
+            f"{DIFF_EMOJI['medium']} **Medium**: {squads['medium']}. Win: {reward_text(*self.rewards['medium'])}",
+            f"{DIFF_EMOJI['hard']} **Hard**: {squads['hard']}. Win: {reward_text(*self.rewards['hard'])}",
+            f"{DIFF_EMOJI['extreme']} **Extreme**: {squads['extreme']}. Win: {reward_text(*self.rewards['extreme'])}",
             "",
             *self.cooldown_lines(),
             f"Losing any match pays {reward_text(*self.rewards['loss'])}. Resigning pays nothing.",
@@ -2272,7 +2369,7 @@ class DifficultyView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user.id:
-            await interaction.response.send_message("This isn't your menu. Run /derbyclash play yourself!", ephemeral=True)
+            await interaction.response.send_message("This isn't your menu. Run /derbyclash standard yourself!", ephemeral=True)
             return False
         return True
 
@@ -2291,7 +2388,7 @@ class DifficultyView(discord.ui.View):
             return
         try:
             side0, images, info = await side_for(self.user, derby, owned, self.coaches, 0)
-            side1, pictures = await make_bot_side(diff)
+            side1, pictures = await make_bot_side(diff, roulette=self.roulette)
         except ValueError as error:
             await interaction.response.edit_message(content=str(error), embed=None, view=None)
             return
@@ -2375,7 +2472,7 @@ class ChallengeView(discord.ui.View):
         problems = []
         data = {}
         for user in (self.challenger, self.opponent):
-            problem, derby, owned = await play_check(user.id, self.cooldown, "You" if user.id == interaction.user.id else user.display_name, mode="roulette" if self.roulette else "friend")
+            problem, derby, owned = await play_check(user.id, self.cooldown, "You" if user.id == interaction.user.id else user.display_name, mode="roulette_friend" if self.roulette else "friend")
             if problem:
                 problems.append(problem)
             data[user.id] = (derby, owned)
@@ -2583,7 +2680,7 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
         coach = equipped_coach(derby, coaches)
         embed = discord.Embed(title="Your Derby Clash squad", description="\n".join(squad_lines(derby, owned, coach)), color=CORE.GOLD)
         embed.add_field(name="Manager", value=f"{coach.name} ({coach.boost_text()})", inline=False)
-        embed.set_footer(text=f"Give them attacks with /{GROUP} setup, then play with /{GROUP} play.")
+        embed.set_footer(text=f"Give them attacks with /{GROUP} setup, then play with /{GROUP} standard.")
         await interaction.followup.send(embed=embed, ephemeral=True)
 
     @loadout.autocomplete("club1")
@@ -2635,9 +2732,9 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
         await interaction.followup.send(ephemeral=True, files=files, **payload)
         view.origin = interaction
 
-    @app_commands.command(name="play", description="Play a Derby Clash match against the bot, or challenge a friend")
+    @app_commands.command(name="standard", description="Play a Derby Clash match against the bot, or challenge a friend")
     @app_commands.describe(opponent="Leave empty to play the bot, or pick a friend to challenge")
-    async def play(self, interaction: discord.Interaction, opponent: discord.User | None = None):
+    async def standard(self, interaction: discord.Interaction, opponent: discord.User | None = None):
         enabled, minutes, seconds, rewards = await load_settings()
         if not enabled:
             await interaction.response.send_message("Derby Clash is switched off right now.", ephemeral=True)
@@ -2698,8 +2795,8 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
     async def training(self, interaction: discord.Interaction):
         await CORE.load_sibling("modes").training_command(interaction)
 
-    @app_commands.command(name="arena", description="Pick the arena skin for your matches")
-    async def arena(self, interaction: discord.Interaction):
+    @app_commands.command(name="skins", description="Pick the arena skin for your matches")
+    async def skins(self, interaction: discord.Interaction):
         await CORE.load_sibling("modes").arena_command(interaction)
 
     @app_commands.command(name="shop", description="Buy attacks, tokens, Odyssey charms and arena skins")
