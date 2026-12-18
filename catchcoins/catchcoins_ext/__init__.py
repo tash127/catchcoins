@@ -63,11 +63,11 @@ TWIN_CHANCE = 0.10  # chance that /guesstheclub shows two clubs (0.10 = 10%)
 TRIPLE_TIME = 120  # seconds a triple round (3 clubs) stays open
 TRIPLE_CHANCE = 0.03  # chance that /guesstheclub shows three clubs (0.03 = 3%)
 GUESS_COOLDOWN = 10  # seconds before the same person can start another round
-LEGACY_WEIGHT = 0.3  # legacy clubs come up this many times as often in /guesstheclub (1.0 = same)
-FEATURED_WEIGHT = 3.0  # featured clubs come up this many times as often in /guesstheclub
+LEGACY_SPAWN_CHANCE = 1 / 15  # the chance that a spawned club (/guesstheclub, natural spawns, puzzles, blur, scouting...) is a legacy one
+FEATURED_WEIGHT = 3.0  # featured clubs come up this many times as often as other clubs of the same kind (legacy or not)
 
 # Chances that a spawned club is special. They are separate slices of one roll, so they never overlap.
-SHINY_CHANCE = 1 / 20  # shiny 💎, about 1 in 20
+SHINY_CHANCE = 1 / 30  # shiny 💎, about 1 in 30
 PRISMATIC_CHANCE = 1 / 100  # prismatic 🌈, about 1 in 100
 COSMIC_CHANCE = 1 / 150  # cosmic 🌌, about 1 in 150 (can't be crafted, only caught)
 ECLIPSE_CHANCE = 1 / 500  # eclipse 🌑, about 1 in 500, the rarest (can't be crafted, only caught)
@@ -80,7 +80,7 @@ PRISMATIC_COST = 5  # shiny copies of a club needed to rank it up into a prismat
 
 PACK_PRICE = 250
 PACK_SIZE = 5
-PACK_LEGACY_WEIGHT = 0.2  # legacy clubs come up this many times as often in packs
+LEGACY_PACK_CHANCE = 1 / 10  # the chance that a club from a pack (club pack, shiny pack, daily pack, ...) is a legacy one
 DUPLICATE_REFUND = 0  # coins given back for each club in a pack that you already own
 
 LEGACY_PACK_PRICE = 500  # price of a legacy pack in /club shop (always gives one legacy club)
@@ -149,21 +149,22 @@ PENALTY_WIN_GOALS = 3  # goals needed to win /penalty bot
 PENALTY_LONG_KICKS = 10  # kicks in a long /penalty bot game (long: true)
 PENALTY_LONG_WIN_GOALS = 7  # goals needed to win a long /penalty bot game
 PENALTY_LONG_PACK = 5  # clubs in the pack for winning a long /penalty bot game
-PENALTY_PASS_LONG_WIN_GOALS = 6  # Penalty pass: goals needed to win a long /penalty bot game (instead of PENALTY_LONG_WIN_GOALS)
+PENALTY_PASS_LONG_WIN_GOALS = 6  # Penalty Pass: goals needed to win a long /penalty bot game (instead of PENALTY_LONG_WIN_GOALS)
 PENALTY_WINDOW = timedelta(minutes=20)  # tries in /penalty bot, long and endless refill this long after the first one is used
 PENALTY_WINDOW_KEY = "catchcoins_penalty_window"
-PENALTY_TRIES = {"bot": (2, 3), "long": (1, 2), "endless": (1, 2), "keeper": (1, 2)}  # tries per window: (normal, with the Penalty pass)
+PENALTY_TRIES = {"bot": (2, 3), "long": (1, 2), "endless": (1, 2), "keeper": (1, 2)}  # tries per window: (normal, with the Penalty Pass)
 FREEPLAY_PACK_CHANCE = 1 / 50  # /penalty freeplay: chance per goal of a lucky one-club pack
 FREEPLAY_PACK_SIZE = 1  # clubs in that lucky pack
 PENALTY_BOT_COINS = 5  # coins per goal in /penalty bot (win or lose)
 PENALTY_BOT_PACK = 3  # clubs in the pack for winning /penalty bot
+PENALTY_PERFECT_PACK = 5  # clubs in the pack for a perfect /penalty bot game (all 5 kicks scored)
 PENALTY_ENDLESS_COINS = 10  # coins per goal in /penalty endless
 PENALTY_ENDLESS_PACK = 3  # clubs in the pack for a long enough /penalty endless run
 PENALTY_ENDLESS_PACK_STREAK = 10  # goals in a row needed for that pack
 PENALTY_FRIEND_PACK = 3  # clubs in the pack for winning /penalty friend
-PENALTY_PASS_COINS = 5  # Penalty pass: extra coins for every win in /penalty bot, friend, endless and goalkeeper
-PENALTY_PASS_PANENKA = 1 / 18  # Penalty pass: Panenka chance per kick (instead of PANENKA_CHANCE)
-FREEPLAY_PACK_CHANCE_PASS = 1 / 30  # Penalty pass: lucky club chance per goal in /penalty freeplay
+PENALTY_PASS_COINS = 5  # Penalty Pass: extra coins for every win in /penalty bot, friend, endless and goalkeeper
+PENALTY_PASS_PANENKA = 1 / 18  # Penalty Pass: Panenka chance per kick (instead of PANENKA_CHANCE)
+FREEPLAY_PACK_CHANCE_PASS = 1 / 30  # Penalty Pass: lucky club chance per goal in /penalty freeplay
 PENALTY_MIN_BET = 100  # the smallest bet in /penalty friend (each player puts in the same amount)
 PENALTY_BET_MAX = 1_000_000  # the biggest bet a player can type in. The winner takes both stakes.
 QSTATS_KEY = "catchcoins_progress"  # lifetime counters used to unlock frames (bot wins, best streak, ...)
@@ -175,10 +176,10 @@ SHINY_PACK_PRICE = 750  # price of a shiny pack in /club shop (one guaranteed sh
 SPOTLIGHT_KEY = "catchcoins_spotlight"  # saved per player: {club id: copies bought}
 SPOTLIGHT_LIMIT = 2  # copies of each spotlight club one player can buy
 SPOTLIGHT_MAX = 5  # most spotlight clubs shown in the shop (the menu holds 25 choices; the other items take some, so it is lowered below SHOP_ITEMS)
-STREAK_REVIVE_PRICE = 500  # price of the Streak revive token in /club shop (you can hold 1 at a time)
+STREAK_REVIVE_PRICE = 500  # price of the Streak Revive Token in /club shop (you can hold 1 at a time)
 FRAME_GLASS_LOGOS = 2  # whole logos you must finish to unlock the Stained glass frame
-XP_BOOST_KEY = "catchcoins_xp_boost"  # saved per player: when their club pass XP boost ends
-XP_BOOST_PRICE = 2500  # price of the XP boost in /club shop (used the moment it is bought)
+XP_BOOST_KEY = "catchcoins_xp_boost"  # saved per player: when their club pass XP Boost ends
+XP_BOOST_PRICE = 2500  # price of the XP Boost in /club shop (used the moment it is bought)
 XP_BOOST_HOURS = 24  # how long a boost lasts
 XP_BOOST_FACTOR = 2  # club pass XP is multiplied by this while a boost runs
 PASS_KEY = "catchcoins_pass"  # saved per player: {"xp": {pass id: xp}, "claimed": {pass id: [tier ids]}}
@@ -407,7 +408,7 @@ DAILY_PACK_COOLDOWN = timedelta(hours=24)
 DAILY_PACK_SIZE = 3  # clubs in /club pack-daily
 SHOP_BULK = (1, 5, 10)  # the "Buy x1 / x5 / x10" buttons in /club shop
 DERBY_SHOP_BULK = (1, 2, 3)  # the "Buy x1 / x2 / x3" buttons in /derbyclash shop (the items there cost more)
-PENALTY_PASS_PRICE = 10000  # price of the Penalty pass in /club shop (bought once, kept for good)
+PENALTY_PASS_PRICE = 10000  # price of the Penalty Pass in /club shop (bought once, kept for good)
 
 PUZZLE_KEY = "catchcoins_puzzle"
 PUZZLE_COOLDOWN = timedelta(minutes=30)  # a new /club puzzle every 30 minutes, counted from when you first open it
@@ -429,7 +430,7 @@ FRAGMENT_CHANCE = 1 / 50  # chance per counted interaction (a catch, a win, a da
 FRAGMENT_COMPLETE_COINS = 2500  # coins for finishing a whole logo
 FRAGMENT_COMPLETE_PACKS = 5  # shiny packs (put in the inventory) for finishing a whole logo
 FRAGMENT_SHOP_KEY = "catchcoins_fragment_shop"
-FRAGMENT_SHOP_PRICE = 7500  # price of the League fragment in /club shop
+FRAGMENT_SHOP_PRICE = 7500  # price of the League Fragment in /club shop
 FRAGMENT_SHOP_LIMIT = 2  # League fragments you can buy per week
 PUZZLE_BG = (92, 96, 108)  # background colour of the puzzle picture
 
@@ -447,11 +448,11 @@ HARDPUZZLE_GENERIC = {  # words that never count as a guess on their own (they a
 
 # Lottery (/club lottery): pick a box, one of them holds a random club.
 LOTTERY_KEY = "catchcoins_lottery"  # saved per player: {"day": UK date, "plain": plays today, "gold": gold plays today, "free": free plays today}
-LOTTERY_PRICE = 75  # coins for one play of the normal lottery (a Lottery ticket pays for a play too)
+LOTTERY_PRICE = 75  # coins for one play of the normal lottery (a Lottery Ticket pays for a play too)
 LOTTERY_BOXES = 3  # boxes in the normal lottery: 1 club, the rest empty
 LOTTERY_DAILY = 10  # normal lottery plays a day (coins and tickets together)
 LOTTERY_FREE_DAILY = 1  # free normal plays a day for everyone (they don't count towards LOTTERY_DAILY)
-GOLD_TICKET_PRICE = 250  # price of a Gold lottery ticket in /club shop
+GOLD_TICKET_PRICE = 250  # price of a Gold Lottery Ticket in /club shop
 GOLD_BOXES = 5  # boxes in the gold lottery: every box has a club and one of them is always shiny (or better)
 GOLD_DAILY = 5  # gold lottery plays a day
 
@@ -472,70 +473,70 @@ FAMILY_QUEST_GROUPS = ["Italy", "England", "Spain", "Germany", "France", "Nation
 
 SHOP_ITEMS = {
     "club_pack": {
-        "name": "Club pack",
+        "name": "Club Pack",
         "emoji": "📦",
         "price": PACK_PRICE,
         "info": f"{PACK_SIZE} random clubs",
     },
     "legacy_pack": {
-        "name": "Legacy pack",
+        "name": "Legacy Pack",
         "emoji": "⭐",
         "price": LEGACY_PACK_PRICE,
         "info": "1 random legacy club",
     },
     "shiny_pack": {
-        "name": "Shiny pack",
+        "name": "Shiny Pack",
         "emoji": "💎",
         "price": SHINY_PACK_PRICE,
         "info": "1 random shiny club",
     },
     "prismatic_pack": {
-        "name": "Prismatic pack",
+        "name": "Prismatic Pack",
         "emoji": "🌈",
         "price": PRISMATIC_PACK_PRICE,
         "info": "1 random prismatic club, guaranteed",
     },
     "lottery_ticket": {
-        "name": "Lottery ticket",
+        "name": "Lottery Ticket",
         "emoji": "🎫",
         "price": LOTTERY_PRICE,
         "info": f"1 play in /club lottery: {LOTTERY_BOXES} boxes, 1 club (max {LOTTERY_DAILY} plays a day)",
     },
     "gold_ticket": {
-        "name": "Gold lottery ticket",
+        "name": "Gold Lottery Ticket",
         "emoji": "🥇",
         "price": GOLD_TICKET_PRICE,
         "info": f"1 gold play in /club lottery: {GOLD_BOXES} boxes, all clubs, one always shiny (max {GOLD_DAILY} a day)",
     },
     "quest_reroll": {
-        "name": "Quest reroll",
+        "name": "Quest Reroll",
         "emoji": "🔄",
         "price": QUEST_REROLL_PRICE,
         "info": f"swap one unfinished weekly quest in /quests weekly (max {QUEST_REROLL_LIMIT} a week)",
     },
     "streak_revive": {
-        "name": "Streak revive token",
+        "name": "Streak Revive Token",
         "emoji": "❤️‍🔥",
         "price": STREAK_REVIVE_PRICE,
         "info": "Saves your /earncoins daily streak the next time you would lose it (hold 1 at a time)",
         "hold_max": 1,
     },
     "family_fragment": {
-        "name": "League fragment",
+        "name": "League Fragment",
         "emoji": "🧩",
         "price": FRAGMENT_SHOP_PRICE,
         "info": f"A random league logo fragment you don't have yet (max {FRAGMENT_SHOP_LIMIT} a week)",
         "limit_week": FRAGMENT_SHOP_LIMIT,
     },
     "xp_boost": {
-        "name": "XP boost",
+        "name": "XP Boost",
         "emoji": "⚡",
         "price": XP_BOOST_PRICE,
         "info": f"Doubles your club pass XP for {XP_BOOST_HOURS} hours, starting right away",
         "instant": True,
     },
     "penalty_pass": {
-        "name": "Penalty pass",
+        "name": "Penalty Pass",
         "emoji": "🎟️",
         "price": PENALTY_PASS_PRICE,
         "info": "Yours forever: more /penalty tries, +5 coins per win, better Panenka and lucky odds",
@@ -553,7 +554,7 @@ SHOP_ITEMS = {
         ],
     },
     "attack_chest": {
-        "name": "Attack chest",
+        "name": "Attack Chest",
         "emoji": "⚔️",
         "price": 2000,
         "info": "1 random Derby Clash attack you don't own yet. Open it from /club inventory",
@@ -562,7 +563,7 @@ SHOP_ITEMS = {
         "group": "ATTACKS",
     },
     "attack_chest_plus": {
-        "name": "Attack chest plus",
+        "name": "Attack Chest Plus",
         "emoji": "🗡️",
         "price": 5000,
         "info": "1 attack you don't own: 65% rare, 30% legendary, 5% ultimate. Open it from /club inventory",
@@ -570,17 +571,26 @@ SHOP_ITEMS = {
         "shop": "derby",
         "group": "ATTACKS",
     },
+    "attack_chest_ultra": {
+        "name": "Ultra Attack Chest",
+        "emoji": "🔱",
+        "price": 15000,
+        "info": "1 attack you don't own: 75% legendary, 25% ultimate. Open it from /club inventory",
+        "derby_cap": True,
+        "shop": "derby",
+        "group": "ATTACKS",
+    },
     "attack_token": {
-        "name": "Attack token",
+        "name": "Attack Token",
         "emoji": "💥",
         "price": 5000,
         "info": "Pick an attack you own: +10 to the active club, +5 to each bench club (max 2 bought)",
         "buy_limit": 2,
         "shop": "derby",
-        "group": "ATTACKS",
+        "group": "CLUB UPGRADES",
     },
     "hp_token": {
-        "name": "HP token",
+        "name": "HP Token",
         "emoji": "💪",
         "price": 5000,
         "info": "+25 HP for good on one copy of a club, in one version (max 2 bought)",
@@ -589,7 +599,7 @@ SHOP_ITEMS = {
         "group": "CLUB UPGRADES",
     },
     "shard_box": {
-        "name": "Manager shard box",
+        "name": "Manager Shard Box",
         "emoji": "💠",
         "price": 1500,
         "info": "1 random shard for a manager you haven't unlocked. Open it from /club inventory",
@@ -598,7 +608,7 @@ SHOP_ITEMS = {
         "group": "MANAGERS",
     },
     "odyssey_charm": {
-        "name": "Odyssey charm",
+        "name": "Odyssey Charm",
         "emoji": "🔮",
         "price": 5000,
         "info": "A random charm for /derbyclash odyssey, once per run. A charm you have pays back 1000",
@@ -607,7 +617,7 @@ SHOP_ITEMS = {
         "group": "ODYSSEY",
     },
     "charm_slot": {
-        "name": "Extra charm slot",
+        "name": "Extra Charm Slot",
         "emoji": "🧿",
         "price": 7500,
         "info": "Use it to equip 2 Odyssey charms instead of 1 (you can only have one)",
@@ -617,7 +627,7 @@ SHOP_ITEMS = {
         "group": "ODYSSEY",
     },
     "arena_skin": {
-        "name": "Arena skin",
+        "name": "Arena Skin",
         "emoji": "🏟️",
         "price": 1500,
         "info": "A random arena skin you don't own yet, for your matches. Pick it with /derbyclash skins",
@@ -626,7 +636,7 @@ SHOP_ITEMS = {
         "group": "COSMETICS",
     },
     "attack_box": {
-        "name": "Attack box",
+        "name": "Attack Box",
         "emoji": "🎁",
         "price": 0,
         "info": "Pick 1 of 3 legendary Derby Clash attacks",
@@ -642,7 +652,7 @@ SHOP_ITEMS = {
         "limit_day": 5,
     },
     "redcard_extreme": {
-        "name": "Extreme extra try",
+        "name": "Extreme Extra Try",
         "emoji": "🔥",
         "price": 350,
         "info": "Start an extra EXTREME Red Card Run right now (max 1 a day)",
@@ -650,7 +660,7 @@ SHOP_ITEMS = {
         "limit_day": 1,
     },
     "rc_ticket": {
-        "name": "Red Card Run ticket",
+        "name": "Red Card Run Ticket",
         "emoji": "🟥",
         "price": 0,
         "info": "Starts a normal Red Card Run, no cooldown wait",
@@ -659,7 +669,7 @@ SHOP_ITEMS = {
         "run_mode": "normal",
     },
     "rc_extreme_ticket": {
-        "name": "Extreme run ticket",
+        "name": "Extreme Run Ticket",
         "emoji": "🔥",
         "price": 0,
         "info": "Starts an EXTREME Red Card Run, on top of your daily one",
@@ -668,7 +678,7 @@ SHOP_ITEMS = {
         "run_mode": "extreme",
     },
     "spotlight_token": {
-        "name": "Spotlight club token",
+        "name": "Spotlight Club Token",
         "emoji": "🌟",
         "price": 0,
         "info": "A free copy of any spotlight club, even one you bought the max of",
@@ -928,7 +938,7 @@ def cooldown_text(ready, mode: str) -> str:
 
 
 def has_pass(extra_data) -> bool:
-    """Does this player own the Penalty pass (bought once in /club shop)?"""
+    """Does this player own the Penalty Pass (bought once in /club shop)?"""
     raw = (extra_data or {}).get(INVENTORY_KEY)
     return isinstance(raw, dict) and isinstance(raw.get("penalty_pass"), int) and raw["penalty_pass"] > 0
 
@@ -1033,9 +1043,7 @@ async def grant_pack(player: Player, size: int):
     rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
     if not rows:
         return [], None, None
-    ids = [row[0] for row in rows]
-    weights = [PACK_LEGACY_WEIGHT if row[1] else 1.0 for row in rows]
-    chosen_ids = weighted_sample(ids, weights, size)
+    chosen_ids = pack_sample(rows, size)
     found = {club.id: club async for club in Club.objects.filter(id__in=chosen_ids)}
     clubs = [found[club_id] for club_id in chosen_ids]
     featured = next((club for club in clubs if club.is_legacy), clubs[0])
@@ -3092,17 +3100,31 @@ def weighted_sample(items, weights, k):
     return chosen
 
 
-def spawn_weight(is_legacy: bool, featured: bool) -> float:
-    return (LEGACY_WEIGHT if is_legacy else 1.0) * (FEATURED_WEIGHT if featured else 1.0)
+def legacy_sample(rows, k: int, legacy_chance: float, repeat: bool = False) -> list:
+    """Pick k club ids from rows of (id, is_legacy, weight). Every pick is a legacy club with exactly `legacy_chance` (as long as both
+    kinds are left), then the club inside that kind is chosen by its weight. `repeat`: the same club may come up more than once."""
+    legacy = [(row[0], row[2]) for row in rows if row[1]]
+    normal = [(row[0], row[2]) for row in rows if not row[1]]
+    chosen = []
+    for _ in range(k if repeat else min(k, len(legacy) + len(normal))):
+        pool = legacy if legacy and (not normal or random.random() < legacy_chance) else normal
+        if not pool:
+            break
+        index = random.choices(range(len(pool)), weights=[w for _, w in pool], k=1)[0]
+        chosen.append(pool[index][0] if repeat else pool.pop(index)[0])
+    return chosen
+
+
+def pack_sample(rows, k: int) -> list:
+    """Pick k different club ids for a pack from rows of (id, is_legacy): 1 in 10 is a legacy club."""
+    return legacy_sample([(row[0], row[1], 1.0) for row in rows], k, LEGACY_PACK_CHANCE)
 
 
 async def pick_clubs(count: int):
     rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy", "featured")]
     if not rows:
         return []
-    ids = [row[0] for row in rows]
-    weights = [spawn_weight(row[1], row[2]) for row in rows]
-    chosen_ids = weighted_sample(ids, weights, count)
+    chosen_ids = legacy_sample([(row[0], row[1], FEATURED_WEIGHT if row[2] else 1.0) for row in rows], count, LEGACY_SPAWN_CHANCE)
     found = {club.id: club async for club in Club.objects.filter(id__in=chosen_ids).select_related("family")}
     return [(found[club_id], roll_tier()) for club_id in chosen_ids]
 
@@ -4126,13 +4148,13 @@ def inventory_line(extra_data) -> str:
 
 
 def items_text(items) -> str:
-    """'1x 💎 Shiny pack and 1x ⭐ Legacy pack'."""
+    """'1x 💎 Shiny Pack and 1x ⭐ Legacy Pack'."""
     parts = [f"{amount}x {SHOP_ITEMS[key]['emoji']} {SHOP_ITEMS[key]['name']}" for key, amount in items]
     return " and ".join(parts)
 
 
 def bonus_text(coins: int, items) -> str:
-    """'1,000 coins + 1x 💎 Shiny pack + 1x ⭐ Legacy pack'."""
+    """'1,000 coins + 1x 💎 Shiny Pack + 1x ⭐ Legacy Pack'."""
     return " + ".join([coins_text(coins)] + [f"{amount}x {SHOP_ITEMS[key]['emoji']} {SHOP_ITEMS[key]['name']}" for key, amount in items])
 
 
@@ -4362,7 +4384,7 @@ def pass_progress(club_pass, tiers: list, data: dict) -> dict:
 
 
 def xp_boost_end(extra_data):
-    """When the player's XP boost ends, or None if no boost is running."""
+    """When the player's XP Boost ends, or None if no boost is running."""
     raw = (extra_data or {}).get(XP_BOOST_KEY)
     try:
         end = datetime.fromisoformat(raw)
@@ -4610,7 +4632,7 @@ def pass_embed(club_pass, state: dict, note: str = "", boost=None) -> discord.Em
         count = len(state["ready"])
         lines.append(f"🎁 **{count} reward{'s' if count != 1 else ''} ready to claim!**")
     if boost is not None:
-        lines.append(f"⚡ **XP boost** ends <t:{int(boost.timestamp())}:R>")
+        lines.append(f"⚡ **XP Boost** ends <t:{int(boost.timestamp())}:R>")
     if club_pass.ends_at is not None:
         lines.append(f"⏳ Ends <t:{int(club_pass.ends_at.timestamp())}:R>")
     if note:
@@ -5865,20 +5887,21 @@ class RankupView(discord.ui.View):
         async with user_lock(self.user_id):
             player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
             rows = ClubOwnership.objects.filter(player=player, club_id=self.club_id, club__enabled=True)
+            in_auctions = (await listed_copies(player, self.club_id)).get((self.club_id, "shiny" if tier == "prismatic" else "normal"), 0)
             if tier == "prismatic":
-                changed = await rows.filter(shiny_count__gte=PRISMATIC_COST).aupdate(
+                changed = await rows.filter(shiny_count__gte=PRISMATIC_COST + in_auctions).aupdate(
                     count=F("count") - (PRISMATIC_COST - 1),
                     shiny_count=F("shiny_count") - PRISMATIC_COST,
                     prismatic_count=F("prismatic_count") + 1,
                 )
             else:
                 changed = await rows.filter(
-                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + RANKUP_COST
+                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + RANKUP_COST + in_auctions
                 ).aupdate(count=F("count") - (RANKUP_COST - 1), shiny_count=F("shiny_count") + 1)
 
         if not changed:
             await interaction.edit_original_response(
-                content="You no longer have enough copies of that club.", view=None
+                content="You no longer have enough copies of that club." + (" Copies that are up for auction can't be used." if in_auctions else ""), view=None
             )
             return
 
@@ -5956,9 +5979,7 @@ async def roll_club_pack(player: Player):
     rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
     if not rows:
         raise ValueError("There are no clubs yet.")
-    ids = [row[0] for row in rows]
-    weights = [PACK_LEGACY_WEIGHT if row[1] else 1.0 for row in rows]
-    chosen_ids = weighted_sample(ids, weights, PACK_SIZE)
+    chosen_ids = pack_sample(rows, PACK_SIZE)
     found = {club.id: club async for club in Club.objects.filter(id__in=chosen_ids)}
     clubs = [found[club_id] for club_id in chosen_ids]
     featured = next((club for club in clubs if club.is_legacy), clubs[0])
@@ -5995,8 +6016,7 @@ async def roll_shiny_pack(player: Player):
     rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
     if not rows:
         raise ValueError("There are no clubs yet.")
-    weights = [PACK_LEGACY_WEIGHT if row[1] else 1.0 for row in rows]
-    club_id = weighted_sample([row[0] for row in rows], weights, 1)[0]
+    club_id = pack_sample(rows, 1)[0]
     club = await Club.objects.aget(id=club_id)
     data = await asyncio.to_thread(read_image, club)
     is_new = await record_find(player, club, "shiny")
@@ -6008,8 +6028,7 @@ async def roll_prismatic_pack(player: Player):
     rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
     if not rows:
         raise ValueError("There are no clubs yet.")
-    weights = [PACK_LEGACY_WEIGHT if row[1] else 1.0 for row in rows]
-    club_id = weighted_sample([row[0] for row in rows], weights, 1)[0]
+    club_id = pack_sample(rows, 1)[0]
     club = await Club.objects.aget(id=club_id)
     data = await asyncio.to_thread(read_image, club)
     is_new = await record_find(player, club, "prismatic")
@@ -6054,16 +6073,16 @@ async def open_stored_pack(player: Player, key: str):
         footer = "From your inventory"
         if refund:
             footer += f" • Refunded {refund} for duplicates"
-        return pack_embed("Club pack opened!", lines, featured, data_bytes, footer)
+        return pack_embed("Club Pack opened!", lines, featured, data_bytes, footer)
     if key == "shiny_pack":
         club, data_bytes, is_new = await roll_shiny_pack(player)
-        title, mark = "Shiny pack opened!", TIER_EMOJI["shiny"]
+        title, mark = "Shiny Pack opened!", TIER_EMOJI["shiny"]
     elif key == "prismatic_pack":
         club, data_bytes, is_new = await roll_prismatic_pack(player)
-        title, mark = "Prismatic pack opened!", TIER_EMOJI["prismatic"]
+        title, mark = "Prismatic Pack opened!", TIER_EMOJI["prismatic"]
     else:
         club, data_bytes, is_new = await roll_legacy_pack(player)
-        title, mark = "Legacy pack opened!", LEGACY_MARK
+        title, mark = "Legacy Pack opened!", LEGACY_MARK
     ext = os.path.splitext(club.image.name)[1] or ".png"
     filename = f"club{ext}"
     embed = discord.Embed(title=title, description=f"{mark} **{club.name}** {'(New)' if is_new else '(Duplicate)'}")
@@ -6255,10 +6274,10 @@ class ShopView(discord.ui.View):
         for button, qty in zip(self.buy_buttons, self.bulk):
             button.label = f"Buy x{qty} ({item['price'] * qty})"
             button.disabled = self.money < item["price"] * qty
-            if item.get("unavailable"):  # can't be bought (for example the Spotlight club token)
+            if item.get("unavailable"):  # can't be bought (for example the Spotlight Club Token)
                 button.disabled = True
                 button.label = "Club pass only" if qty == 1 else f"Buy x{qty}"
-            elif item.get("instant"):  # used the moment it is bought (the XP boost): one at a time, not while one runs
+            elif item.get("instant"):  # used the moment it is bought (the XP Boost): one at a time, not while one runs
                 active = self.boost_until is not None and self.boost_until > timezone.now()
                 button.disabled = qty != 1 or active or self.money < item["price"]
                 button.label = ("⚡ Boost active" if active else f"Buy ({item['price']})") if qty == 1 else f"Buy x{qty}"
@@ -6473,7 +6492,7 @@ class ShopView(discord.ui.View):
         await fire_quest(self.user_id, {"kind": "spotlight"}, interaction)
 
     async def buy_boost(self, interaction: discord.Interaction, qty: int):
-        """The XP boost: starts the moment it is bought and doubles club pass XP for XP_BOOST_HOURS hours."""
+        """The XP Boost: starts the moment it is bought and doubles club pass XP for XP_BOOST_HOURS hours."""
         cost = self.items["xp_boost"]["price"]
         error = None
         end = None
@@ -6481,9 +6500,9 @@ class ShopView(discord.ui.View):
             player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
             running = xp_boost_end(player.extra_data)
             if qty != 1:
-                error = "You can only buy one XP boost at a time."
+                error = "You can only buy one XP Boost at a time."
             elif running is not None:
-                error = f"Your XP boost is already running. It ends <t:{int(running.timestamp())}:R>."
+                error = f"Your XP Boost is already running. It ends <t:{int(running.timestamp())}:R>."
             elif await active_pass() is None:
                 error = "There's no club pass right now, so a boost would be wasted. You weren't charged."
             else:
@@ -6499,7 +6518,7 @@ class ShopView(discord.ui.View):
                         player.extra_data = data
                         await player.asave(update_fields=["extra_data"])
                     except Exception:
-                        log.exception("Could not start an XP boost")
+                        log.exception("Could not start an XP Boost")
                         await player.add_money(cost)
                         end = None
                         error = "Something went wrong, so you were refunded."
@@ -6512,7 +6531,7 @@ class ShopView(discord.ui.View):
             await interaction.followup.send(error, ephemeral=True)
             return
         embed = discord.Embed(
-            title="⚡ XP boost activated!",
+            title="⚡ XP Boost activated!",
             description=f"{interaction.user.mention} doubled their club pass XP until <t:{int(end.timestamp())}:R>!",
             color=GOLD,
         )
@@ -6521,7 +6540,7 @@ class ShopView(discord.ui.View):
         await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost}, interaction)
 
     async def redeem_token(self, interaction: discord.Interaction):
-        """Use a Spotlight club token: a free copy of the selected spotlight club. It ignores the buying limit."""
+        """Use a Spotlight Club Token: a free copy of the selected spotlight club. It ignores the buying limit."""
         spot = self.items[self.selected].get("spotlight")
         if spot is None:
             await interaction.response.send_message("Pick a spotlight club in the menu first.", ephemeral=True)
@@ -6539,7 +6558,7 @@ class ShopView(discord.ui.View):
             if fresh is None:
                 error = "That club isn't in the spotlight any more."
             elif not inventory.get("spotlight_token"):
-                error = "You don't have a Spotlight club token."
+                error = "You don't have a Spotlight Club Token."
             else:
                 try:
                     club = fresh.club
@@ -6568,7 +6587,7 @@ class ShopView(discord.ui.View):
         )
         filename = "club" + (os.path.splitext(club.image.name)[1] or ".png")
         embed.set_image(url=f"attachment://{filename}")
-        embed.set_footer(text="From a Spotlight club token - it doesn't use up your buying limit")
+        embed.set_footer(text="From a Spotlight Club Token - it doesn't use up your buying limit")
         await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename=filename))
         await fire_quest(self.user_id, {"kind": "pack_open"}, interaction)  # so frames that need clubs are checked
 
@@ -6635,7 +6654,7 @@ class ShopView(discord.ui.View):
         await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost}, interaction)
 
     async def buy_fragment(self, interaction: discord.Interaction, qty: int):
-        """The League fragment: gives a random new logo fragment right away, a few a week."""
+        """The League Fragment: gives a random new logo fragment right away, a few a week."""
         item = self.items["family_fragment"]
         cost = item["price"]
         error = None
@@ -6644,7 +6663,7 @@ class ShopView(discord.ui.View):
             player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
             left = fragment_shop_left(player.extra_data)
             if qty != 1:
-                error = "You can only buy one League fragment at a time."
+                error = "You can only buy one League Fragment at a time."
             elif left <= 0:
                 error = f"You've already bought {fragment_limit()} League fragments this week. It resets on Monday."
             else:
@@ -7068,7 +7087,7 @@ class ShootView(discord.ui.View):
     def __init__(self, user, passed: bool = False):
         super().__init__(timeout=PENALTY_IDLE_TIME)
         self.user = user
-        self.passed = passed  # owns the Penalty pass
+        self.passed = passed  # owns the Penalty Pass
         self.finished = False
         self.message = None
         self.last = ""
@@ -7167,8 +7186,9 @@ class BotPenaltyView(ShootView):
             text += f"\n\n{self.tries}"
         title = "Long penalty shootout vs the bot" if self.long else "Penalty shootout vs the bot"
         embed = discord.Embed(title=title, description=text)
+        perfect = f", a perfect {self.kicks}/{self.kicks} wins {PENALTY_PERFECT_PACK}" if not self.long else ""
         embed.set_footer(
-            text=f"{self.win_goals} or more goals wins a pack of {self.pack_size} clubs • {PENALTY_BOT_COINS} coins per goal"
+            text=f"{self.win_goals} or more goals wins a pack of {self.pack_size} clubs{perfect} • {PENALTY_BOT_COINS} coins per goal"
         )
         return embed
 
@@ -7187,6 +7207,8 @@ class BotPenaltyView(ShootView):
         async with user_lock(self.user.id):
             player, _ = await Player.objects.aget_or_create(discord_id=self.user.id)
             win = goals >= self.win_goals and not timed_out
+            perfect = win and not self.long and goals >= self.kicks  # all 5 kicks scored: a bigger pack
+            pack_size = PENALTY_PERFECT_PACK if perfect else self.pack_size
             bonus = PENALTY_PASS_COINS if win and self.passed else 0
             player.extra_data = with_penalty_result(player.extra_data, win)
             await player.asave(update_fields=["extra_data"])
@@ -7198,6 +7220,8 @@ class BotPenaltyView(ShootView):
             text += f"\n{self.last}\n"
         if timed_out:
             text += "\n⏱️ You took too long, so the shootout was called off."
+        elif perfect:
+            text += f"\n🏆 **Perfect shootout!** You scored every kick, so your pack has {pack_size} clubs instead of {self.pack_size}."
         elif win:
             text += f"\n🏆 **You win!** {self.win_goals} or more goals earns a pack of {self.pack_size} clubs."
         else:
@@ -7205,7 +7229,7 @@ class BotPenaltyView(ShootView):
         if settings.currency_name and coins:
             text += f"\n+{coins_text(coins)} for your goals."
         if settings.currency_name and bonus:
-            text += f"\n🎟️ +{coins_text(bonus)} Penalty pass win bonus."
+            text += f"\n🎟️ +{coins_text(bonus)} Penalty Pass win bonus."
         if self.tries:
             text += f"\n\n{self.tries}"
         title = "Long penalty shootout over" if self.long else "Penalty shootout over"
@@ -7215,7 +7239,7 @@ class BotPenaltyView(ShootView):
         pack_xp = 0
         if win and interaction is not None:
             try:
-                lines, featured, data = await grant_pack(player, self.pack_size)
+                lines, featured, data = await grant_pack(player, pack_size)
                 pack_xp = getattr(lines, "xp", 0)
                 if lines:
                     pack, file = pack_embed("Penalty prize pack opened!", lines, featured, data, "Free for winning")
@@ -7302,7 +7326,7 @@ class EndlessView(ShootView):
     def __init__(self, user, passed: bool = False, tries: str = ""):
         super().__init__(user, passed=passed)
         self.streak = 0
-        self.lives = 1 if passed else 0  # misses that are forgiven: the Penalty pass gives one second chance per run
+        self.lives = 1 if passed else 0  # misses that are forgiven: the Penalty Pass gives one second chance per run
         self.tries = tries  # the "tries left" line
 
     def make_embed(self) -> discord.Embed:
@@ -7310,7 +7334,7 @@ class EndlessView(ShootView):
         if self.last:
             text += f"\n{self.last}\n"
         if self.passed and self.lives:
-            text += "\nPick where to shoot. 🎟️ Your Penalty pass forgives your first miss!"
+            text += "\nPick where to shoot. 🎟️ Your Penalty Pass forgives your first miss!"
         else:
             text += "\nPick where to shoot. One miss and it's over!"
         if self.tries:
@@ -7325,9 +7349,9 @@ class EndlessView(ShootView):
         if goal:
             self.streak += 1
             await interaction.response.edit_message(embed=self.make_embed(), view=self)
-        elif self.lives > 0:  # Penalty pass: the first miss doesn't end the run
+        elif self.lives > 0:  # Penalty Pass: the first miss doesn't end the run
             self.lives -= 1
-            self.last += "\n🎟️ **Penalty pass second chance!** The miss doesn't count, keep going!"
+            self.last += "\n🎟️ **Penalty Pass second chance!** The miss doesn't count, keep going!"
             await interaction.response.edit_message(embed=self.make_embed(), view=self)
         else:
             await self.finish(interaction)
@@ -7368,7 +7392,7 @@ class EndlessView(ShootView):
         if earned_pack:
             text += f"\n🎁 {PENALTY_ENDLESS_PACK_STREAK} in a row! You earned a club pack."
         if settings.currency_name and bonus:
-            text += f"\n🎟️ +{coins_text(bonus)} Penalty pass win bonus."
+            text += f"\n🎟️ +{coins_text(bonus)} Penalty Pass win bonus."
         if self.tries:
             text += f"\n\n{self.tries}"
         embed = discord.Embed(title="Endless penalties over", description=text, color=GOLD)
@@ -7467,7 +7491,7 @@ class KeeperView(discord.ui.View):
     def __init__(self, user, passed: bool = False, tries: str = ""):
         super().__init__(timeout=PENALTY_IDLE_TIME)
         self.user = user
-        self.passed = passed  # owns the Penalty pass
+        self.passed = passed  # owns the Penalty Pass
         self.tries = tries  # the "tries left" line
         self.finished = False
         self.message = None
@@ -7613,7 +7637,7 @@ class KeeperView(discord.ui.View):
         if settings.currency_name and clean_coins:
             text += f"\n✨ +{coins_text(clean_coins)} clean sheet bonus."
         if settings.currency_name and bonus:
-            text += f"\n🎟️ +{coins_text(bonus)} Penalty pass win bonus."
+            text += f"\n🎟️ +{coins_text(bonus)} Penalty Pass win bonus."
         if self.fingertips:
             text += f"\n🧤 Fingertip saves: **{self.fingertips}**"
         if self.misses:
@@ -7681,7 +7705,7 @@ class FriendMatch(discord.ui.View):
 
     def __init__(self, challenger, opponent, bet: int, passes=(False, False)):
         super().__init__(timeout=None)
-        self.passes = list(passes)  # which players own the Penalty pass
+        self.passes = list(passes)  # which players own the Penalty Pass
         self.last_interaction = None
         self.players = [challenger, opponent]
         self.ids = [challenger.id, opponent.id]
@@ -7913,7 +7937,7 @@ class FriendMatch(discord.ui.View):
                 text += f"\n+{pot} {settings.currency_name} from the bet. {loser.display_name} loses their {self.bet}."
             if settings.currency_name and self.passes[winner_index]:
                 await player.add_money(PENALTY_PASS_COINS)
-                text += f"\n🎟️ +{PENALTY_PASS_COINS} {settings.currency_name} Penalty pass win bonus for {winner.display_name}."
+                text += f"\n🎟️ +{PENALTY_PASS_COINS} {settings.currency_name} Penalty Pass win bonus for {winner.display_name}."
         pack_xp = 0
         try:
             lines, featured, data = await grant_pack(player, PENALTY_FRIEND_PACK)
@@ -8565,7 +8589,7 @@ def lottery_box_text(club: Club, tier: str) -> str:
 
 
 class LotteryMenuView(discord.ui.View):
-    """/club lottery: choose how to pay (coins, a Lottery ticket or a Gold lottery ticket), then pick a box."""
+    """/club lottery: choose how to pay (coins, a Lottery Ticket or a Gold Lottery Ticket), then pick a box."""
 
     def __init__(self, user_id: int, money: int, extra_data):
         super().__init__(timeout=300)
@@ -8593,10 +8617,10 @@ class LotteryMenuView(discord.ui.View):
         reset = int(lottery_reset().timestamp())
         lines = [
             f"Pick one of **{LOTTERY_BOXES}** boxes. One has a random club, the others are empty.",
-            f"Costs **{LOTTERY_PRICE} {settings.currency_name}**, or use a 🎫 Lottery ticket.",
+            f"Costs **{LOTTERY_PRICE} {settings.currency_name}**, or use a 🎫 Lottery Ticket.",
             f"🎁 Everyone gets **{LOTTERY_FREE_DAILY} free play** a day. It doesn't count towards the daily limit.",
             "",
-            f"🥇 **Gold lottery:** use a Gold lottery ticket. **{GOLD_BOXES}** boxes, every box has a club "
+            f"🥇 **Gold lottery:** use a Gold Lottery Ticket. **{GOLD_BOXES}** boxes, every box has a club "
             "and one of them is always shiny or better!",
             "",
             f"Plays left today: **{self.plain_left}/{LOTTERY_DAILY}** normal • **{self.gold_left}/{GOLD_DAILY}** gold "
@@ -8671,9 +8695,9 @@ class LotteryBoxView(discord.ui.View):
 
     def pay_text(self) -> str:
         if self.mode == "gold":
-            return "a 🥇 Gold lottery ticket"
+            return "a 🥇 Gold Lottery Ticket"
         if self.mode == "ticket":
-            return "a 🎫 Lottery ticket"
+            return "a 🎫 Lottery Ticket"
         if self.mode == "free":
             return "your 🎁 free daily play"
         return f"{LOTTERY_PRICE} {settings.currency_name}"
@@ -8960,7 +8984,7 @@ class Scudettini(commands.GroupCog, name="earncoins"):
         )
         if revived:
             text += (
-                f"\n❤️‍🔥 You missed a day, but your **Streak revive token** saved your **{streak - 1}-day** streak "
+                f"\n❤️‍🔥 You missed a day, but your **Streak Revive Token** saved your **{streak - 1}-day** streak "
                 f"(the token is now used up). You can buy another in /{CLUB_GROUP} shop."
             )
         await interaction.response.send_message(text)
@@ -9022,6 +9046,7 @@ INVENTORY_NOTES = {
     "shard_box": "use it with the menu below",
     "attack_box": "use it with the menu below",
     "attack_chest_plus": "use it with the menu below",
+    "attack_chest_ultra": "use it with the menu below",
     "attack_token": "use it with the menu below",
     "hp_token": "use it with the menu below",
     "odyssey_charm": "use it with the menu below",
@@ -9030,8 +9055,8 @@ INVENTORY_NOTES = {
 }
 
 
-USE_ITEMS = ("club_pack", "legacy_pack", "shiny_pack", "prismatic_pack", "lottery_ticket", "gold_ticket", "rc_ticket", "rc_extreme_ticket", "attack_box", "attack_chest", "shard_box", "attack_chest_plus", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # in the "Use an item" menu
-DERBY_USE_ITEMS = ("attack_box", "attack_chest", "attack_chest_plus", "shard_box", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # opened by the Derby Clash file
+USE_ITEMS = ("club_pack", "legacy_pack", "shiny_pack", "prismatic_pack", "lottery_ticket", "gold_ticket", "rc_ticket", "rc_extreme_ticket", "attack_box", "attack_chest", "shard_box", "attack_chest_plus", "attack_chest_ultra", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # in the "Use an item" menu
+DERBY_USE_ITEMS = ("attack_box", "attack_chest", "attack_chest_plus", "attack_chest_ultra", "shard_box", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # opened by the Derby Clash file
 USE_ITEM_TEXT = {
     "club_pack": "Open it: you get a random club",
     "legacy_pack": "Open it: you get a legacy club",
@@ -9045,9 +9070,10 @@ USE_ITEM_TEXT = {
     "attack_chest": "Open it: you get a random attack",
     "shard_box": "Open it: you get a manager shard",
     "attack_chest_plus": "Open it: a rare, legendary or ultimate attack",
+    "attack_chest_ultra": "Open it: a legendary or ultimate attack",
     "attack_token": "Choose an attack: +10 to the active club, +5 to the bench",
     "hp_token": "Choose a club: +25 HP for good",
-    "odyssey_charm": "Open it: a random Odyssey charm",
+    "odyssey_charm": "Open it: a random Odyssey Charm",
     "charm_slot": "Use it: equip 2 Odyssey charms",
     "arena_skin": "Open it: a random arena skin",
 }
@@ -9532,7 +9558,7 @@ def already_unlocked(extra_data, key: str) -> bool:
 async def give_item(user_id: int, key: str, amount: int) -> tuple[int, int]:
     """Add stored items to a player. Returns (how many were really added, how many they hold now).
 
-    Things you can only have one of (the Penalty pass, a Streak revive token) are never given twice.
+    Things you can only have one of (the Penalty Pass, a Streak Revive Token) are never given twice.
     """
     item = SHOP_ITEMS[key]
     async with user_lock(user_id):
@@ -9714,21 +9740,21 @@ def scout_tier() -> str:
             return tier
 
 
-async def scout_rows(family_id: int | None) -> list[tuple[int, float]]:
-    """(club id, spawn weight) for every enabled club, or only those of one league."""
+async def scout_rows(family_id: int | None) -> list[tuple[int, bool, float]]:
+    """(club id, is legacy, weight) for every enabled club, or only those of one league."""
     query = Club.objects.filter(enabled=True)
     if family_id == SCOUT_OTHER_ID:
         query = query.filter(Q(family__isnull=True) | Q(family__name__iexact="other clubs") | Q(family__name__iexact="other"))
     elif family_id is not None:
         query = query.filter(family_id=family_id)
-    return [(row[0], spawn_weight(row[1], row[2])) async for row in query.values_list("id", "is_legacy", "featured")]
+    return [(row[0], bool(row[1]), FEATURED_WEIGHT if row[2] else 1.0) async for row in query.values_list("id", "is_legacy", "featured")]
 
 
-def scout_choose(rows: list[tuple[int, float]], count: int) -> list[int]:
-    """Pick clubs by spawn weight. The same club can come up more than once."""
+def scout_choose(rows: list[tuple[int, bool, float]], count: int) -> list[int]:
+    """Pick clubs like a spawn does (1 in 15 legacy, featured clubs 3x). The same club can come up more than once."""
     if not rows or count <= 0:
         return []
-    return random.choices([row[0] for row in rows], weights=[row[1] for row in rows], k=count)
+    return legacy_sample(rows, count, LEGACY_SPAWN_CHANCE, repeat=True)
 
 
 async def roll_scout(player: Player, mission: dict, mode) -> dict:
@@ -9745,10 +9771,9 @@ async def roll_scout(player: Player, mission: dict, mode) -> dict:
             tier = "eclipse" if random.random() < INTERSTELLAR_ECLIPSE_SHARE else "cosmic"
             picks += [(club_id, tier, "league") for club_id in scout_choose(league_rows or any_rows, 1)]
         else:  # a shiny pack and a legacy pack, added straight away
-            weights = [(club_id, PACK_LEGACY_WEIGHT if legacy else 1.0) for club_id, legacy in
-                       [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]]
-            if weights:
-                picks.append((weighted_sample([w[0] for w in weights], [w[1] for w in weights], 1)[0], "shiny", "random"))
+            pack_rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
+            if pack_rows:
+                picks.append((pack_sample(pack_rows, 1)[0], "shiny", "random"))
             legacy_ids = [club_id async for club_id in Club.objects.filter(enabled=True, is_legacy=True).values_list("id", flat=True)]
             if legacy_ids:
                 picks.append((random.choice(legacy_ids), "normal", "random"))
@@ -10434,8 +10459,11 @@ async def sacrifice_copies(user_id: int, bounty_id: int, tier: str, qty: int):
         async with user_lock(user_id):
             player, _ = await Player.objects.aget_or_create(discord_id=user_id)
             row = await ClubOwnership.objects.filter(player=player, club_id=bounty.club_id).afirst()
-            have = copies_of(row, tier) if row else 0
+            in_auctions = (await listed_copies(player, bounty.club_id)).get((bounty.club_id, tier), 0)  # still yours, but up for auction
+            have = max(0, (copies_of(row, tier) if row else 0) - in_auctions)
             if have < qty:
+                if in_auctions:
+                    return f"You only have {have} of those copies free ({in_auctions} more {'is' if in_auctions == 1 else 'are'} in your running auctions).", None
                 return f"You only have {have} of those copies.", None
             try:
                 derby = load_sibling("derby").get_derby(player.extra_data)
@@ -10911,13 +10939,15 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
         player = await Player.objects.filter(discord_id=interaction.user.id).afirst()
         owned = None
+        in_auctions = 0
         if player is not None:
             rows = ClubOwnership.objects.filter(player=player, club_id=club_id, club__enabled=True)
+            in_auctions = (await listed_copies(player, club_id)).get((club_id, "shiny" if target == "prismatic" else "normal"), 0)
             if target == "prismatic":
-                rows = rows.filter(shiny_count__gte=PRISMATIC_COST)
+                rows = rows.filter(shiny_count__gte=PRISMATIC_COST + in_auctions)
             else:
                 rows = rows.filter(
-                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + RANKUP_COST
+                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + RANKUP_COST + in_auctions
                 )
             owned = await rows.select_related("club").afirst()
         if owned is None:
@@ -10925,6 +10955,8 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                 text = f"You need at least {PRISMATIC_COST} shiny copies of a club to make it prismatic."
             else:
                 text = f"You need at least {RANKUP_COST} normal copies of a club to rank it up."
+            if in_auctions:
+                text += " Copies that are up for auction can't be used."
             await interaction.response.send_message(text, ephemeral=True)
             return
 
@@ -11097,7 +11129,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
     @app_commands.command(name="shop")
     async def shop(self, interaction: discord.Interaction):
-        """Buy packs, spotlight clubs, tokens, logo fragments and the Penalty pass, and open your stored packs."""
+        """Buy packs, spotlight clubs, tokens, logo fragments and the Penalty Pass, and open your stored packs."""
         if not settings.currency_name:
             await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
             return
@@ -12219,7 +12251,7 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
             if left <= 0:
                 text = f"You've used all **{limit}** of your {label} tries. They refill <t:{int(refill.timestamp())}:R>."
                 if not passed:
-                    text += f"\n🎟️ The Penalty pass in /{CLUB_GROUP} shop gives you more tries."
+                    text += f"\n🎟️ The Penalty Pass in /{CLUB_GROUP} shop gives you more tries."
                 await interaction.response.send_message(text, ephemeral=True)
                 return None
             player.extra_data = with_penalty_try(player.extra_data, bucket)
@@ -12232,7 +12264,7 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
         long=f"Play a long shootout: {PENALTY_LONG_KICKS} kicks, score {PENALTY_LONG_WIN_GOALS} to win a pack of {PENALTY_LONG_PACK} clubs"
     )
     async def vs_bot(self, interaction: discord.Interaction, long: bool = False):
-        """Take 5 penalties against the bot's keeper. 3 goals wins a club pack."""
+        """Take 5 penalties against the bot's keeper. 3 goals wins a club pack, a perfect 5/5 wins a bigger one."""
         got = await self.use_try(interaction, "long" if long else "bot")
         if got is None:
             return
@@ -12750,6 +12782,22 @@ async def active_auctions_of(player: Player) -> int:
     return await Auction.objects.filter(seller=player, status=Auction.ACTIVE).acount()
 
 
+async def listed_copies(player: Player, club_id: int | None = None) -> dict:
+    """{(club id, version): copies} the player has up in running auctions. Those copies are still in the collection (they leave when the
+    auction sells), so they can't be used for anything else meanwhile. Old auctions already took their copy, so they don't count."""
+    query = Auction.objects.filter(seller=player, status=Auction.ACTIVE, copy_taken=False)
+    if club_id is not None:
+        query = query.filter(club_id=club_id)
+    listed: dict = {}
+    async for cid, tier in query.values_list("club_id", "tier"):
+        listed[(cid, tier)] = listed.get((cid, tier), 0) + 1
+    return listed
+
+
+def listed_note(listed_here: int) -> str:
+    return f" ({listed_here} of them {'is' if listed_here == 1 else 'are'} in running auctions)" if listed_here else ""
+
+
 async def check_listing(user_id: int, club_id: int, tier: str):
     """Can this player list this copy right now? Returns (error text or None, club, ownership row)."""
     if not settings.currency_name:
@@ -12763,6 +12811,15 @@ async def check_listing(user_id: int, club_id: int, tier: str):
     row = await ClubOwnership.objects.filter(player=player, club_id=club_id, club__enabled=True).select_related("club").afirst()
     if row is None or copies_of(row, tier) < 1:
         return "You don't have that copy of the club (any more).", None, None
+    listed = await listed_copies(player, club_id)
+    listed_here = sum(listed.values())
+    if row.count - listed_here < 2:
+        return (
+            f"You need **2 copies** of {row.club.name} to sell one. All versions count together, and a copy that is already in an auction doesn't. "
+            f"You have {row.count} in total{listed_note(listed_here)}."
+        ), None, None
+    if copies_of(row, tier) - listed.get((club_id, tier), 0) < 1:
+        return "Every copy you have of that version is already in an auction.", None, None
     if await active_auctions_of(player) >= AUCTION_MAX_ACTIVE:
         return f"You already have {AUCTION_MAX_ACTIVE} auctions running. End one first.", None, None
     if player.money < AUCTION_LIST_COST:
@@ -12771,7 +12828,7 @@ async def check_listing(user_id: int, club_id: int, tier: str):
 
 
 async def create_listing(user_id: int, club_id: int, tier: str, start: int, target: int):
-    """List one copy. Returns (error text or None, auction). The 100 coins and the copy are taken here."""
+    """List one copy. Returns (error text or None, auction). The 100 coins are taken here. The copy stays in the seller's collection until it sells."""
     async with AUCTION_LOCK:
         error, club, _row = await check_listing(user_id, club_id, tier)
         if error:
@@ -12780,32 +12837,21 @@ async def create_listing(user_id: int, club_id: int, tier: str, start: int, targ
             return f"The starting bid must be {AUCTION_MIN_PRICE}-{AUCTION_MAX_BID:,} and the target at least the starting bid.", None
         if not await charge_coins(user_id, AUCTION_LIST_COST):
             return f"Listing costs {AUCTION_LIST_COST} {money_name()}.", None
-        async with user_lock(user_id):
-            player, _ = await Player.objects.aget_or_create(discord_id=user_id)
-            try:
-                await keep_unlocked_frames(player)  # before the club leaves: earned frames stay yours
-            except Exception:
-                log.exception("Could not keep the unlocked frames")
-            taken = await take_copy(player, club_id, tier)
-        if not taken:
-            await pay_coins(user_id, AUCTION_LIST_COST)
-            return "You don't have that copy of the club (any more).", None
         player, _ = await Player.objects.aget_or_create(discord_id=user_id)
-        if not await ClubOwnership.objects.filter(player=player, club_id=club_id).aexists():
-            await drop_favourite(user_id, club_id)  # it was your last copy, so it can't stay a favourite
         auction = await Auction.objects.acreate(
             seller=player,
             club=club,
             tier=tier,
             start_price=start,
             target_price=target,
+            copy_taken=False,
             ends_at=timezone.now() + timedelta(days=AUCTION_MAX_DAYS),
         )
     return None, await load_auction(auction.id)
 
 
 async def abort_listing(auction_id: int):
-    """The listing message couldn't be posted: give the club and the listing fee back."""
+    """The listing message couldn't be posted: give the listing fee back (and the club, for an old auction that had taken it)."""
     async with AUCTION_LOCK:
         auction = await load_auction(auction_id)
         if auction is None or auction.status != Auction.ACTIVE:
@@ -12814,9 +12860,27 @@ async def abort_listing(auction_id: int):
         auction.finished_at = timezone.now()
         await auction.asave(update_fields=["status", "finished_at"])
         if auction.seller_id:
-            seller, _ = await Player.objects.aget_or_create(discord_id=auction.seller.discord_id)
-            await record_find(seller, auction.club, auction.tier)
+            if auction.copy_taken:
+                seller, _ = await Player.objects.aget_or_create(discord_id=auction.seller.discord_id)
+                await record_find(seller, auction.club, auction.tier)
             await pay_coins(auction.seller.discord_id, AUCTION_LIST_COST)
+
+
+async def take_listed_copy(seller_id: int, club, tier: str) -> bool:
+    """A sold copy leaves the seller's collection. False if they don't have it any more."""
+    async with user_lock(seller_id):
+        seller, _ = await Player.objects.aget_or_create(discord_id=seller_id)
+        row = await ClubOwnership.objects.filter(player=seller, club_id=club.id).afirst()
+        if row is None or copies_of(row, tier) < 1:
+            return False
+        try:
+            await keep_unlocked_frames(seller)  # before the copy leaves: earned frames stay yours
+        except Exception:
+            log.exception("Could not keep the unlocked frames")
+        taken = await take_copy(seller, club.id, tier)
+    if taken and not await ClubOwnership.objects.filter(player=seller, club_id=club.id).aexists():
+        await drop_favourite(seller_id, club.id)  # it was their last copy, so it can't stay a favourite
+    return taken
 
 
 async def settle_locked(auction, how: str) -> dict:
@@ -12827,7 +12891,15 @@ async def settle_locked(auction, how: str) -> dict:
     if how == "cancelled" and auction.bid_count > 0 and auction.bidder_id:
         refunded = (auction.bidder.discord_id, auction.bid)  # the seller pulled it after a bid: the bidder gets the coins back
         await pay_coins(refunded[0], refunded[1])
-    if how != "cancelled" and auction.bid_count > 0 and auction.bidder_id:
+    copy_gone = False
+    if how != "cancelled" and auction.bid_count > 0 and auction.bidder_id and seller_id and not auction.copy_taken:
+        copy_gone = not await take_listed_copy(seller_id, club, auction.tier)  # the copy leaves the seller's collection now
+    if copy_gone:  # the seller no longer has it: nobody gets anything, the bidder's coins go back
+        refunded = (auction.bidder.discord_id, auction.bid)
+        await pay_coins(refunded[0], refunded[1])
+        auction.status = Auction.CANCELLED
+        result = {"kind": "cancelled", "seller": seller_id, "price": 0, "how": how, "refunded": refunded, "reason": "copy_gone"}
+    elif how != "cancelled" and auction.bid_count > 0 and auction.bidder_id:
         winner_id = auction.bidder.discord_id
         winner, _ = await Player.objects.aget_or_create(discord_id=winner_id)
         await record_find(winner, club, auction.tier)
@@ -12836,7 +12908,7 @@ async def settle_locked(auction, how: str) -> dict:
         auction.status = Auction.SOLD
         result = {"kind": "sold", "winner": winner_id, "seller": seller_id, "price": auction.bid, "how": how}
     else:
-        if seller_id:
+        if seller_id and auction.copy_taken:  # an old auction took the copy when it was listed: give it back
             seller, _ = await Player.objects.aget_or_create(discord_id=seller_id)
             await record_find(seller, club, auction.tier)
         auction.status = Auction.CANCELLED if how == "cancelled" else Auction.ENDED
@@ -12960,7 +13032,7 @@ def auction_embed(a) -> discord.Embed:
         lines.append("↩️ Withdrawn by the seller.")
         color = RED
     else:
-        lines.append("⌛ Ended with no bids." + (" The club is back with the seller." if a.seller_id else ""))
+        lines.append("⌛ Ended with no bids." + ((" The club is back with the seller." if a.copy_taken else " The seller keeps the club.") if a.seller_id else ""))
         color = RED
     embed = discord.Embed(title=f"💰 {marks}{club.name}{tier_text}", description="\n".join(lines), color=color)
     embed.set_image(url="attachment://auction.png")
@@ -13127,13 +13199,16 @@ async def announce_result(bot, auction, result: dict, full_price: bool = False, 
         if outbid and outbid[0]:
             text += f"\n<@{outbid[0]}> was outbid and their {outbid[1]:,} {money_name()} have been refunded."  # named, not pinged
     elif result["kind"] == "cancelled":
-        text = f"↩️ <@{seller}> withdrew {club_text} from the auction."
+        if result.get("reason") == "copy_gone":
+            text = f"⚠️ <@{seller}> no longer has that copy of {club_text}, so the auction was cancelled."
+        else:
+            text = f"↩️ <@{seller}> withdrew {club_text} from the auction."
         if result.get("refunded"):
             text += f"\n<@{result['refunded'][0]}> had the highest bid, and their {result['refunded'][1]:,} {money_name()} have been refunded."
             pings.append(result["refunded"][0])
     else:
         if seller:
-            text = f"⌛ Nobody bid on {club_text}, so the auction ended and the club is back with <@{seller}>."
+            text = f"⌛ Nobody bid on {club_text}, so the auction ended" + (f" and the club is back with <@{seller}>." if auction.copy_taken else f". <@{seller}> keeps the club.")
         else:
             text = f"⌛ Nobody bid on the bot auction ({club_text}). {bot_auction_next_text(auction.tier)}"
     await announce(bot, text, pings)
@@ -13633,17 +13708,14 @@ class AuctionGroup(commands.GroupCog, name=AUCTION_GROUP):
         if error:
             await interaction.response.send_message(error, ephemeral=True)
             return
-        last_copy = row.count <= 1
         text = (
             f"List {auction_label(found, tier)} for auction?\n"
             f"Starting bid **{start:,}**, your target **{target:,}** {money_name()}.\n"
             f"It costs **{AUCTION_LIST_COST} {money_name()}** (not refunded, even if you withdraw it). "
-            "The copy leaves your collection until it sells or you take it back.\n"
+            "The copy stays in your collection until it sells, but you can't use it for anything else (like a bounty or a rank up) meanwhile. It's taken when the auction ends with a winner.\n"
             "End it any time with `/auction accept` (once someone has bid) or `/auction cancel` (a bidder gets their coins back). "
-            f"After {AUCTION_MAX_DAYS} days it ends by itself: the highest bidder wins, or it comes back to you."
+            f"After {AUCTION_MAX_DAYS} days it ends by itself: the highest bidder wins, or you keep it."
         )
-        if last_copy:
-            text += "\n⚠️ This is your **last copy**, so it will also leave your favourites."
 
         async def do_list(button_interaction: discord.Interaction):
             error, auction = await create_listing(interaction.user.id, club_id, tier, start, target)
@@ -13669,13 +13741,16 @@ class AuctionGroup(commands.GroupCog, name=AUCTION_GROUP):
         player = await Player.objects.filter(discord_id=interaction.user.id).afirst()
         if player is None:
             return []
-        rows = ClubOwnership.objects.filter(player=player, club__enabled=True)
+        rows = ClubOwnership.objects.filter(player=player, club__enabled=True, count__gte=2)  # you need 2 copies in total to sell one
         if current:
             rows = rows.filter(club__name__icontains=current)
+        listed = await listed_copies(player)
         choices = []
-        async for row in rows.select_related("club").order_by("club__name")[:25]:
+        async for row in rows.select_related("club").order_by("club__name")[:60]:
+            if row.count - sum(n for (cid, _t), n in listed.items() if cid == row.club_id) < 2:
+                continue  # copies already in an auction don't count
             for tier in AUCTION_TIERS:
-                amount = copies_of(row, tier)
+                amount = copies_of(row, tier) - listed.get((row.club_id, tier), 0)
                 if amount > 0:
                     extra = "" if tier == "normal" else f" - {TIER_EMOJI[tier]} {TIER_NAME[tier]}"
                     choices.append(app_commands.Choice(name=f"{row.club.name}{extra} (x{amount})"[:100], value=f"{row.club_id}:{tier}"))
@@ -13837,7 +13912,7 @@ class AuctionGroup(commands.GroupCog, name=AUCTION_GROUP):
 
         async def do_cancel(button_interaction: discord.Interaction):
             error = await finish_auction(interaction.client, auction_id, "cancelled", interaction.user.id)
-            await button_interaction.edit_original_response(content=error or "↩️ Withdrawn. The club is back in your collection.")
+            await button_interaction.edit_original_response(content=error or ("↩️ Withdrawn. The club is back in your collection." if found.copy_taken else "↩️ Withdrawn. The club never left your collection."))
 
         warning = f"\n<@{found.bidder.discord_id}> has bid **{found.bid:,}** {money_name()}: they get it all back." if found.bid_count > 0 and found.bidder_id else ""
         await interaction.response.send_message(
@@ -14495,7 +14570,7 @@ async def rc_check(user_id: int, mode: str):
 
 
 class RunTicketView(discord.ui.View):
-    """Under the "your next run is ready at ..." message: use a Red Card Run ticket instead of waiting."""
+    """Under the "your next run is ready at ..." message: use a Red Card Run Ticket instead of waiting."""
 
     def __init__(self, user_id: int, mode: str, have: int):
         super().__init__(timeout=120)
@@ -14522,7 +14597,7 @@ class RunTicketView(discord.ui.View):
 
 
 async def use_run_ticket(interaction: discord.Interaction, mode: str, before_start=None) -> bool:
-    """Use a stored Red Card Run ticket (normal or extreme): the run starts now and the cooldown is left alone.
+    """Use a stored Red Card Run Ticket (normal or extreme): the run starts now and the cooldown is left alone.
 
     `before_start` is an optional async function that answers the interaction with the new inventory (the inventory page);
     without it the run answers the interaction itself. Returns True when the run started.
