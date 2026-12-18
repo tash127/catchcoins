@@ -765,10 +765,16 @@ TRAIN_TYPES = (
     ("legacy", "Legacy", "⭐"),
     ("legacy_shiny", "Legacy + Shiny", "🌟"),
     ("prismatic", "Prismatic", "🌈"),
+    ("legacy_prismatic", "Legacy + Prismatic", "🌠"),
     ("cosmic", "Cosmic", "🌌"),
+    ("legacy_cosmic", "Legacy + Cosmic", "🪐"),
     ("eclipse", "Eclipse", "🌑"),
+    ("legacy_eclipse", "Legacy + Eclipse", "🌘"),
 )
-TRAIN_TIER = {"normal": "normal", "shiny": "shiny", "legacy": "normal", "legacy_shiny": "shiny", "prismatic": "prismatic", "cosmic": "cosmic", "eclipse": "eclipse"}
+TRAIN_TIER = {
+    "normal": "normal", "shiny": "shiny", "legacy": "normal", "legacy_shiny": "shiny", "prismatic": "prismatic", "legacy_prismatic": "prismatic",
+    "cosmic": "cosmic", "legacy_cosmic": "cosmic", "eclipse": "eclipse", "legacy_eclipse": "eclipse",
+}
 TRAIN_NAME = {key: name for key, name, _ in TRAIN_TYPES}
 TRAIN_EMOJI = {key: emoji for key, _, emoji in TRAIN_TYPES}
 
@@ -1183,8 +1189,17 @@ async def roulette_command(interaction: discord.Interaction, opponent):
 
 def roll_chest_plus(owned: set, rng=random):
     """An attack you don't own: 65% rare, 30% legendary, 5% ultimate (a tier with nothing left is skipped, the odds of the others stay in proportion)."""
+    return roll_chest_odds(D.CHEST_PLUS_ODDS, owned, rng)
+
+
+def roll_chest_ultra(owned: set, rng=random):
+    """An attack you don't own: 75% legendary, 25% ultimate (a tier with nothing left is skipped, the odds of the other stay in proportion)."""
+    return roll_chest_odds(D.CHEST_ULTRA_ODDS, owned, rng)
+
+
+def roll_chest_odds(odds, owned: set, rng=random):
     pools = []
-    for tier, weight in D.CHEST_PLUS_ODDS:
+    for tier, weight in odds:
         left = [a.key for a in A.ATTACK_LIST if a.tier == tier and a.key not in owned]
         if left:
             pools.append((weight, left))
@@ -1241,16 +1256,18 @@ async def open_new_item(interaction: discord.Interaction, view, key: str):
     embed = None
     refund = 0
     try:
-        if key == "attack_chest_plus":
+        if key in ("attack_chest_plus", "attack_chest_ultra"):
+            roller = roll_chest_ultra if key == "attack_chest_ultra" else roll_chest_plus
+
             def roll(d, p, extra):
-                got = roll_chest_plus(D.owned_attacks(d))
+                got = roller(D.owned_attacks(d))
                 if got:
                     d["attacks"].append(got)
                 return got
 
             got = await D.derby_edit(uid, roll)
             if got:
-                embed = D.attack_embed("🗡️ Attack chest plus opened!", got)
+                embed = D.attack_embed("🔱 Ultra Attack Chest opened!" if key == "attack_chest_ultra" else "🗡️ Attack Chest Plus opened!", got)
         elif key == "odyssey_charm":
             def roll(d, p, extra):
                 got = random.choice(A.CHARM_KEYS)
@@ -1264,9 +1281,9 @@ async def open_new_item(interaction: discord.Interaction, view, key: str):
             got, duplicate = await D.derby_edit(uid, roll)
             if duplicate:
                 refund = D.CHARM_DUPLICATE_COINS
-                embed = charm_embed("🔮 Odyssey charm opened!", got, f"You already had it, so you got **{refund} {settings.currency_name}** back.")
+                embed = charm_embed("🔮 Odyssey Charm opened!", got, f"You already had it, so you got **{refund} {settings.currency_name}** back.")
             else:
-                embed = charm_embed("🔮 Odyssey charm opened!", got, f"It's yours now. Equip it in /{GROUP} setup.")
+                embed = charm_embed("🔮 Odyssey Charm opened!", got, f"It's yours now. Equip it in /{GROUP} setup.")
         elif key == "charm_slot":
             def unlock(d, p, extra):
                 if d["charm_slots"] >= MAX_CHARM_SLOTS:
@@ -1275,10 +1292,10 @@ async def open_new_item(interaction: discord.Interaction, view, key: str):
                 return True
 
             if await D.derby_edit(uid, unlock):
-                embed = discord.Embed(title="🧿 Extra charm slot unlocked!", description=f"You can now equip **2 Odyssey charms** in /{GROUP} setup. Each one works once per Odyssey.", color=CORE.GOLD)
+                embed = discord.Embed(title="🧿 Extra Charm Slot unlocked!", description=f"You can now equip **2 Odyssey charms** in /{GROUP} setup. Each one works once per Odyssey.", color=CORE.GOLD)
             else:
                 refund = CORE.SHOP_ITEMS["charm_slot"]["price"]
-                embed = discord.Embed(title="🧿 Extra charm slot", description=f"You already have the second slot, so you got **{refund} {settings.currency_name}** back.", color=CORE.GOLD)
+                embed = discord.Embed(title="🧿 Extra Charm Slot", description=f"You already have the second slot, so you got **{refund} {settings.currency_name}** back.", color=CORE.GOLD)
         elif key == "arena_skin":
             def roll(d, p, extra):
                 left = [s for s in D.SKIN_ORDER if s != "classic" and s not in d["skins"]]
@@ -1290,7 +1307,7 @@ async def open_new_item(interaction: discord.Interaction, view, key: str):
 
             got = await D.derby_edit(uid, roll)
             if got:
-                embed = skin_embed("🏟️ Arena skin unlocked!", got)
+                embed = skin_embed("🏟️ Arena Skin unlocked!", got)
                 file = skin_preview(got)
                 embed.set_image(url="attachment://arena.png")
     except Exception:
@@ -1317,7 +1334,7 @@ TOKEN_TIER_PAGES = (("common", "Starter and common", "🟢", ("starter", "common
 
 
 class TokenView(discord.ui.View):
-    """Attack token: pick an attack you own. HP token: pick the club (and version) that gets +25 HP. The token is only used up when you pick."""
+    """Attack Token: pick an attack you own. HP Token: pick the club (and version) that gets +25 HP. The token is only used up when you pick."""
 
     def __init__(self, user_id: int, key: str, derby: dict, owned: dict, parent, parent_interaction):
         super().__init__(timeout=120)
@@ -1331,7 +1348,7 @@ class TokenView(discord.ui.View):
         return [a for a in A.ATTACK_LIST if a.key in have and a.key not in self.derby["atk_tokens"]]
 
     def copy_choices(self, words=None) -> list:
-        """(club id, version) pairs you own that haven't had an HP token. Your squad first."""
+        """(club id, version) pairs you own that haven't had an HP Token. Your squad first."""
         out = []
         squad = [cid for cid in self.derby["squad"] if cid is not None]
         rows = list(self.owned.values())
@@ -1380,11 +1397,11 @@ class TokenView(discord.ui.View):
             text = f"Pick one attack you own. Every time you use it, it also does **+{A.TOKEN_ACTIVE}** to the active club and **+{A.TOKEN_BENCH}** to each bench club. It works in every mode."
             if not self.attack_choices():
                 text = "Every attack you own already has a token."
-            return discord.Embed(title="💥 Attack token", description=text, color=CORE.GOLD)
+            return discord.Embed(title="💥 Attack Token", description=text, color=CORE.GOLD)
         text = f"Pick one copy of a club (a club in one version). It gets **+{D.HP_TOKEN_HP} HP** for good. A copy can only get one token."
         if not self.copy_choices():
-            text = "Every copy you own already has an HP token."
-        return discord.Embed(title="💪 HP token", description=text, color=CORE.GOLD)
+            text = "Every copy you own already has an HP Token."
+        return discord.Embed(title="💪 HP Token", description=text, color=CORE.GOLD)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
@@ -1440,7 +1457,7 @@ class TokenView(discord.ui.View):
         if self.key == "attack_token":
             a = A.ATTACKS[value]
             embed = discord.Embed(
-                title="💥 Attack token used!",
+                title="💥 Attack Token used!",
                 description=f"{a.dot} **{a.name}** now also does **+{A.TOKEN_ACTIVE}** to the active club and **+{A.TOKEN_BENCH}** to each bench club.",
                 color=CORE.GOLD,
             )
@@ -1448,7 +1465,7 @@ class TokenView(discord.ui.View):
             cid, tier = D.split_pick(value)
             row = self.owned.get(cid)
             name = row.club.name if row else "your club"
-            embed = discord.Embed(title="💪 HP token used!", description=f"**{name}** ({D.TIER_TEXT[tier]}) now has **+{D.HP_TOKEN_HP} HP**.", color=CORE.GOLD)
+            embed = discord.Embed(title="💪 HP Token used!", description=f"**{name}** ({D.TIER_TEXT[tier]}) now has **+{D.HP_TOKEN_HP} HP**.", color=CORE.GOLD)
         await interaction.response.edit_message(content=None, embed=embed, view=None)
         try:
             await self.parent.reload()
@@ -1718,7 +1735,7 @@ class ArenaView(discord.ui.View):
         for s in D.SKIN_ORDER:
             mark = "▶️" if s == self.derby["skin"] else ("✅" if s in have else "🔒")
             lines.append(f"{mark} {D.SKIN_EMOJI[s]} {D.SKIN_NAMES[s]}")
-        embed = discord.Embed(title="🏟️ Your arena", description="\n".join(lines) + f"\n\nGet more with the **Arena skin** in /{GROUP} shop. In a friend match the challenger's arena is used.", color=CORE.GOLD)
+        embed = discord.Embed(title="🏟️ Your arena", description="\n".join(lines) + f"\n\nGet more with the **Arena Skin** in /{GROUP} shop. In a friend match the challenger's arena is used.", color=CORE.GOLD)
         embed.set_image(url="attachment://arena.png")
         return embed
 
@@ -1758,7 +1775,7 @@ async def arena_command(interaction: discord.Interaction):
 
 
 class CharmEquip(discord.ui.View):
-    """The "More" menu of /derbyclash setup: copy your attacks to all 3 clubs and equip your Odyssey charms."""
+    """The Charms menu of /derbyclash setup: equip your Odyssey charms."""
 
     def __init__(self, parent):
         super().__init__(timeout=120)
@@ -1772,9 +1789,6 @@ class CharmEquip(discord.ui.View):
 
     def build(self):
         self.clear_items()
-        copy = discord.ui.Button(label="Copy these attacks to all 3 clubs", emoji="📋", style=discord.ButtonStyle.secondary, row=0)
-        copy.callback = self.copy_pressed
-        self.add_item(copy)
         self.selects = []
         for slot in range(self.derby["charm_slots"]):
             current = self.derby["equipped"][slot] if slot < len(self.derby["equipped"]) else None
@@ -1784,7 +1798,7 @@ class CharmEquip(discord.ui.View):
                 if key in self.derby["charms"] and key not in taken:
                     c = A.CHARMS[key]
                     options.append(discord.SelectOption(label=c["name"], value=key, emoji=c["emoji"], description=c["info"][:100], default=current == key))
-            select = discord.ui.Select(placeholder=f"Odyssey charm {slot + 1}", options=options, row=slot + 1)
+            select = discord.ui.Select(placeholder=f"Odyssey Charm {slot + 1}", options=options, row=slot)
             select.callback = self.make_callback(slot)
             self.selects.append(select)
             self.add_item(select)
@@ -1816,23 +1830,3 @@ class CharmEquip(discord.ui.View):
             await interaction.response.edit_message(embed=self.make_embed(), view=self)
 
         return callback
-
-    async def copy_pressed(self, interaction: discord.Interaction):
-        slots = self.parent.slots()
-        ids = [i for i in self.derby["squad"] if i is not None]
-
-        source = self.parent.club_id
-        has_ultimate = A.has_ultimate(slots)
-        copied = list(slots)
-        if has_ultimate:  # only 1 ultimate in the squad: the other clubs get an empty slot 4
-            copied = [None if (k and A.ATTACKS[k].tier == "ultimate") else k for k in slots]
-
-        def save(d, p, extra):
-            for cid in ids:
-                d["loadouts"][str(cid)] = list(slots) if cid == source else list(copied)
-            return d
-
-        self.parent.derby = await D.derby_edit(self.parent.user_id, save)
-        self.parent.sync()
-        note = " Your squad can only have 1 ultimate, so it stays on this club and the others have an empty slot 4." if has_ultimate else ""
-        await interaction.response.edit_message(content="Copied these attacks to all 3 clubs." + note, embed=self.make_embed(), view=self)
