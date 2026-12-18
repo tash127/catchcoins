@@ -19,7 +19,7 @@ SLOTS = 4  # attacks per club; slots 1-3 take anything but an ultimate, slot 4 o
 ULTIMATE_SLOT = 3  # the index of slot 4, the only slot an ultimate can go in (so 1 per club)
 MAX_LEGENDARY = 2  # per club (slots 1-4; an ultimate doesn't count)
 DEX_CAP = 50  # Dexter Glove can lift a club at most this far above its max HP
-TOKEN_ACTIVE = 10  # an Attack token adds this much to the active club...
+TOKEN_ACTIVE = 10  # an Attack Token adds this much to the active club...
 TOKEN_BENCH = 5  # ...and this much to each bench club, on top of whatever the attack does
 MAX_PER_FAMILY = 2  # clubs of one family in a squad of 3
 SQUAD_SIZE = 3
@@ -85,6 +85,8 @@ class Attack:
     bonus: int = 0  # extra damage to the active club when bonus_if is true: "legacy", "below" (HP under bonus_hp) or "above" (HP over bonus_hp)
     bonus_if: str = ""
     bonus_hp: int = 0
+    bonus2: int = 0  # a second extra, when bonus2_if is true instead (only "cosmic" for now): Black Hole is +100 to a cosmic, +200 to an eclipse
+    bonus2_if: str = ""
     charge: int = 0  # your next attack deals this much more to the active club
     zoom: bool = False  # their active club takes double damage from your next attack
     bench_turns: int = 0  # your bench clubs take no damage for this many of their turns
@@ -107,7 +109,7 @@ class Attack:
     negate: bool = False  # their next attack does nothing if it is a starter or common (Woodwork)
     lock: int = 0  # the attack their club uses next can't be used for this many of their turns (Hold Up Play)
     snipe: int = 0  # a bench club of theirs with this much HP or less is knocked out (Brexit Tackle)
-    goodbye: bool = False  # your active club faints, the next one comes in at full HP and its first attack ignores cooldowns (Irish Goodbye)
+    goodbye: bool = False  # your active club faints, the next one comes in at full HP and on its first turn may use 2 attacks at once, ignoring cooldowns (Irish Goodbye)
     pick_hit: int = 0  # damage to ONE club of theirs that you choose (Max Effort Sprint)
     odyssey_mult: int = 1  # the damage is multiplied by this in an Odyssey (Riptide Champion)
 
@@ -192,7 +194,7 @@ ATTACK_LIST = (
     _a("gegen", "Gegenpress", "legendary", "30 to every club", all_each=30),
     _a("lastman", "Last Man", "legendary", "60 to the active club, 150 if all your other clubs have fainted", active=60, bonus=90, bonus_if="last"),
     _a("xfactor", "X Factor", "legendary", "90 to a random club of theirs", random_hit=90),
-    _a("irish", "Irish Goodbye", "legendary", "Your active club faints, your next club comes in at full HP and its first attack ignores cooldowns", goodbye=True),
+    _a("irish", "Irish Goodbye", "legendary", "Your club faints, the next comes in at full HP and may use 2 attacks at once, no cooldowns (1 turn)", goodbye=True),
     _a("amigo", "Amigo", "legendary", "60 to the active club, 120 if another living club of yours is from the same family", active=60, bonus=60, bonus_if="friend"),
     # ultimate: cooldown 5, slot 4
     _a("hypnosis", "Hypnosis", "ultimate", "Their next attack hits them instead, and any heal or block it gives goes to you", hypno=True),
@@ -203,7 +205,7 @@ ATTACK_LIST = (
     _a("goldcard", "Gold Card", "ultimate", "Their next turn is skipped so you attack again, and your cooldowns go down by 1", extra_turn=True, cd_minus=1),
     _a("lifeline", "Miracle Lifeline", "ultimate", "Bring back one fainted club with half its HP", revive=50),
     _a("glow", "Ayxanov Glow", "ultimate", "Heal all your clubs 30 HP, a club already at full HP gets +30 max HP (once)", glow=30),
-    _a("blackhole", "Black Hole", "ultimate", "100 to the active club, 300 if it is an eclipse club", active=100, bonus=200, bonus_if="eclipse"),
+    _a("blackhole", "Black Hole", "ultimate", "100 to the active club, 200 if it is a cosmic club, 300 if it is an eclipse club", active=100, bonus=200, bonus_if="eclipse", bonus2=100, bonus2_if="cosmic"),
     _a("riptide", "Riptide Champion", "ultimate", "100 to the active club and 10 to each bench club (200 and 20 in an Odyssey)", active=100, bench_each=10, odyssey_mult=2),
 )
 ATTACKS = {a.key: a for a in ATTACK_LIST}
@@ -333,7 +335,7 @@ class BClub:
     drains: list = field(default_factory=list)  # [{"key", "name", "dmg", "turns", "owner"}]
     fainted: bool = False
     glowed: bool = False  # already got the max HP bonus from Ayxanov Glow
-    free_first: bool = False  # Irish Goodbye: its first attack ignores cooldowns
+    free_first: bool = False  # Irish Goodbye: on its first turn it ignores cooldowns and may use 2 attacks at once (an ultimate too)
     sacrificed: bool = False  # it left on purpose (Irish Goodbye): nothing saves it from fainting
 
     def __post_init__(self):
@@ -366,7 +368,7 @@ class BSide:
     pressure_pct: int = 0
     pressure_turns: int = 0  # attacks of this side the pressure still lasts for
     swapping: bool = False  # this side must send in a different club (Retreat)
-    attack_tokens: tuple = ()  # attack keys that carry an Attack token: +TOKEN_ACTIVE to the active club and +TOKEN_BENCH to each bench club
+    attack_tokens: tuple = ()  # attack keys that carry an Attack Token: +TOKEN_ACTIVE to the active club and +TOKEN_BENCH to each bench club
     hit_mod: int = 0  # flat damage added to (or taken off) every hit this side makes (Odyssey Tide modifiers)
     take_mod: int = 0  # flat damage taken off every hit this side receives
     first_bonus: int = 0  # extra damage on this side's first attack of the match
@@ -474,6 +476,25 @@ class Battle:
         """The slots that can be the second attack: the same, but a rare or lower, and not the first one."""
         return [i for i in self.combo_firsts(side, ambi_slot) if i != first and ATTACKS[self.active_club(side).attacks[i]].tier in ("starter", "common", "rare")]
 
+    def pair_seconds(self, side: int, slot: int) -> list:
+        """Irish Goodbye: the club that just came in may add a second attack to `slot` on its first turn. Any other attack that can be used on
+        its own, an ultimate too, but not Ambidexterity, Irish Goodbye or Max Effort Sprint (they need a choice or send the club away). [] when it can't."""
+        club = self.active_club(side)
+        if not club.free_first or slot >= len(club.attacks) or club.attacks[slot] is None:
+            return []
+        first = ATTACKS[club.attacks[slot]]
+        if first.double or first.goodbye or first.pick_hit:
+            return []
+        out = []
+        for i, k in enumerate(club.attacks):
+            if i == slot or k is None:
+                continue
+            a = ATTACKS[k]
+            if a.double or a.goodbye or a.pick_hit or self._single_block(side, a):
+                continue
+            out.append(i)
+        return out
+
     def blocked_reason(self, side: int, slot: int) -> str:
         """Why an attack that is off cooldown still can't be used ("" when it can)."""
         club = self.active_club(side)
@@ -548,7 +569,7 @@ class Battle:
             club.hp = club.max_hp
             club.drains = []
             club.free_first = True
-            events.append(f"🍀 {club.name} comes in at full HP ({club.hp}) and its first attack ignores cooldowns.")
+            events.append(f"🍀 {club.name} comes in at full HP ({club.hp}). On its first turn it ignores cooldowns and may use 2 attacks at once.")
         return events
 
     # -- one turn -------------------------------------------------------------
@@ -663,6 +684,12 @@ class Battle:
             if first not in self.combo_firsts(me_i, slot) or second not in self.combo_seconds(me_i, slot, first):
                 raise ValueError("Those two attacks can't be used together.")
             used = [club.attacks[first], club.attacks[second]]
+        pair = False
+        if club.free_first and not atk.double and combo:  # Irish Goodbye: the club that just came in uses 2 attacks together
+            if len(combo) != 2 or combo[0] != slot or combo[1] not in self.pair_seconds(me_i, slot):
+                raise ValueError("Those two attacks can't be used together.")
+            used = [key, club.attacks[combo[1]]]
+            pair = True
         if me.repeat_next:  # Second Half charm: this attack is used twice
             me.repeat_next = False
             if not atk.goodbye:
@@ -679,9 +706,11 @@ class Battle:
         hurt.last_taken = 0
         if atk.double:
             events = [f"{me.name}'s {club.name} used **{atk.name}**: {ATTACKS[used[0]].name} and {ATTACKS[used[1]].name}!"]
+        elif pair:
+            events = [f"{me.name}'s {club.name} used **{ATTACKS[used[0]].name}** and **{ATTACKS[used[1]].name}** together! 🍀"]
         else:
             events = [f"{me.name}'s {club.name} used **{atk.name}**!"]
-        if len(used) > 1 and not atk.double:
+        if len(used) > 1 and not atk.double and not pair:
             events.append("⏭️ Second Half: the attack is used twice.")
         if mirrored:
             events.append(f"🪞 {foe.name}'s Mirror sends the attack back at {me.name}.")
@@ -811,6 +840,8 @@ class Battle:
                 active_base += atk.per_shiny * sum(1 for s in self.sides for c in s.clubs if c.tier == "shiny")
             if atk.bonus and self._bonus_applies(atk, steal_from, me, club):
                 active_base += atk.bonus
+            elif atk.bonus2 and steal_from.tier == atk.bonus2_if:
+                active_base += atk.bonus2
             mult_o = atk.odyssey_mult if self.odyssey else 1
             for _ in range(atk.hits):
                 if atk.active:
@@ -831,7 +862,7 @@ class Battle:
                 hit(self.rng.choice(alive), atk.random_hit)
             if atk.pick_hit:  # the player chooses the club (a bot, or a hypnotised attack, picks a random one)
                 hit(target if (target is not None and not reflected and target in alive) else self.rng.choice(alive), atk.pick_hit)
-            if atk.key in me.attack_tokens:  # the Attack token: extra damage on top of whatever the attack does
+            if atk.key in me.attack_tokens:  # the Attack Token: extra damage on top of whatever the attack does
                 hit(active_index, TOKEN_ACTIVE, boost=False)
                 for i in bench:
                     hit(i, TOKEN_BENCH, boost=False)
@@ -852,7 +883,7 @@ class Battle:
         hurt.last_taken += done
         self.dealt[help_i] += done
         if token_note:
-            events.append(f"💥 Attack token: +{TOKEN_ACTIVE} to the active club and +{TOKEN_BENCH} to each bench club.")
+            events.append(f"💥 Attack Token: +{TOKEN_ACTIVE} to the active club and +{TOKEN_BENCH} to each bench club.")
         if atk.snipe and not missed:  # Brexit Tackle: one bench club on low HP is knocked out, whatever blocks there are
             down = [i for i in hurt.alive_clubs() if i != active_index and hurt.clubs[i].hp <= atk.snipe]
             if down:
@@ -1003,7 +1034,7 @@ class Battle:
         return False
 
     def use_charm(self, side: int, key: str, index=None) -> list:
-        """An Odyssey charm, used on your own turn before you attack (it doesn't end the turn). `index` is the club for the charms that need one."""
+        """An Odyssey Charm, used on your own turn before you attack (it doesn't end the turn). `index` is the club for the charms that need one."""
         s = self.sides[side]
         if key not in CHARMS or CHARMS[key]["passive"]:
             raise ValueError("That charm can't be used now.")
@@ -1188,11 +1219,51 @@ BOT_NEVER = ("ambi", "irish", "vsyk")  # attacks a bot never uses (it can't pick
 BOSS_ULTIMATES = tuple(a.key for a in ATTACK_LIST if a.tier == "ultimate" and a.key not in BOT_NEVER)  # what an Odyssey boss can hold
 
 
-def roll_loadout(rng=None, bot: bool = False, allow_ultimate: bool = True) -> list:
-    """Four completely random attacks for one club (Roulette): any attack, owned or not, within the usual rules (slot 4 a legendary or an ultimate,
-    at most 2 legendaries, at least 1 starter or common). A bot's club never gets an attack a bot can't use. `allow_ultimate` False: slot 4 is a legendary."""
+# Roulette against the bot: the harder the bot, the rarer its attacks. Per difficulty: the chance (%) of a starter or common, a rare and a
+# legendary attack in each of slots 1 to 3, and the chance (%) that slot 4 is an ultimate instead of a legendary.
+ROULETTE_ODDS = {
+    "easy": ((70, 25, 5), 0),
+    "medium": ((50, 35, 15), 15),
+    "hard": ((30, 40, 30), 35),
+    "extreme": ((15, 35, 50), 60),
+}
+
+
+def roll_loadout(rng=None, bot: bool = False, allow_ultimate: bool = True, difficulty: str | None = None) -> list:
+    """Four random attacks for one club (Roulette): any attack, owned or not, within the usual rules (slot 4 a legendary or an ultimate,
+    at most 2 legendaries, at least 1 starter or common). A bot's club never gets an attack a bot can't use. `allow_ultimate` False: slot 4 is a legendary.
+    With a `difficulty` (the bot's club in Roulette) rarer attacks are more likely the harder it is, see ROULETTE_ODDS. Without one every attack is equally likely."""
     rng = rng or random
     pool = [a.key for a in ATTACK_LIST if not (bot and a.key in BOT_NEVER)]
+    if difficulty in ROULETTE_ODDS:
+        (low_pct, rare_pct, legend_pct), ultimate_pct = ROULETTE_ODDS[difficulty]
+        groups = {
+            "low": [k for k in pool if ATTACKS[k].tier in ("starter", "common")],
+            "rare": [k for k in pool if ATTACKS[k].tier == "rare"],
+            "legend": [k for k in pool if ATTACKS[k].tier == "legendary"],
+        }
+        ultimates = [k for k in pool if ATTACKS[k].tier == "ultimate"]
+        for _ in range(1000):
+            if allow_ultimate and ultimates and rng.random() * 100 < ultimate_pct:
+                last = rng.choice(ultimates)
+            else:
+                last = rng.choice(groups["legend"])
+            picked = []
+            legends = 1 if ATTACKS[last].tier == "legendary" else 0
+            for slot in range(3):
+                weights = [low_pct, rare_pct, legend_pct]
+                if legends >= MAX_LEGENDARY:
+                    weights[2] = 0  # the club already holds the most legendaries it may
+                if slot == 2 and not any(ATTACKS[k].tier in ("starter", "common") for k in picked):
+                    weights = [1, 0, 0]  # every club needs at least 1 starter or common attack
+                tier = rng.choices(("low", "rare", "legend"), weights=weights)[0]
+                options = [k for k in groups[tier] if k != last and k not in picked]
+                picked.append(rng.choice(options))
+                legends += tier == "legend"
+            kit = picked + [last]
+            if validate_loadout(kit) is None:
+                return kit
+        return list(DEFAULT_LOADOUT)
     top = [k for k in pool if ATTACKS[k].tier == "legendary" or (allow_ultimate and ATTACKS[k].tier == "ultimate")]
     low = [k for k in pool if ATTACKS[k].tier != "ultimate"]
     for _ in range(1000):
@@ -1203,12 +1274,12 @@ def roll_loadout(rng=None, bot: bool = False, allow_ultimate: bool = True) -> li
     return list(DEFAULT_LOADOUT)
 
 
-def roll_squad(count: int, rng=None, bot: bool = False, have_ultimate: bool = False) -> list:
+def roll_squad(count: int, rng=None, bot: bool = False, have_ultimate: bool = False, difficulty: str | None = None) -> list:
     """Random kits for a whole squad (Roulette): at most 1 ultimate across all of them (none if `have_ultimate`)."""
     rng = rng or random
     kits = []
     for _ in range(count):
-        kit = roll_loadout(rng, bot=bot, allow_ultimate=not have_ultimate)
+        kit = roll_loadout(rng, bot=bot, allow_ultimate=not have_ultimate, difficulty=difficulty)
         have_ultimate = have_ultimate or has_ultimate(kit)
         kits.append(kit)
     return kits
