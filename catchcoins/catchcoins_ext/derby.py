@@ -28,15 +28,16 @@ log = logging.getLogger("catchcoins")
 
 GROUP = "derbyclash"
 GRANT_ITEMS = {  # /derbyclash grant: the kinds that hand out a stored item: kind -> (item key, name)
-    "box": ("attack_box", "attack box"),
-    "chest": ("attack_chest", "attack chest"),
-    "shardbox": ("shard_box", "manager shard box"),
-    "chestplus": ("attack_chest_plus", "attack chest plus"),
-    "atktoken": ("attack_token", "attack token"),
-    "hptoken": ("hp_token", "HP token"),
-    "charm": ("odyssey_charm", "Odyssey charm"),
-    "charmslot": ("charm_slot", "extra charm slot"),
-    "skin": ("arena_skin", "arena skin"),
+    "box": ("attack_box", "Attack Box"),
+    "chest": ("attack_chest", "Attack Chest"),
+    "chestplus": ("attack_chest_plus", "Attack Chest Plus"),
+    "chestultra": ("attack_chest_ultra", "Ultra Attack Chest"),
+    "shardbox": ("shard_box", "Manager Shard Box"),
+    "atktoken": ("attack_token", "Attack Token"),
+    "hptoken": ("hp_token", "HP Token"),
+    "charm": ("odyssey_charm", "Odyssey Charm"),
+    "charmslot": ("charm_slot", "Extra Charm Slot"),
+    "skin": ("arena_skin", "Arena Skin"),
 }
 DERBY_KEY = "catchcoins_derby"
 BOT_ID_BASE = 0  # id of the plain manager that exists when no starter manager is set
@@ -45,10 +46,11 @@ DIFF_NAME = {"easy": "Easy", "medium": "Medium", "hard": "Hard", "extreme": "Ext
 DIFF_EMOJI = {"easy": "🟢", "medium": "🟡", "hard": "🟠", "extreme": "🔴"}
 CHEST_PRICE = 2000
 SHARD_BOX_PRICE = 2000
-DERBY_ITEMS = ("attack_box", "attack_chest", "attack_chest_plus", "shard_box", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # stored items this file opens
-HP_TOKEN_HP = 25  # an HP token adds this much HP to one copy of a club (a club in one version)
+DERBY_ITEMS = ("attack_box", "attack_chest", "attack_chest_plus", "attack_chest_ultra", "shard_box", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # stored items this file opens
+HP_TOKEN_HP = 25  # an HP Token adds this much HP to one copy of a club (a club in one version)
 TOKEN_BUY_LIMIT = 2  # HP tokens and Attack tokens that can be BOUGHT (gifts don't count)
 CHEST_PLUS_ODDS = (("rare", 65), ("legendary", 30), ("ultimate", 5))
+CHEST_ULTRA_ODDS = (("legendary", 75), ("ultimate", 25))
 CHARM_DUPLICATE_COINS = 1000  # what a charm you already have pays back
 ODYSSEY_PRIZE = (5000, [("prismatic_pack", 1), ("shiny_pack", 3)])  # finishing all 5 rounds of an Odyssey
 ODYSSEY_COOLDOWN_HOURS = 24
@@ -112,8 +114,8 @@ def blank_derby() -> dict:
         },
         "recent": [],  # the last 5 results, newest first: "W" or "L"
         "uses": {},  # attack key -> times used (counted from when it was added)
-        "hp_boost": [],  # "club id:version" copies that got an HP token
-        "atk_tokens": [],  # attack keys that carry an Attack token
+        "hp_boost": [],  # "club id:version" copies that got an HP Token
+        "atk_tokens": [],  # attack keys that carry an Attack Token
         "bought": {},  # shop item key -> bought for coins (the buy limits)
         "charms": [],  # Odyssey charms owned
         "equipped": [],  # charms equipped (1, or 2 with the extra slot)
@@ -449,6 +451,7 @@ async def shop_caps(extra_data) -> dict:
     have = owned_attacks(derby)
     attacks_left = len([k for k in A.CHEST_POOL if k not in have])
     plus_left = len([a for a in A.ATTACK_LIST if a.tier in ("rare", "legendary", "ultimate") and a.key not in have])
+    ultra_left = len([a for a in A.ATTACK_LIST if a.tier in ("legendary", "ultimate") and a.key not in have])
     skins_left = len([s for s in SKIN_ORDER if s != "classic" and s not in derby["skins"]])
     charms_left = 99 if len(derby["charms"]) < len(A.CHARM_KEYS) else 0  # no limit, until you own every charm
     try:
@@ -456,7 +459,7 @@ async def shop_caps(extra_data) -> dict:
     except Exception:
         log.exception("Could not count the missing shards")
         shards_left = 0
-    return {"attack_chest": attacks_left, "attack_chest_plus": plus_left, "shard_box": shards_left, "arena_skin": skins_left, "odyssey_charm": charms_left}
+    return {"attack_chest": attacks_left, "attack_chest_plus": plus_left, "attack_chest_ultra": ultra_left, "shard_box": shards_left, "arena_skin": skins_left, "odyssey_charm": charms_left}
 
 
 def coach_picture(coach: Coach, size: int) -> Image.Image:
@@ -552,7 +555,7 @@ def build_side(name: str, user_id: int, derby: dict, owned: dict, coach: Coach):
 
 
 def token_hp(derby: dict, club_id: int, tier: str) -> int:
-    """The HP an HP token gave this copy of the club (one version of it)."""
+    """The HP an HP Token gave this copy of the club (one version of it)."""
     return HP_TOKEN_HP if f"{club_id}:{tier}" in derby["hp_boost"] else 0
 
 
@@ -1250,6 +1253,10 @@ class Match:
                 view = ComboView(self, side, slot)
                 await interaction.response.send_message(embed=view.make_embed(), view=view, ephemeral=True)
                 return
+            if b.pair_seconds(side, slot):  # Irish Goodbye: the club that just came in may add a second attack
+                view = PairView(self, side, slot)
+                await interaction.response.send_message(embed=view.make_embed(), view=view, ephemeral=True)
+                return
             if A.ATTACKS[key].pick_hit:  # Max Effort Sprint: pick the club that takes the hit
                 view = TargetView(self, side, slot)
                 await interaction.response.send_message(embed=view.make_embed(), view=view, ephemeral=True)
@@ -1279,6 +1286,29 @@ class Match:
                 return
             self.uses.setdefault(side, []).extend(used)
             await interaction.response.edit_message(content="Both attacks are on their way!", embed=None, view=None)
+            self.cancel_timer()
+            b.sides[side].missed = 0
+            self.log.extend(events)
+            self.turn_started = False
+            await self.advance()
+
+    async def on_pair(self, interaction: discord.Interaction, slot: int, second: int | None):
+        """Irish Goodbye's club on its first turn: the attack it was given plus a second one (None: just the one)."""
+        async with self.lock:
+            b = self.battle
+            side = self.side_of(interaction.user.id)
+            if self.done or side is None or b.need_pick or b.turn != side:
+                await interaction.response.edit_message(content="It isn't your turn any more.", embed=None, view=None)
+                return
+            club = b.active_club(side)
+            used = [club.attacks[slot]] + ([club.attacks[second]] if second is not None else [])
+            try:
+                events = b.act(slot, combo=(slot, second) if second is not None else None)
+            except ValueError as error:
+                await interaction.response.edit_message(content=f"{error}", embed=None, view=None)
+                return
+            self.uses.setdefault(side, []).extend(used)
+            await interaction.response.edit_message(content="Both attacks are on their way!" if second is not None else "Your attack is on its way!", embed=None, view=None)
             self.cancel_timer()
             b.sides[side].missed = 0
             self.log.extend(events)
@@ -1481,6 +1511,38 @@ class ComboView(discord.ui.View):
     async def second_picked(self, interaction: discord.Interaction):
         self.stop()
         await self.match.on_combo(interaction, self.slot, (self.first, int(self.second_select.values[0])))
+
+
+class PairView(discord.ui.View):
+    """Irish Goodbye: the club that just came in may use a second attack together with the one it picked (any attack that can be used alone, an ultimate too)."""
+
+    def __init__(self, match: Match, side: int, slot: int):
+        super().__init__(timeout=60)
+        self.match, self.side, self.slot = match, side, slot
+        club = match.battle.active_club(side)
+        options = []
+        for s in match.battle.pair_seconds(side, slot)[:25]:
+            a = A.ATTACKS[club.attacks[s]]
+            options.append(discord.SelectOption(label=a.name, value=str(s), emoji=a.dot, description=a.info[:100]))
+        self.second_select = discord.ui.Select(placeholder="Second attack", options=options, row=0)
+        self.second_select.callback = self.second_picked
+        self.add_item(self.second_select)
+        self.alone = discord.ui.Button(label="Just this attack", style=discord.ButtonStyle.secondary, row=1)
+        self.alone.callback = self.alone_pressed
+        self.add_item(self.alone)
+
+    def make_embed(self) -> discord.Embed:
+        club = self.match.battle.active_club(self.side)
+        text = f"🍀 **{club.name}** just came in: no cooldowns this turn, and it can use 2 attacks together.\nFirst: **{A.ATTACKS[club.attacks[self.slot]].name}**. Pick a second attack, or use just this one."
+        return discord.Embed(title="Irish Goodbye", description=text, color=CORE.GOLD)
+
+    async def second_picked(self, interaction: discord.Interaction):
+        self.stop()
+        await self.match.on_pair(interaction, self.slot, int(self.second_select.values[0]))
+
+    async def alone_pressed(self, interaction: discord.Interaction):
+        self.stop()
+        await self.match.on_pair(interaction, self.slot, None)
 
 
 class TargetView(discord.ui.View):
@@ -1794,10 +1856,10 @@ class AttacksView(discord.ui.View):
             button.callback = self.club_callback(i)
             self.club_buttons.append(button)
             self.add_item(button)
-        self.version_button = discord.ui.Button(label="Version", emoji="🎨", style=discord.ButtonStyle.secondary, row=0)
-        self.version_button.callback = self.version_pressed
-        self.add_item(self.version_button)
-        self.more_button = discord.ui.Button(label="Charms & copy", emoji="🔮", style=discord.ButtonStyle.secondary, row=0)
+        self.copy_button = discord.ui.Button(label="Copy attacks", emoji="📋", style=discord.ButtonStyle.secondary, row=0)
+        self.copy_button.callback = self.copy_pressed
+        self.add_item(self.copy_button)
+        self.more_button = discord.ui.Button(label="Charms", emoji="🔮", style=discord.ButtonStyle.secondary, row=0)
         self.more_button.callback = self.more_pressed
         self.add_item(self.more_button)
         self.slot_selects = []
@@ -1822,13 +1884,6 @@ class AttacksView(discord.ui.View):
             cid = self.derby["squad"][i]
             button.label = (self.owned[cid].club.name if cid in self.owned else "Empty")[:78]
             button.style = discord.ButtonStyle.primary if i == self.index else discord.ButtonStyle.secondary
-        row = self.owned[self.club_id]
-        tiers = owned_tiers(row)
-        current = pick_tier(self.derby, self.club_id, row)
-        auto = self.derby["versions"].get(str(self.club_id)) not in tiers
-        self.version_button.label = f"Version: {TIER_TEXT[current][2:].strip()}" + (" (best)" if auto else "")
-        self.version_button.emoji = TIER_TEXT[current][0]
-        self.version_button.disabled = len(tiers) < 2
         ordered = [a for a in A.ATTACK_LIST if a.key in owned_attacks_now]
         for slot, select in enumerate(self.slot_selects):
             if slot == A.ULTIMATE_SLOT:  # slot 4 takes legendaries and ultimates (17 in all, fewer than 25)
@@ -1939,28 +1994,29 @@ class AttacksView(discord.ui.View):
 
         return callback
 
-    async def version_pressed(self, interaction: discord.Interaction):
-        """Cycle through the versions of this club you own: your best (automatic), then each one you hold."""
-        row = self.owned[self.club_id]
-        tiers = owned_tiers(row)
-        saved = self.derby["versions"].get(str(self.club_id))
-        order = [None] + tiers
-        nxt = order[(order.index(saved if saved in tiers else None) + 1) % len(order)]
-        cid = self.club_id
+    async def copy_pressed(self, interaction: discord.Interaction):
+        """Copy the attacks of the club you are looking at to the other clubs of your squad (the version of each club is chosen in /derbyclash loadout)."""
+        slots = self.slots()
+        ids = [i for i in self.derby["squad"] if i is not None]
+        source = self.club_id
+        has_ultimate = A.has_ultimate(slots)
+        copied = list(slots)
+        if has_ultimate:  # only 1 ultimate in the squad: the other clubs get an empty slot 4
+            copied = [None if (k and A.ATTACKS[k].tier == "ultimate") else k for k in slots]
 
         def save(d, p, extra):
-            if nxt is None:
-                d["versions"].pop(str(cid), None)
-            else:
-                d["versions"][str(cid)] = nxt
+            for cid in ids:
+                d["loadouts"][str(cid)] = list(slots) if cid == source else list(copied)
             return d
 
         self.derby = await derby_edit(self.user_id, save)
         self.sync()
+        note = " Your squad can only have 1 ultimate, so it stays on this club and the others have an empty slot 4." if has_ultimate else ""
         await interaction.response.edit_message(embed=self.make_embed(), view=self)
+        await interaction.followup.send("📋 Copied these attacks to all 3 clubs." + note, ephemeral=True)
 
     async def more_pressed(self, interaction: discord.Interaction):
-        """The extra menu: copy your attacks to all 3 clubs, and equip Odyssey charms."""
+        """Equip your Odyssey charms."""
         view = CORE.load_sibling("modes").CharmEquip(self)
         await interaction.response.send_message(embed=view.make_embed(), view=view, ephemeral=True)
 
@@ -2138,7 +2194,7 @@ class BoxView(discord.ui.View):
                 await CORE.return_stored_item(self.user_id, "attack_box")
                 await interaction.response.edit_message(content="You already have that attack, so the box is back in your inventory.", embed=None, view=None)
                 return
-            await interaction.response.edit_message(content=None, embed=attack_embed(f"{BOX_EMOJI} Attack box opened!", key), view=None)
+            await interaction.response.edit_message(content=None, embed=attack_embed(f"{BOX_EMOJI} Attack Box opened!", key), view=None)
             if self.parent is not None and self.parent_interaction is not None:
                 try:
                     await self.parent.reload()
@@ -2153,7 +2209,7 @@ class BoxView(discord.ui.View):
 async def open_item(interaction: discord.Interaction, view, key: str):
     """Use an attack box, attack chest or shard box (or one of the newer items) from /club inventory."""
     uid = interaction.user.id
-    if key in ("attack_chest_plus", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin"):
+    if key in ("attack_chest_plus", "attack_chest_ultra", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin"):
         await CORE.load_sibling("modes").open_new_item(interaction, view, key)
         return
     if key == "attack_box":
@@ -2163,7 +2219,7 @@ async def open_item(interaction: discord.Interaction, view, key: str):
             await interaction.response.send_message("You already own every legendary attack the box can give.", ephemeral=True)
             return
         embed = discord.Embed(
-            title=f"{BOX_EMOJI} Attack box",
+            title=f"{BOX_EMOJI} Attack Box",
             description="Pick **one** attack. Any of your clubs can use it.\n\n" + "\n".join(A.attack_line(k) for k in options),
             color=CORE.GOLD,
         )
@@ -2187,7 +2243,7 @@ async def open_item(interaction: discord.Interaction, view, key: str):
                 return got
 
             got = await derby_edit(uid, roll)
-            embed = attack_embed(f"{CHEST_EMOJI} Attack chest opened!", got) if got else None
+            embed = attack_embed(f"{CHEST_EMOJI} Attack Chest opened!", got) if got else None
         else:
             coaches = await load_coaches()
 
@@ -2203,7 +2259,7 @@ async def open_item(interaction: discord.Interaction, view, key: str):
                 card = await asyncio.to_thread(render_coach_card, coach, derby, coaches, owned_ids, equipped_coach(derby, coaches).id)
                 file = discord.File(io.BytesIO(card), filename="manager.png")
                 embed = discord.Embed(
-                    title=f"{SHARD_EMOJI} Manager shard box opened!",
+                    title=f"{SHARD_EMOJI} Manager Shard Box opened!",
                     description=(f"🎉 You unlocked **{coach.name}**! Equip him in /{GROUP} managers." if done else f"You found a shard of **{coach.name}**."),
                     color=CORE.GOLD,
                 )
@@ -2289,12 +2345,12 @@ class Adapter:
         return await self.interaction.followup.send(wait=True, **kwargs)
 
 
-def roll_roulette(*sides, rng=None):
-    """Roulette: every club of every side gets 4 completely random attacks of its own, with at most 1 ultimate in a squad
-    (a bot club never gets an attack a bot can't use)."""
+def roll_roulette(*sides, rng=None, diff=None):
+    """Roulette: every club of every side gets 4 random attacks of its own, with at most 1 ultimate in a squad
+    (a bot club never gets an attack a bot can't use). The bot's clubs get rarer attacks the harder `diff` is; players and friends get any attack at equal odds."""
     rng = rng or random.Random()
     for side in sides:
-        for club, kit in zip(side.clubs, A.roll_squad(len(side.clubs), rng, bot=side.is_bot)):
+        for club, kit in zip(side.clubs, A.roll_squad(len(side.clubs), rng, bot=side.is_bot, difficulty=diff if side.is_bot else None)):
             club.attacks = kit
 
 
@@ -2362,7 +2418,7 @@ class DifficultyView(discord.ui.View):
             *squad_lines(self.derby, self.owned, coach),
         ]
         if self.roulette:
-            lines.insert(0, "🎰 **Roulette**: every club of yours and of the bot gets 4 completely random attacks, even ones you don't own. Rewards and quests are the same as a normal match.\n")
+            lines.insert(0, "🎰 **Roulette**: every club of yours and of the bot gets 4 random attacks, even ones you don't own. The harder the bot, the rarer its attacks. Rewards and quests are the same as a normal match.\n")
         embed = discord.Embed(title="Derby Clash Roulette: pick a difficulty" if self.roulette else "Derby Clash: pick a difficulty", description="\n".join(lines), color=CORE.GOLD)
         embed.set_footer(text=f"Manager: {coach.name} ({coach.boost_text()})")
         return embed
@@ -2394,7 +2450,7 @@ class DifficultyView(discord.ui.View):
             return
         images.update({(1, cid): data for cid, data in pictures.items()})
         if self.roulette:
-            roll_roulette(side0, side1)
+            roll_roulette(side0, side1, diff=diff)
         battle = A.Battle([side0, side1])
         match = Match("bot", battle, [self.user, None], images, [info, {"boost": "", "coach_img": None}], diff, self.cooldown, self.seconds, self.rewards, interaction.channel)
         match.fallback = interaction.followup
@@ -2810,15 +2866,16 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
             app_commands.Choice(name="Attack", value="attack"),
             app_commands.Choice(name="Manager", value="manager"),
             app_commands.Choice(name="Manager shards", value="shards"),
-            app_commands.Choice(name="Attack box (pick 1 of 3 legendaries)", value="box"),
-            app_commands.Choice(name="Attack chest (1 random attack, from the shop)", value="chest"),
-            app_commands.Choice(name="Manager shard box (1 random shard)", value="shardbox"),
-            app_commands.Choice(name="Attack chest plus (rare, legendary or ultimate)", value="chestplus"),
-            app_commands.Choice(name="Attack token", value="atktoken"),
-            app_commands.Choice(name="HP token", value="hptoken"),
-            app_commands.Choice(name="Odyssey charm (random)", value="charm"),
-            app_commands.Choice(name="Extra charm slot", value="charmslot"),
-            app_commands.Choice(name="Arena skin (random)", value="skin"),
+            app_commands.Choice(name="Attack Box (pick 1 of 3 legendaries)", value="box"),
+            app_commands.Choice(name="Attack Chest (1 random attack, from the shop)", value="chest"),
+            app_commands.Choice(name="Manager Shard Box (1 random shard)", value="shardbox"),
+            app_commands.Choice(name="Attack Chest Plus (rare, legendary or ultimate)", value="chestplus"),
+            app_commands.Choice(name="Ultra Attack Chest (legendary or ultimate)", value="chestultra"),
+            app_commands.Choice(name="Attack Token", value="atktoken"),
+            app_commands.Choice(name="HP Token", value="hptoken"),
+            app_commands.Choice(name="Odyssey Charm (random)", value="charm"),
+            app_commands.Choice(name="Extra Charm Slot", value="charmslot"),
+            app_commands.Choice(name="Arena Skin (random)", value="skin"),
         ]
     )
     async def grant(self, interaction: discord.Interaction, user: discord.User, kind: app_commands.Choice[str], name: str = "", amount: int = 1):
