@@ -159,27 +159,28 @@ class SpotlightClub(models.Model):
 
 
 SHOP_ITEM_CHOICES = [
-    ("club_pack", "Club pack"),
-    ("legacy_pack", "Legacy pack"),
-    ("shiny_pack", "Shiny pack"),
-    ("prismatic_pack", "Prismatic pack"),
-    ("lottery_ticket", "Lottery ticket"),
-    ("gold_ticket", "Gold lottery ticket"),
-    ("quest_reroll", "Quest reroll"),
-    ("streak_revive", "Streak revive token"),
-    ("family_fragment", "League fragment"),
-    ("xp_boost", "XP boost"),
-    ("penalty_pass", "Penalty pass"),
+    ("club_pack", "Club Pack"),
+    ("legacy_pack", "Legacy Pack"),
+    ("shiny_pack", "Shiny Pack"),
+    ("prismatic_pack", "Prismatic Pack"),
+    ("lottery_ticket", "Lottery Ticket"),
+    ("gold_ticket", "Gold Lottery Ticket"),
+    ("quest_reroll", "Quest Reroll"),
+    ("streak_revive", "Streak Revive Token"),
+    ("family_fragment", "League Fragment"),
+    ("xp_boost", "XP Boost"),
+    ("penalty_pass", "Penalty Pass"),
     ("redcard_run", "Red Card Run"),
-    ("redcard_extreme", "Extreme extra try"),
-    ("attack_chest", "Attack chest"),
-    ("shard_box", "Manager shard box"),
-    ("attack_chest_plus", "Attack chest plus"),
-    ("attack_token", "Attack token"),
-    ("hp_token", "HP token"),
-    ("odyssey_charm", "Odyssey charm"),
-    ("charm_slot", "Extra charm slot"),
-    ("arena_skin", "Arena skin"),
+    ("redcard_extreme", "Extreme Extra Try"),
+    ("attack_chest", "Attack Chest"),
+    ("shard_box", "Manager Shard Box"),
+    ("attack_chest_plus", "Attack Chest Plus"),
+    ("attack_chest_ultra", "Ultra Attack Chest"),
+    ("attack_token", "Attack Token"),
+    ("hp_token", "HP Token"),
+    ("odyssey_charm", "Odyssey Charm"),
+    ("charm_slot", "Extra Charm Slot"),
+    ("arena_skin", "Arena Skin"),
 ]
 
 
@@ -204,12 +205,12 @@ class ShopItem(models.Model):
     position = models.IntegerField(
         null=True,
         blank=True,
-        help_text="Where it appears in the shop (lower first). The normal order uses 10, 20, 30... in this order: club pack, legacy pack, shiny pack, prismatic pack, lottery ticket, gold ticket, quest reroll, streak revive, league fragment, XP boost, penalty pass, Red Card Run, Extreme extra try, Attack chest, Manager shard box. Leave blank to keep its normal spot.",
+        help_text="Where it appears in the shop (lower first). The normal order uses 10, 20, 30... in this order: club pack, legacy pack, shiny pack, prismatic pack, lottery ticket, gold ticket, quest reroll, streak revive, league fragment, XP Boost, penalty pass, Red Card Run, Extreme Extra Try, Attack Chest, Manager Shard Box. Leave blank to keep its normal spot.",
     )
     limit = models.PositiveIntegerField(
         null=True,
         blank=True,
-        help_text="Only for the League fragment and the Quest reroll (how many a player can buy / use per week) and the Red Card Run and Extreme extra try (how many a player can buy per day). Leave blank for the normal limit.",
+        help_text="Only for the League Fragment and the Quest Reroll (how many a player can buy / use per week) and the Red Card Run and Extreme Extra Try (how many a player can buy per day). Leave blank for the normal limit.",
     )
     sale_price = models.PositiveIntegerField(
         null=True,
@@ -260,25 +261,26 @@ PASS_VARIANTS = [
     ("eclipse", "Eclipse"),
 ]
 PASS_ITEMS = [
-    ("club_pack", "Club pack"),
-    ("legacy_pack", "Legacy pack"),
-    ("shiny_pack", "Shiny pack"),
-    ("quest_reroll", "Quest reroll"),
-    ("streak_revive", "Streak revive token"),
-    ("spotlight_token", "Spotlight club token"),
-    ("lottery_ticket", "Lottery ticket"),
-    ("gold_ticket", "Gold lottery ticket"),
-    ("penalty_pass", "Penalty pass"),
-    ("rc_ticket", "Red Card Run ticket"),
-    ("rc_extreme_ticket", "Extreme run ticket"),
-    ("attack_chest", "Attack chest"),
-    ("shard_box", "Manager shard box"),
-    ("attack_chest_plus", "Attack chest plus"),
-    ("attack_token", "Attack token"),
-    ("hp_token", "HP token"),
-    ("odyssey_charm", "Odyssey charm"),
-    ("charm_slot", "Extra charm slot"),
-    ("arena_skin", "Arena skin"),
+    ("club_pack", "Club Pack"),
+    ("legacy_pack", "Legacy Pack"),
+    ("shiny_pack", "Shiny Pack"),
+    ("quest_reroll", "Quest Reroll"),
+    ("streak_revive", "Streak Revive Token"),
+    ("spotlight_token", "Spotlight Club Token"),
+    ("lottery_ticket", "Lottery Ticket"),
+    ("gold_ticket", "Gold Lottery Ticket"),
+    ("penalty_pass", "Penalty Pass"),
+    ("rc_ticket", "Red Card Run Ticket"),
+    ("rc_extreme_ticket", "Extreme Run Ticket"),
+    ("attack_chest", "Attack Chest"),
+    ("shard_box", "Manager Shard Box"),
+    ("attack_chest_plus", "Attack Chest Plus"),
+    ("attack_chest_ultra", "Ultra Attack Chest"),
+    ("attack_token", "Attack Token"),
+    ("hp_token", "HP Token"),
+    ("odyssey_charm", "Odyssey Charm"),
+    ("charm_slot", "Extra Charm Slot"),
+    ("arena_skin", "Arena Skin"),
 ]
 PASS_FRAMES = [
     ("shiny", "Shiny"),
@@ -418,7 +420,7 @@ class ClubPassTier(models.Model):
     compensation_coins = models.PositiveIntegerField(
         default=0,
         help_text="Coins given instead when the reward can't be given (for example the player already has that frame, "
-        "fragment, token or the Penalty pass). 0 means nothing.",
+        "fragment, token or the Penalty Pass). 0 means nothing.",
     )
 
     class Meta:
@@ -560,6 +562,11 @@ class Auction(models.Model):
     bid_count = models.PositiveIntegerField(default=0)
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=ACTIVE, db_index=True)
     is_bot = models.BooleanField(default=False, help_text="Is this the weekly bot auction?")
+    copy_taken = models.BooleanField(
+        default=True,
+        help_text="Old auctions took the copy out of the seller's collection when they were listed. New ones leave it there until it sells "
+        "(the copy is taken when the auction ends with a winner). The bot fills this in by itself.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     ends_at = models.DateTimeField(
         help_text="When it ends by itself: the highest bidder wins, or the club goes back to the seller if nobody bid. "
@@ -587,14 +594,14 @@ RED_CARD_PRIZE_TYPES = [
     ("random_club", "A random club (chosen like /guesstheclub)"),
 ]
 RED_CARD_ITEMS = [
-    ("club_pack", "Club pack"),
-    ("legacy_pack", "Legacy pack"),
-    ("shiny_pack", "Shiny pack"),
-    ("lottery_ticket", "Lottery ticket"),
-    ("gold_ticket", "Gold lottery ticket"),
-    ("spotlight_token", "Spotlight club token"),
-    ("rc_ticket", "Red Card Run ticket"),
-    ("rc_extreme_ticket", "Extreme run ticket"),
+    ("club_pack", "Club Pack"),
+    ("legacy_pack", "Legacy Pack"),
+    ("shiny_pack", "Shiny Pack"),
+    ("lottery_ticket", "Lottery Ticket"),
+    ("gold_ticket", "Gold Lottery Ticket"),
+    ("spotlight_token", "Spotlight Club Token"),
+    ("rc_ticket", "Red Card Run Ticket"),
+    ("rc_extreme_ticket", "Extreme Run Ticket"),
 ]
 
 
@@ -727,22 +734,23 @@ DERBY_OUTCOMES = [
     ("loss", "Lose a match (against the bot or a friend)"),
 ]
 DERBY_REWARD_ITEMS = [
-    ("club_pack", "Club pack"),
-    ("legacy_pack", "Legacy pack"),
-    ("shiny_pack", "Shiny pack"),
-    ("prismatic_pack", "Prismatic pack"),
-    ("lottery_ticket", "Lottery ticket"),
-    ("gold_ticket", "Gold lottery ticket"),
-    ("attack_chest", "Attack chest"),
-    ("shard_box", "Manager shard box"),
-    ("rc_ticket", "Red Card Run ticket"),
-    ("rc_extreme_ticket", "Extreme run ticket"),
-    ("attack_chest_plus", "Attack chest plus"),
-    ("attack_token", "Attack token"),
-    ("hp_token", "HP token"),
-    ("odyssey_charm", "Odyssey charm"),
-    ("charm_slot", "Extra charm slot"),
-    ("arena_skin", "Arena skin"),
+    ("club_pack", "Club Pack"),
+    ("legacy_pack", "Legacy Pack"),
+    ("shiny_pack", "Shiny Pack"),
+    ("prismatic_pack", "Prismatic Pack"),
+    ("lottery_ticket", "Lottery Ticket"),
+    ("gold_ticket", "Gold Lottery Ticket"),
+    ("attack_chest", "Attack Chest"),
+    ("shard_box", "Manager Shard Box"),
+    ("rc_ticket", "Red Card Run Ticket"),
+    ("rc_extreme_ticket", "Extreme Run Ticket"),
+    ("attack_chest_plus", "Attack Chest Plus"),
+    ("attack_chest_ultra", "Ultra Attack Chest"),
+    ("attack_token", "Attack Token"),
+    ("hp_token", "HP Token"),
+    ("odyssey_charm", "Odyssey Charm"),
+    ("charm_slot", "Extra Charm Slot"),
+    ("arena_skin", "Arena Skin"),
 ]
 
 
