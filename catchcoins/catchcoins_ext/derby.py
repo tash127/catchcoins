@@ -517,7 +517,7 @@ async def load_owned(user_id: int) -> dict:
         return {}
     return {
         row.club_id: row
-        async for row in ClubOwnership.objects.filter(player=player, club__enabled=True).select_related("club", "club__family")
+        async for row in ClubOwnership.objects.filter(player=player, club__enabled=True, club__is_secret=False).select_related("club", "club__family")
     }
 
 
@@ -613,7 +613,7 @@ async def make_bot_side(difficulty: str, rng=None, boss: bool = False, plan_over
     `boss`: the prismatic club of an Extreme squad holds one ultimate (the Odyssey boss). `plan_override`: a list of (club, tier) to use instead (Training).
     `roulette`: the tougher Roulette squads (Easy: 1 legacy + 2 normal, Medium: 2 prismatic + 1 normal, Hard: 2 prismatic + 1 cosmic, Extreme: 1 eclipse + 1 cosmic + 1 shiny)."""
     rng = rng or random.Random()
-    everyone = [c async for c in Club.objects.filter(enabled=True).select_related("family")]
+    everyone = [c async for c in Club.objects.filter(enabled=True, is_secret=False).select_related("family")]
     normal = [c for c in everyone if not c.is_legacy] or everyone
     legacy = [c for c in everyone if c.is_legacy]
     if not everyone:
@@ -2660,7 +2660,7 @@ async def owned_club_choices(interaction: discord.Interaction, current: str):
         return []
     taken = [getattr(interaction.namespace, field, None) for field in ("club1", "club2", "club3")]
     taken = [value for value in taken if value]  # what is typed in the box being filled in right now doesn't match a club, so it is skipped
-    rows = ClubOwnership.objects.filter(player=player, club__enabled=True).select_related("club", "club__family")
+    rows = ClubOwnership.objects.filter(player=player, club__enabled=True, club__is_secret=False).select_related("club", "club__family")
     everything = {row.club_id: row async for row in rows}
     picked = [cid for cid in (resolve_club(everything, value) for value in taken) if cid is not None]
     counts: dict = {}
