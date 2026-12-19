@@ -62,12 +62,16 @@ async def build_spawn(club, tier):
         lines += f"{CORE.TIER_EMOJI[tier]} **{CORE.TIER_NAME[tier]} club!**\n"
     if club.featured:
         lines += "🔥 **Featured club!**\n"
+    if club.is_secret:
+        lines += "🟣 **Secret club!**\n"
     embed = discord.Embed(
         title="A club appeared!",
         description=f"{lines}Which club is this? Press Answer to guess.{reward}\nOne guess each: a wrong answer and you're out for this spawn.",
     )
     if tier != "normal":
         embed.color = CORE.TIER_COLOR[tier]
+    elif club.is_secret:
+        embed.color = CORE.SECRET_COLOR  # a secret club's card is purple
     embed.set_image(url="attachment://club.png")
     view = SpawnQuizView(club, tier, CORE.accepted_answers(club), embed, reward_amount)
     return embed, image, view
@@ -160,7 +164,7 @@ class SpawnCog(commands.Cog):
         await row.asave(update_fields=["next_due"])
         if not talked or channel is None:
             return
-        picks = await CORE.pick_clubs(1)
+        picks = await CORE.pick_clubs(1, secret=True)
         if not picks:
             return
         club, tier = picks[0]
