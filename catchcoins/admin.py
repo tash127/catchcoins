@@ -26,9 +26,9 @@ class LeagueLogoAdmin(admin.ModelAdmin):
 
 @admin.register(Club)
 class ClubAdmin(admin.ModelAdmin):
-    list_display = ("name", "family", "country", "is_legacy", "featured", "enabled")
-    list_editable = ("family", "country", "is_legacy", "featured", "enabled")
-    list_filter = ("enabled", "featured", "is_legacy", "family", "country")
+    list_display = ("name", "family", "country", "is_legacy", "featured", "is_secret", "enabled")
+    list_editable = ("family", "country", "is_legacy", "featured", "is_secret", "enabled")
+    list_filter = ("enabled", "featured", "is_secret", "is_legacy", "family", "country")
     list_select_related = ("family", "country")
     search_fields = ("name", "alternative_names")
 
