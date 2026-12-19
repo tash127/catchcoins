@@ -78,12 +78,12 @@ COSMIC_STRENGTH = 0.15  # violet/cyan tint on cosmic logos
 RANKUP_COST = 5  # normal copies of a club needed to rank it up into a shiny
 PRISMATIC_COST = 5  # shiny copies of a club needed to rank it up into a prismatic
 
-PACK_PRICE = 250
+PACK_PRICE = 500
 PACK_SIZE = 5
 LEGACY_PACK_CHANCE = 1 / 10  # the chance that a club from a pack (club pack, shiny pack, daily pack, ...) is a legacy one
 DUPLICATE_REFUND = 0  # coins given back for each club in a pack that you already own
 
-LEGACY_PACK_PRICE = 500  # price of a legacy pack in /club shop (always gives one legacy club)
+LEGACY_PACK_PRICE = 1000  # price of a legacy pack in /club shop (always gives one legacy club)
 
 # Hard mode (/guesstheclubhard): one slightly blurry club, exact official name only.
 HARD_COMMAND = "guesstheclubhard"
@@ -171,12 +171,12 @@ QSTATS_KEY = "catchcoins_progress"  # lifetime counters used to unlock frames (b
 FRAME_HOT_STREAK = 20  # endless streak that unlocks the Hot streak frame
 FRAME_PITCH_WINS = 25  # /penalty bot wins that unlock the Pitch frame
 FRAME_MIDNIGHT_STREAK = 30  # daily streak that unlocks the Midnight frame
-PRISMATIC_PACK_PRICE = 15000  # price of a prismatic pack in /club shop (one guaranteed prismatic club, may be a duplicate)
-SHINY_PACK_PRICE = 750  # price of a shiny pack in /club shop (one guaranteed shiny club, may be a duplicate)
+PRISMATIC_PACK_PRICE = 12500  # price of a prismatic pack in /club shop (one guaranteed prismatic club, may be a duplicate)
+SHINY_PACK_PRICE = 1250  # price of a shiny pack in /club shop (one guaranteed shiny club, may be a duplicate)
 SPOTLIGHT_KEY = "catchcoins_spotlight"  # saved per player: {club id: copies bought}
 SPOTLIGHT_LIMIT = 2  # copies of each spotlight club one player can buy
 SPOTLIGHT_MAX = 5  # most spotlight clubs shown in the shop (the menu holds 25 choices; the other items take some, so it is lowered below SHOP_ITEMS)
-STREAK_REVIVE_PRICE = 500  # price of the Streak Revive Token in /club shop (you can hold 1 at a time)
+STREAK_REVIVE_PRICE = 1000  # price of the Streak Revive Token in /club shop (you can hold 1 at a time)
 FRAME_GLASS_LOGOS = 2  # whole logos you must finish to unlock the Stained glass frame
 XP_BOOST_KEY = "catchcoins_xp_boost"  # saved per player: when their club pass XP Boost ends
 XP_BOOST_PRICE = 2500  # price of the XP Boost in /club shop (used the moment it is bought)
@@ -217,6 +217,7 @@ COLLECTION_PER_PAGE = 15  # clubs shown per page in /club collection (family hea
 OWNED_MARK = "✅"  # shown in front of clubs you have found in /club collection
 MISSING_MARK = "⬜"  # shown in front of clubs you haven't found (their names are shown)
 LEGACY_MARK = "(⭐)"  # shown in front of legacy clubs
+SECRET_MARK = "(🟣)"  # shown in front of secret clubs
 FEATURED_MARK = "(🔥)"  # shown in front of featured clubs in /club collection
 NO_FAMILY_TITLE = "Other clubs"  # heading for clubs without a family
 
@@ -397,6 +398,7 @@ FRAME_COLORS = {  # body, highlight, shadow
 
 KIND_COLORS = {
     "normal": ((28, 31, 40), (48, 53, 68)),
+    "secret": ((34, 10, 62), (132, 56, 206)),
     "legacy": ((72, 54, 14), (168, 126, 36)),
     "featured": ((64, 16, 8), (226, 88, 18)),
 }
@@ -448,11 +450,11 @@ HARDPUZZLE_GENERIC = {  # words that never count as a guess on their own (they a
 
 # Lottery (/club lottery): pick a box, one of them holds a random club.
 LOTTERY_KEY = "catchcoins_lottery"  # saved per player: {"day": UK date, "plain": plays today, "gold": gold plays today, "free": free plays today}
-LOTTERY_PRICE = 75  # coins for one play of the normal lottery (a Lottery Ticket pays for a play too)
+LOTTERY_PRICE = 100  # coins for one play of the normal lottery (a Lottery Ticket pays for a play too)
 LOTTERY_BOXES = 3  # boxes in the normal lottery: 1 club, the rest empty
 LOTTERY_DAILY = 10  # normal lottery plays a day (coins and tickets together)
 LOTTERY_FREE_DAILY = 1  # free normal plays a day for everyone (they don't count towards LOTTERY_DAILY)
-GOLD_TICKET_PRICE = 250  # price of a Gold Lottery Ticket in /club shop
+GOLD_TICKET_PRICE = 350  # price of a Gold Lottery Ticket in /club shop
 GOLD_BOXES = 5  # boxes in the gold lottery: every box has a club and one of them is always shiny (or better)
 GOLD_DAILY = 5  # gold lottery plays a day
 
@@ -646,7 +648,7 @@ SHOP_ITEMS = {
     "redcard_run": {
         "name": "Red Card Run",
         "emoji": "🟥",
-        "price": 100,
+        "price": 150,
         "info": "Start a normal Red Card Run right now, no cooldown wait (max 5 a day)",
         "run_mode": "normal",
         "limit_day": 5,
@@ -654,7 +656,7 @@ SHOP_ITEMS = {
     "redcard_extreme": {
         "name": "Extreme Extra Try",
         "emoji": "🔥",
-        "price": 350,
+        "price": 500,
         "info": "Start an extra EXTREME Red Card Run right now (max 1 a day)",
         "run_mode": "extreme",
         "limit_day": 1,
@@ -701,6 +703,8 @@ GREEN = discord.Color.green()
 RED = discord.Color.red()
 ORANGE = discord.Color.orange()
 GOLD = discord.Color.gold()
+SECRET_COLOR = discord.Color.from_rgb(140, 60, 215)
+SECRET_OUTLINE = (140, 60, 215)
 
 # The special versions of a club, from most common to rarest. "normal" is a plain club.
 TIER_NAME = {"shiny": "Shiny", "prismatic": "Prismatic", "cosmic": "Cosmic", "eclipse": "Eclipse"}
@@ -870,9 +874,16 @@ def club_reward(club: Club, tier: str = "normal") -> int:
     return total or GUESS_REWARD
 
 
+def club_mark(club: Club) -> str:
+    """The marks shown in front of a club's name: the legacy star and the secret circle."""
+    return (f"{LEGACY_MARK} " if club.is_legacy else "") + (f"{SECRET_MARK} " if club.is_secret else "")
+
+
 def club_kind(club: Club, tier: str) -> str:
     if tier != "normal":
         return tier
+    if club.is_secret:
+        return "secret"
     if club.featured:
         return "featured"
     if club.is_legacy:
@@ -1040,7 +1051,7 @@ class PackLines(list):
 
 async def grant_pack(player: Player, size: int):
     """Give a player a pack of random clubs (like a club pack, but free). Returns (lines, featured, image bytes)."""
-    rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
+    rows = [row async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "is_legacy")]
     if not rows:
         return [], None, None
     chosen_ids = pack_sample(rows, size)
@@ -1294,6 +1305,12 @@ def add_sparkles(draw, box, count: int, small: int, large: int, palette=None):
         cy = random.randint(int(y0), int(y1))
         r = random.randint(small, large)
         draw_sparkle(draw, cx, cy, r, random.choice(palette))
+
+
+def draw_secret_mark(draw, cx, cy, r, fill):
+    """The secret club mark: a purple diamond with a black centre."""
+    draw.polygon([(cx, cy - r), (cx + r * 0.7, cy), (cx, cy + r), (cx - r * 0.7, cy)], fill=fill)
+    draw.polygon([(cx, cy - r * 0.45), (cx + r * 0.3, cy), (cx, cy + r * 0.45), (cx - r * 0.3, cy)], fill=(0, 0, 0, 255))
 
 
 def draw_star(draw, cx, cy, r, fill):
@@ -2799,7 +2816,7 @@ async def frame_lock_reason(player: Player, key: str) -> str | None:
             return None
         return f"win {FRAME_PUZZLE_WINS} puzzles with /{CLUB_GROUP} puzzle or /{CLUB_GROUP} puzzle-hard"
     if key in OWNERSHIP_FRAMES:
-        rows = [(row[0], row[1]) async for row in Club.objects.filter(enabled=True).values_list("id", "family_id")]
+        rows = [(row[0], row[1]) async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "family_id")]
         owned = {
             club_id
             async for club_id in ClubOwnership.objects.filter(player=player, club__enabled=True).values_list(
@@ -3019,12 +3036,16 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
         outline, line_width = theme["line"], 2
         if special:
             outline, line_width = TIER_OUTLINE[tier], 6
+        elif club.is_secret:
+            outline, line_width = SECRET_OUTLINE, 6
         elif club.featured:
             outline, line_width = (255, 120, 40), 6
         elif club.is_legacy:
             outline, line_width = (255, 200, 60), 6
         box = [x, y, x + sw, y + sh]
         draw.rounded_rectangle(box, radius=22, fill=theme["slot"], outline=outline, width=line_width)
+        if club.is_secret and not special:  # a thin black line just inside the purple border
+            draw.rounded_rectangle([x + 6, y + 6, x + sw - 6, y + sh - 6], radius=17, outline=(0, 0, 0, 255), width=2)
 
         on_art = owned and tier in ART_TIERS
         if on_art:
@@ -3075,6 +3096,9 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
 
         mark_x = x + sw - 26 - (symbols_width + 6 if symbols_width else 0)  # the legacy star and featured flame sit left of the tier symbols
         mark_y = y + 23
+        if club.is_secret:
+            draw_secret_mark(draw, mark_x, mark_y, 14, (160, 80, 235, 255))
+            mark_x -= 32
         if club.is_legacy:
             draw_star(draw, mark_x, mark_y, 13, (255, 200, 60, 255))
             mark_x -= 32
@@ -3120,8 +3144,12 @@ def pack_sample(rows, k: int) -> list:
     return legacy_sample([(row[0], row[1], 1.0) for row in rows], k, LEGACY_PACK_CHANCE)
 
 
-async def pick_clubs(count: int):
-    rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy", "featured")]
+async def pick_clubs(count: int, secret: bool = False):
+    """Pick clubs like a spawn does. Secret clubs (only from natural spawns and the guess games) are included only when `secret` is on."""
+    query = Club.objects.filter(enabled=True)
+    if not secret:
+        query = query.filter(is_secret=False)
+    rows = [row async for row in query.values_list("id", "is_legacy", "featured")]
     if not rows:
         return []
     chosen_ids = legacy_sample([(row[0], row[1], FEATURED_WEIGHT if row[2] else 1.0) for row in rows], count, LEGACY_SPAWN_CHANCE)
@@ -3238,9 +3266,9 @@ def _build_quest_pool():
     _quest("odyssey_play1", "easy", "derby_odyssey", "Play 1 Derby Clash Odyssey with /derbyclash odyssey", 1, _event("odyssey_start"))
     _quest("roulette_play1", "easy", "derby_roulette", "Play 1 Derby Clash game with /derbyclash roulette", 1, _event("derby", lambda e, q: bool(e.get("roulette"))))
     _quest("scout1", "easy", "scout", "Finish a scouting mission with /club scout", 1, _event("scout"))
-    _quest("redcardplay1", "easy", "redcard", "Play a Red Card Run with /redcard run or /redcard run-extreme (a red card counts too)", 1, _event("redcard_play"))
+    _quest("redcardplay1", "easy", "redcard", "Play a Red Card Run with /redcard run (a red card counts too)", 1, _event("redcard_play"))
     # The old cash-out quest: no longer handed out (replaced by the play quest), but kept so quests players already have still work.
-    _quest("redcard1", "easy", "redcard", "Cash out a Red Card Run with /redcard run or /redcard run-extreme", 1, _event("redcard"), hidden=True)
+    _quest("redcard1", "easy", "redcard", "Cash out a Red Card Run with /redcard run", 1, _event("redcard"), hidden=True)
     _quest("auctionbid1", "easy", "auctionbid", "Place a bid on an auction with /auction bid", 1, _event("auction_bid"))
     _quest("blur3", "easy", "blur", "Win {target} rounds of /guesstheclubblur", 3, _event("catch", lambda e, q: bool(e.get("blur"))))
     _quest("palette1", "easy", "palette", "Win a round of /guesstheclubpalette", 1, _event("catch", lambda e, q: bool(e.get("palette"))))
@@ -3319,7 +3347,7 @@ def _build_quest_pool():
     _quest("auctionwin1", "medium", "auctionwin", "Win an auction with /auction", 1, _event("auction_won"))
     _quest("redcardcash3", "medium", "redcardmany", "Cash out {target} Red Card Runs (any mode)", 3, _event("redcard"))
     _quest("blur5", "medium", "blur", "Win {target} rounds of /guesstheclubblur", 5, _event("catch", lambda e, q: bool(e.get("blur"))))
-    _quest("redcardx1", "medium", "redcardx", "Cash out a Red Card Run with /redcard run-extreme", 1, _event("redcard", lambda e, q: e["extreme"]))
+    _quest("redcardx1", "medium", "redcardx", "Cash out an extreme Red Card Run (choose Extreme in /redcard run)", 1, _event("redcard", lambda e, q: e["extreme"]))
     _quest("qmwin3", "medium", "qmwinmany", "Win {target} quick matches (any mode, draws don't count)", 3, _event("quickmatch", lambda e, q: e["win"]))
     _quest("derby_win3", "medium", "derby", "Win {target} Derby Clash games (any difficulty)", 3, _event("derby", lambda e, q: e["win"] and e["mode"] != "friend"))
     _quest("derby_friend1", "medium", "derby", "Win 1 Derby Clash game against a friend with /derbyclash standard", 1, _event("derby", lambda e, q: e["win"] and e["mode"] == "friend"))
@@ -3466,7 +3494,7 @@ def answer_seconds(interaction: discord.Interaction, message) -> float | None:
 
 async def quest_eligibility(player: Player, daily: bool = False) -> set[str]:
     """Which quests this player can be given (for example, no 'catch 25 new clubs' when they own nearly everything)."""
-    clubs = [row async for row in Club.objects.filter(enabled=True).values_list("id", "family_id", "family__name")]
+    clubs = [row async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "family_id", "family__name")]
     owned = {
         club_id
         async for club_id in ClubOwnership.objects.filter(player=player, club__enabled=True).values_list("club_id", flat=True)
@@ -3818,7 +3846,7 @@ async def send_popups(interaction: discord.Interaction, player_data, quests: lis
         if frames:
             data = None
             try:
-                club = await Club.objects.filter(enabled=True).order_by("?").afirst()
+                club = await Club.objects.filter(enabled=True, is_secret=False).order_by("?").afirst()
                 if club is not None:
                     data = await asyncio.to_thread(read_image, club)
             except Exception:
@@ -5021,16 +5049,20 @@ def other_sort_key(club: Club):
 
 
 async def load_groups(player: Player) -> Album:
-    clubs = [
-        club async for club in Club.objects.filter(enabled=True).select_related("family", "country").order_by("id")
-    ]
-    club_ids = {club.id for club in clubs}
     rows = [
         row
         async for row in ClubOwnership.objects.filter(player=player).values_list(
             "club_id", "count", "shiny_count", "prismatic_count", "cosmic_count", "eclipse_count"
         )
     ]
+    # Secret clubs stay hidden until you own one, then they join the gallery (and the total, so 100% is always possible)
+    clubs = [
+        club
+        async for club in Club.objects.filter(Q(is_secret=False) | Q(id__in=[row[0] for row in rows]), enabled=True)
+        .select_related("family", "country")
+        .order_by("id")
+    ]
+    club_ids = {club.id for club in clubs}
     counts = {row[0]: row[1] for row in rows}
     tiers = {row[0]: (row[2], row[3], row[4], row[5]) for row in rows}
     totals = {"shiny": 0, "prismatic": 0, "cosmic": 0, "eclipse": 0}
@@ -5195,6 +5227,8 @@ def win_text(user, club: Club, tier: str, is_new: bool, label: str = "") -> str:
         text += " (New)"
     if club.featured:
         text += " (You caught today's featured club)"
+    if club.is_secret:
+        text += " (Secret club 🟣)"
     if tier != "normal":
         text += f" ({TIER_NAME[tier]}{TIER_EMOJI[tier]})"
     return text
@@ -5921,7 +5955,7 @@ class RankupView(discord.ui.View):
                 await crafter.asave(update_fields=["extra_data"])
         except Exception:
             log.exception("Could not count a craft")
-        marks = f"{LEGACY_MARK} " if club.is_legacy else ""
+        marks = club_mark(club)
         used = f"{PRISMATIC_COST} shiny copies" if tier == "prismatic" else f"{RANKUP_COST} normal copies"
         extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count)
         embed = discord.Embed(
@@ -5953,6 +5987,116 @@ class RankupView(discord.ui.View):
         await interaction.response.edit_message(content="Cancelled.", view=None)
 
 
+RANKUP_ALL_LINES = 10  # clubs listed on the "rank up all" confirmation
+
+
+async def rankup_plan(player: Player, target: str) -> list:
+    """[(ownership row, rank-ups it can do now)] for a "rank up all clubs" to `target`. Copies up for auction never count."""
+    listed = await listed_copies(player)
+    plan = []
+    async for row in ClubOwnership.objects.filter(player=player, club__enabled=True).select_related("club").order_by("club__name"):
+        if target == "prismatic":
+            spare = row.shiny_count - listed.get((row.club_id, "shiny"), 0)
+            times = spare // PRISMATIC_COST
+        else:
+            normal = row.count - row.shiny_count - row.prismatic_count - row.cosmic_count - row.eclipse_count
+            times = (normal - listed.get((row.club_id, "normal"), 0)) // RANKUP_COST
+        if times > 0:
+            plan.append((row, times))
+    return plan
+
+
+def rankup_plan_text(plan: list, target: str) -> str:
+    """The summary of a plan: how many clubs and rank-ups, the copies it uses, and the first few clubs."""
+    cost = PRISMATIC_COST if target == "prismatic" else RANKUP_COST
+    ranks = sum(times for _, times in plan)
+    lines = [f"{club_mark(row.club)}**{row.club.name}** x{times}" for row, times in plan[:RANKUP_ALL_LINES]]
+    if len(plan) > RANKUP_ALL_LINES:
+        lines.append(f"...and {len(plan) - RANKUP_ALL_LINES} more")
+    kind = "shiny copies" if target == "prismatic" else "normal copies"
+    return (
+        f"Make **{ranks}** {TIER_EMOJI[target]} {target} club{'s' if ranks != 1 else ''} from **{len(plan)}** club{'s' if len(plan) != 1 else ''}? "
+        f"This uses **{ranks * cost}** {kind}.\n" + "\n".join(lines)
+    )
+
+
+class RankupAllView(discord.ui.View):
+    """Confirm "rank up all clubs": every club that has enough spare copies is ranked up as many times as it can."""
+
+    def __init__(self, user_id: int, target: str):
+        super().__init__(timeout=45)
+        self.user_id = user_id
+        self.target = target
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your rank up.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Rank up all", style=discord.ButtonStyle.success)
+    async def confirm_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        await interaction.response.defer()
+        tier = self.target
+        done: list = []  # (club, times)
+        async with user_lock(self.user_id):
+            player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            plan = await rankup_plan(player, tier)  # worked out again now, so copies that changed since the question are respected
+            listed = await listed_copies(player)
+            for row, times in plan:
+                rows = ClubOwnership.objects.filter(player=player, club_id=row.club_id, club__enabled=True)
+                if tier == "prismatic":
+                    changed = await rows.filter(shiny_count__gte=PRISMATIC_COST * times + listed.get((row.club_id, "shiny"), 0)).aupdate(
+                        count=F("count") - (PRISMATIC_COST - 1) * times,
+                        shiny_count=F("shiny_count") - PRISMATIC_COST * times,
+                        prismatic_count=F("prismatic_count") + times,
+                    )
+                else:
+                    changed = await rows.filter(
+                        count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count")
+                        + RANKUP_COST * times + listed.get((row.club_id, "normal"), 0)
+                    ).aupdate(count=F("count") - (RANKUP_COST - 1) * times, shiny_count=F("shiny_count") + times)
+                if changed:
+                    done.append((row.club, times))
+            if done:
+                crafter = await Player.objects.aget(pk=player.pk)
+                data = dict(crafter.extra_data or {})
+                crafts = dict(data.get(CRAFTS_KEY) or {})
+                for club, times in done:
+                    crafts[str(club.id)] = int(crafts.get(str(club.id), 0) or 0) + times
+                data[CRAFTS_KEY] = crafts
+                crafter.extra_data = data
+                await crafter.asave(update_fields=["extra_data"])
+        if not done:
+            await interaction.edit_original_response(content="You no longer have enough spare copies of any club.", view=None)
+            return
+        ranks = sum(times for _, times in done)
+        cost = PRISMATIC_COST if tier == "prismatic" else RANKUP_COST
+        lines = [f"{club_mark(club)}**{club.name}** x{times}" for club, times in done[:RANKUP_ALL_LINES]]
+        if len(done) > RANKUP_ALL_LINES:
+            lines.append(f"...and {len(done) - RANKUP_ALL_LINES} more")
+        embed = discord.Embed(
+            title=f"Rank up all! {TIER_EMOJI[tier]}",
+            description=f"Made **{ranks}** {tier} club{'s' if ranks != 1 else ''} from **{len(done)}** club{'s' if len(done) != 1 else ''}, "
+            f"using {ranks * cost} {'shiny' if tier == 'prismatic' else 'normal'} copies.\n" + "\n".join(lines),
+            color=TIER_COLOR[tier],
+        )
+        await interaction.edit_original_response(content=None, embed=embed, view=None)
+        events = 0
+        for club, times in done:
+            for _ in range(times):
+                if events >= 100:
+                    break
+                events += 1
+                await fire_quest(self.user_id, {"kind": "rankup", "tier": tier, "xp": club_xp(bool(club.is_legacy), tier)}, interaction)
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        await interaction.response.edit_message(content="Cancelled.", view=None)
+
+
 async def quest_snapshot(user_id: int):
     """(this week's quests, reroll tokens). Creates the week's quests the first time they're needed."""
     async with user_lock(user_id):
@@ -5976,7 +6120,7 @@ async def daily_snapshot(user_id: int) -> dict:
 
 async def roll_club_pack(player: Player):
     """Open a club pack of PACK_SIZE clubs for a player. Returns (lines, featured club, image bytes, coins refunded)."""
-    rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
+    rows = [row async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "is_legacy")]
     if not rows:
         raise ValueError("There are no clubs yet.")
     chosen_ids = pack_sample(rows, PACK_SIZE)
@@ -6002,7 +6146,7 @@ async def roll_club_pack(player: Player):
 
 async def roll_legacy_pack(player: Player):
     """Open a legacy pack (one random legacy club). Returns (club, image bytes, is_new)."""
-    ids = [club_id async for club_id in Club.objects.filter(enabled=True, is_legacy=True).values_list("id", flat=True)]
+    ids = [club_id async for club_id in Club.objects.filter(enabled=True, is_secret=False, is_legacy=True).values_list("id", flat=True)]
     if not ids:
         raise ValueError("There are no legacy clubs yet.")
     club = await Club.objects.aget(id=random.choice(ids))
@@ -6013,7 +6157,7 @@ async def roll_legacy_pack(player: Player):
 
 async def roll_shiny_pack(player: Player):
     """Open a shiny pack: one random club that is always shiny (it may be one you already have). Returns (club, image bytes, is_new)."""
-    rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
+    rows = [row async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "is_legacy")]
     if not rows:
         raise ValueError("There are no clubs yet.")
     club_id = pack_sample(rows, 1)[0]
@@ -6025,7 +6169,7 @@ async def roll_shiny_pack(player: Player):
 
 async def roll_prismatic_pack(player: Player):
     """Open a prismatic pack: one random club that is always prismatic (it may be one you already have). Returns (club, image bytes, is_new)."""
-    rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
+    rows = [row async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "is_legacy")]
     if not rows:
         raise ValueError("There are no clubs yet.")
     club_id = pack_sample(rows, 1)[0]
@@ -6106,7 +6250,7 @@ def get_spotlight_bought(extra_data) -> dict[int, int]:
 
 async def load_spotlights() -> list:
     """The spotlight clubs for sale right now, in the order set in the admin panel."""
-    rows = SpotlightClub.objects.select_related("club").filter(enabled=True, club__enabled=True).order_by("position", "id")
+    rows = SpotlightClub.objects.select_related("club").filter(enabled=True, club__enabled=True, club__is_secret=False).order_by("position", "id")
     return [spot async for spot in rows][:SPOTLIGHT_MAX]
 
 
@@ -8857,7 +9001,7 @@ class LotteryBoxView(discord.ui.View):
             except Exception:
                 log.exception("Could not send the lottery result")
                 await interaction.followup.send(f"{self.user.mention} got {lottery_box_text(club, tier)}!")
-        if self.mode == "coins":  # paying 75 coins is the same as buying a ticket and using it
+        if self.mode == "coins":  # paying the lottery price is the same as buying a ticket and using it
             await fire_quest(self.user.id, {"kind": "buy_ticket", "gold": False, "n": 1}, interaction)
         if picked is not None:
             await fire_quest(self.user.id, {"kind": "pack_open"}, interaction)  # so frames that need clubs are checked
@@ -9140,7 +9284,7 @@ async def top_clubs_embed(user_id: int, kind: str = "all") -> discord.Embed:
     lines = []
     for index, row in enumerate(rows):
         marker = BOARD_MEDALS[index] if index < 3 else f"**{index + 1}.**"
-        star = f"{LEGACY_MARK} " if row.club.is_legacy and kind != "legacy" else ""
+        star = (f"{LEGACY_MARK} " if row.club.is_legacy and kind != "legacy" else "") + (f"{SECRET_MARK} " if row.club.is_secret else "")
         if kind in ("all", "legacy"):
             extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count)
             extras = f" ({extras})" if extras else ""
@@ -9677,7 +9821,7 @@ def scout_block_reason(state: dict, mode, now: datetime) -> str | None:
 
 async def scout_leagues(player: Player) -> list[dict]:
     """The leagues (families) that can be scouted, with how many of their clubs the player owns. Sorted by name."""
-    rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "family_id", "family__name")]
+    rows = [row async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "family_id", "family__name")]
     owned = {
         club_id async for club_id in ClubOwnership.objects.filter(player=player, club__enabled=True).values_list("club_id", flat=True)
     }
@@ -9742,7 +9886,7 @@ def scout_tier() -> str:
 
 async def scout_rows(family_id: int | None) -> list[tuple[int, bool, float]]:
     """(club id, is legacy, weight) for every enabled club, or only those of one league."""
-    query = Club.objects.filter(enabled=True)
+    query = Club.objects.filter(enabled=True, is_secret=False)
     if family_id == SCOUT_OTHER_ID:
         query = query.filter(Q(family__isnull=True) | Q(family__name__iexact="other clubs") | Q(family__name__iexact="other"))
     elif family_id is not None:
@@ -9771,10 +9915,10 @@ async def roll_scout(player: Player, mission: dict, mode) -> dict:
             tier = "eclipse" if random.random() < INTERSTELLAR_ECLIPSE_SHARE else "cosmic"
             picks += [(club_id, tier, "league") for club_id in scout_choose(league_rows or any_rows, 1)]
         else:  # a shiny pack and a legacy pack, added straight away
-            pack_rows = [row async for row in Club.objects.filter(enabled=True).values_list("id", "is_legacy")]
+            pack_rows = [row async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "is_legacy")]
             if pack_rows:
                 picks.append((pack_sample(pack_rows, 1)[0], "shiny", "random"))
-            legacy_ids = [club_id async for club_id in Club.objects.filter(enabled=True, is_legacy=True).values_list("id", flat=True)]
+            legacy_ids = [club_id async for club_id in Club.objects.filter(enabled=True, is_secret=False, is_legacy=True).values_list("id", flat=True)]
             if legacy_ids:
                 picks.append((random.choice(legacy_ids), "normal", "random"))
     elif gold:
@@ -10426,7 +10570,7 @@ async def ensure_bounties() -> list:
         old = timezone.now() - timedelta(days=BOUNTY_REFRESH_DAYS)
         await Bounty.objects.filter(active=True, filled=0, created__lt=old).aupdate(active=False)
         active = [b async for b in Bounty.objects.select_related("club").filter(active=True, club__enabled=True)]
-        clubs = [pk async for pk in Club.objects.filter(enabled=True).values_list("id", flat=True)]
+        clubs = [pk async for pk in Club.objects.filter(enabled=True, is_secret=False).values_list("id", flat=True)]
         out = []
         for kind, (count, needed, _coins, _packs) in BOUNTY_PLAN.items():
             mine = [b for b in active if b.kind == kind][:count]
@@ -10927,6 +11071,18 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         """Turn copies of a club into a higher version."""
         club_part, _, target = club.partition(":")
         target = target or "shiny"
+        if club_part == "all" and target in ("shiny", "prismatic"):  # rank up every club that has the spare copies
+            player = await Player.objects.filter(discord_id=interaction.user.id).afirst()
+            plan = await rankup_plan(player, target) if player is not None else []
+            if not plan:
+                kind = "shiny" if target == "prismatic" else "normal"
+                need = PRISMATIC_COST if target == "prismatic" else RANKUP_COST
+                await interaction.response.send_message(
+                    f"None of your clubs has {need} spare {kind} copies. Copies that are up for auction can't be used.", ephemeral=True
+                )
+                return
+            await interaction.response.send_message(rankup_plan_text(plan, target), view=RankupAllView(interaction.user.id, target), ephemeral=True)
+            return
         try:
             club_id = int(club_part)
         except ValueError:
@@ -10987,6 +11143,14 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             owned = owned.filter(club__name__icontains=current)
         rows = [row async for row in owned.select_related("club").order_by("club__name")[:25]]
         choices = []
+        if not current or "all" in current.lower():  # the "every club" choices go first
+            for target, emoji in (("shiny", "💎"), ("prismatic", "🌈")):
+                plan = await rankup_plan(player, target)
+                if plan:
+                    ranks = sum(times for _, times in plan)
+                    choices.append(
+                        app_commands.Choice(name=f"All clubs -> {emoji} {target} ({ranks} rank-up{'s' if ranks != 1 else ''}, {len(plan)} clubs)"[:100], value=f"all:{target}")
+                    )
         for row in rows:
             normal = row.count - row.shiny_count - row.prismatic_count - row.cosmic_count - row.eclipse_count
             if normal >= RANKUP_COST:
@@ -11054,7 +11218,9 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             return
 
         await interaction.response.defer()
-        target = await Club.objects.filter(id=club_id, enabled=True).select_related("family").afirst()
+        target = await Club.objects.filter(
+            Q(is_secret=False) | Q(ownerships__player__discord_id=interaction.user.id), id=club_id, enabled=True
+        ).select_related("family").afirst()
         if target is None:
             await interaction.followup.send("I couldn't find that club.")
             return
@@ -11087,6 +11253,8 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             marks += f"{LEGACY_MARK} "
         if target.featured:
             marks += f"{FEATURED_MARK} "
+        if target.is_secret:
+            marks += f"{SECRET_MARK} "
         details = [f"Family: **{target.family.name}**" if target.family else "Family: none"]
         if row:
             details.append(f"Your copies: **x{count}**")
@@ -11121,7 +11289,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
     @info.autocomplete("club")
     async def info_autocomplete(self, interaction: discord.Interaction, current: str):
-        clubs = Club.objects.filter(enabled=True)
+        clubs = Club.objects.filter(Q(is_secret=False) | Q(ownerships__player__discord_id=interaction.user.id), enabled=True).distinct()
         if current:
             clubs = clubs.filter(name__icontains=current)
         rows = [club async for club in clubs.order_by("name")[:25]]
@@ -11155,6 +11323,11 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         view = LotteryMenuView(interaction.user.id, player.money, player.extra_data)
         await interaction.response.send_message(embed=view.make_embed(), view=view)
         view.message = await interaction.original_response()
+
+    @app_commands.command(name="coindrop")
+    async def coindrop(self, interaction: discord.Interaction):
+        """Drop a coin down the board and win a multiplier of your bet. Once an hour."""
+        await load_sibling("coindrop").start(interaction)
 
     @app_commands.command(name="pass")
     async def club_pass(self, interaction: discord.Interaction):
@@ -11260,7 +11433,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                 expired = True
             if club is None:  # a new puzzle: one completely random club
                 resumed = False
-                ids = [club_id async for club_id in Club.objects.filter(enabled=True).values_list("id", flat=True)]
+                ids = [club_id async for club_id in Club.objects.filter(enabled=True, is_secret=False).values_list("id", flat=True)]
                 order = None
                 for _attempt in range(6):
                     if not ids:
@@ -11326,7 +11499,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                 expired = True
             if club is None:  # a new hard puzzle: one completely random club
                 resumed = False
-                ids = [club_id async for club_id in Club.objects.filter(enabled=True).values_list("id", flat=True)]
+                ids = [club_id async for club_id in Club.objects.filter(enabled=True, is_secret=False).values_list("id", flat=True)]
                 order = None
                 for _attempt in range(6):
                     if not ids:
@@ -11593,7 +11766,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                 log.exception("Could not load the image for club %s", club.name)
                 data = None
             slots.append((club.name, data, tier))
-            marks = f"{LEGACY_MARK} " if club.is_legacy else ""
+            marks = club_mark(club)
             if tier != "normal":
                 marks += f"({TIER_EMOJI[tier]}) "
             lines.append(f"**{position + 1}.** {marks}{club.name}")
@@ -12400,7 +12573,7 @@ class ClubGame(commands.Cog):
             return
 
         roll = random.random()
-        picks = await pick_clubs(3 if roll < TRIPLE_CHANCE else 2 if roll < TRIPLE_CHANCE + TWIN_CHANCE else 1)
+        picks = await pick_clubs(3 if roll < TRIPLE_CHANCE else 2 if roll < TRIPLE_CHANCE + TWIN_CHANCE else 1, secret=True)
         if not picks:
             await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
             return
@@ -12425,7 +12598,7 @@ class ClubGame(commands.Cog):
             await interaction.response.send_message(f"Slow down! Try again in {int(wait) + 1} seconds.", ephemeral=True)
             return
 
-        picks = await pick_clubs(1)
+        picks = await pick_clubs(1, secret=True)
         if not picks:
             await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
             return
@@ -12447,7 +12620,7 @@ class ClubGame(commands.Cog):
             await interaction.response.send_message(f"Slow down! Try again in {int(wait) + 1} seconds.", ephemeral=True)
             return
 
-        picks = await pick_clubs(1)
+        picks = await pick_clubs(1, secret=True)
         if not picks:
             await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
             return
@@ -12469,7 +12642,7 @@ class ClubGame(commands.Cog):
             await interaction.response.send_message(f"Slow down! Try again in {int(wait) + 1} seconds.", ephemeral=True)
             return
 
-        picks = await pick_clubs(1)
+        picks = await pick_clubs(1, secret=True)
         if not picks:
             await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
             return
@@ -12520,9 +12693,13 @@ class ClubGame(commands.Cog):
             intro += f"{TIER_EMOJI[tier]} **{TIER_NAME[tier]} club!**\n"
         if club.featured:
             intro += "🔥 **Featured club!**\n"
+        if club.is_secret:
+            intro += "🟣 **Secret club!**\n"
         embed = discord.Embed(title="Guess the club! (BLUR)")
         if tier != "normal":
             embed.color = TIER_COLOR[tier]
+        elif club.is_secret:
+            embed.color = SECRET_COLOR
         embed.set_image(url="attachment://club.png")
         view = BlurQuizView(club, tier, accepted_answers(club), embed, interaction.user.id, data, intro)
         embed.description = view.round_text(100)
@@ -12566,6 +12743,8 @@ class ClubGame(commands.Cog):
             lines += f"{TIER_EMOJI[tier]} **{TIER_NAME[tier]} club!**\n"
         if club.featured:
             lines += "🔥 **Featured club!**\n"
+        if club.is_secret:
+            lines += "🟣 **Secret club!**\n"
         rule = (
             "Hard mode: type the exact official club name. No hints, no nicknames!"
             if hard
@@ -12577,6 +12756,8 @@ class ClubGame(commands.Cog):
         )
         if tier != "normal":
             embed.color = TIER_COLOR[tier]
+        elif club.is_secret:
+            embed.color = SECRET_COLOR
         embed.set_image(url="attachment://club.png")
 
         view = QuizView(club, tier, answers, embed, interaction.user.id, reward_amount, timeout=seconds, hard=hard)
@@ -12619,6 +12800,8 @@ class ClubGame(commands.Cog):
         top = max(tiers, key=order.index)
         if top != "normal":
             embed.color = TIER_COLOR[top]
+        elif any(club.is_secret for club in clubs):
+            embed.color = SECRET_COLOR
         embed.set_image(url="attachment://twin.png")
 
         view = TwinQuizView(
@@ -13301,7 +13484,7 @@ async def create_weekly_auction(bot, now: datetime | None = None) -> list:
             if await Auction.objects.filter(is_bot=True, tier=tier, created_at__gte=day_start).aexists():
                 continue
             running = {club_id async for club_id in Auction.objects.filter(is_bot=True, status=Auction.ACTIVE).values_list("club_id", flat=True)}
-            ids = [club_id async for club_id in Club.objects.filter(enabled=True).values_list("id", flat=True) if club_id not in running]
+            ids = [club_id async for club_id in Club.objects.filter(enabled=True, is_secret=False).values_list("id", flat=True) if club_id not in running]
             if not ids:
                 continue
             club = await Club.objects.filter(id=random.choice(ids)).afirst()
@@ -13968,7 +14151,7 @@ class AuctionGroup(commands.GroupCog, name=AUCTION_GROUP):
 
 
 # ---------------------------------------------------------------------------
-# Red Card Run: /redcard run and /redcard run-extreme
+# Red Card Run: /redcard run (a menu to choose a normal or an extreme run)
 # ---------------------------------------------------------------------------
 
 REDCARD_GROUP = "redcard"
@@ -14113,7 +14296,7 @@ async def rc_begin(user_id: int, mode: str, cfg):
             today = uk_today()
             used = int(state.get("extreme_used", 0) or 0) if state.get("extreme_day") == today else 0
             if used >= max(1, int(cfg.extreme_daily_limit or 1)):
-                return f"You've used your **/{REDCARD_GROUP} run-extreme** for today. It comes back <t:{int(lottery_reset().timestamp())}:R> (midnight UK time).", before
+                return f"You've used your extreme **/{REDCARD_GROUP} run** for today. It comes back <t:{int(lottery_reset().timestamp())}:R> (midnight UK time).", before
             state["extreme_day"] = today
             state["extreme_used"] = used + 1
         data[RC_KEY] = state
@@ -14632,6 +14815,15 @@ async def use_run_ticket(interaction: discord.Interaction, mode: str, before_sta
     return ok
 
 
+async def rc_say(interaction: discord.Interaction, text: str, view=None):
+    """Reply to the player privately, whether or not the interaction was already answered (the menu's buttons defer first)."""
+    kwargs = {"view": view} if view is not None else {}
+    if interaction.response.is_done():
+        await interaction.followup.send(text, ephemeral=True, **kwargs)
+    else:
+        await interaction.response.send_message(text, ephemeral=True, **kwargs)
+
+
 async def rc_cooldown_reply(interaction: discord.Interaction, mode: str, error: str):
     """The 'not ready yet' message, with a button to use a ticket if the player has one."""
     view = None
@@ -14642,10 +14834,7 @@ async def rc_cooldown_reply(interaction: discord.Interaction, mode: str, error: 
             view = RunTicketView(interaction.user.id, mode, have)
     except Exception:
         log.warning("Could not look for Red Card Run tickets", exc_info=True)
-    if view is not None:
-        await interaction.response.send_message(error, view=view, ephemeral=True)
-    else:
-        await interaction.response.send_message(error, ephemeral=True)
+    await rc_say(interaction, error, view)
 
 
 async def rc_launch(interaction: discord.Interaction, mode: str, cfg, prizes: list, free: bool = True, intro: str | None = None, tell: bool = True) -> bool:
@@ -14695,12 +14884,89 @@ async def rc_launch(interaction: discord.Interaction, mode: str, cfg, prizes: li
 
 
 async def start_redcard(interaction: discord.Interaction, mode: str):
-    """/redcard run and /redcard run-extreme."""
+    """Start a normal or an extreme run from the /redcard run menu."""
     error, cfg, prizes = await rc_check(interaction.user.id, mode)
     if error:
-        await interaction.response.send_message(error, ephemeral=True)
+        await rc_say(interaction, error)
         return
     await rc_launch(interaction, mode, cfg, prizes, free=True)
+
+
+async def rc_menu_status(user_id: int) -> dict:
+    """What the /redcard run menu shows for each mode: {mode: (can start now, text)}. Nothing is started or charged here."""
+    status = {"normal": (True, "Ready"), "extreme": (True, "Ready")}
+    try:
+        cfg = await load_redcard_settings()
+        if not cfg.enabled:
+            return {mode: (False, "Switched off right now") for mode in status}
+        player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        state = rc_state(player.extra_data)
+        inventory = get_inventory(player.extra_data)
+        now = timezone.now()
+        last = scout_time(state.get("last_normal"))
+        wait = timedelta(minutes=max(0, int(cfg.normal_cooldown_minutes or 0)))
+        if last is not None and last + wait > now:
+            status["normal"] = (False, f"Ready <t:{int((last + wait).timestamp())}:R>")
+        today = uk_today()
+        used = int(state.get("extreme_used", 0) or 0) if state.get("extreme_day") == today else 0
+        limit = max(1, int(cfg.extreme_daily_limit or 1))
+        if used >= limit:
+            status["extreme"] = (False, f"Used today, back <t:{int(lottery_reset().timestamp())}:R>")
+        for mode in status:
+            have = inventory.get(RC_TICKET_KEYS[mode], 0)
+            if have and not status[mode][0]:
+                status[mode] = (False, status[mode][1] + f" · 🎟️ {have} ticket{'s' if have != 1 else ''}")
+    except Exception:
+        log.warning("Could not read the Red Card Run status", exc_info=True)
+    return status
+
+
+class RedCardPickView(discord.ui.View):
+    """/redcard run: choose a normal or an extreme run."""
+
+    def __init__(self, user_id: int, status: dict):
+        super().__init__(timeout=120)
+        self.user_id = user_id
+        self.message = None
+        for mode, label, emoji, style in (("normal", "Normal run", "🟥", discord.ButtonStyle.primary), ("extreme", "Extreme run", "🔥", discord.ButtonStyle.danger)):
+            button = discord.ui.Button(label=label, emoji=emoji, style=style)
+            button.callback = self.make_callback(mode)
+            self.add_item(button)
+
+    def make_callback(self, mode: str):
+        async def pressed(interaction: discord.Interaction):
+            self.stop()
+            await interaction.response.defer()
+            try:
+                await interaction.edit_original_response(content="Starting your run...", embed=None, view=None)
+            except discord.HTTPException:
+                pass
+            await start_redcard(interaction, mode)
+        return pressed
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(f"This isn't your menu. Use /{REDCARD_GROUP} run to start your own!", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        if self.message is not None:
+            try:
+                await self.message.edit(view=None)
+            except discord.HTTPException:
+                pass
+
+
+def rc_menu_embed(status: dict) -> discord.Embed:
+    embed = discord.Embed(
+        title="Red Card Run",
+        description="Turn over cards for prizes. A red card loses it all, so cash out in time!\nChoose a run:",
+        color=RED,
+    )
+    embed.add_field(name="🟥 Normal run", value=status["normal"][1], inline=True)
+    embed.add_field(name="🔥 Extreme run", value=status["extreme"][1] + "\nMany more red cards, much better prizes. Once a day.", inline=True)
+    return embed
 
 
 class QuestsGroup(commands.GroupCog, name=QUESTS_GROUP):
@@ -14730,13 +14996,15 @@ class RedCardGroup(commands.GroupCog, name=REDCARD_GROUP):
     def __init__(self, bot):
         self.bot = bot
 
-    @app_commands.command(name="run", description="Turn over cards for prizes. A red card loses it all, so cash out in time!")
+    @app_commands.command(name="run", description="Turn over cards for prizes. Pick a normal or an extreme run. A red card loses it all!")
     async def run(self, interaction: discord.Interaction):
-        await start_redcard(interaction, "normal")
-
-    @app_commands.command(name="run-extreme", description="Lots of red cards but much better prizes. Limited to once a day.")
-    async def run_extreme(self, interaction: discord.Interaction):
-        await start_redcard(interaction, "extreme")
+        status = await rc_menu_status(interaction.user.id)
+        view = RedCardPickView(interaction.user.id, status)
+        await interaction.response.send_message(embed=rc_menu_embed(status), view=view, ephemeral=True)
+        try:
+            view.message = await interaction.original_response()
+        except discord.HTTPException:
+            pass
 
 
 async def setup(bot):
