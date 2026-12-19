@@ -3033,18 +3033,21 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
         y = header + pad + row * (sh + pad)
 
         special = owned and tier != "normal"
+        secret = club.is_secret and owned  # until it's caught, a secret club looks like any other club you haven't got
         outline, line_width = theme["line"], 2
         if special:
             outline, line_width = TIER_OUTLINE[tier], 6
-        elif club.is_secret:
+        elif secret:
             outline, line_width = SECRET_OUTLINE, 6
+        elif club.is_secret:
+            pass  # not caught yet: plain, like every other club you haven't got
         elif club.featured:
             outline, line_width = (255, 120, 40), 6
         elif club.is_legacy:
             outline, line_width = (255, 200, 60), 6
         box = [x, y, x + sw, y + sh]
         draw.rounded_rectangle(box, radius=22, fill=theme["slot"], outline=outline, width=line_width)
-        if club.is_secret and not special:  # a thin black line just inside the purple border
+        if secret and not special:  # a thin black line just inside the purple border
             draw.rounded_rectangle([x + 6, y + 6, x + sw - 6, y + sh - 6], radius=17, outline=(0, 0, 0, 255), width=2)
 
         on_art = owned and tier in ART_TIERS
@@ -3096,13 +3099,14 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
 
         mark_x = x + sw - 26 - (symbols_width + 6 if symbols_width else 0)  # the legacy star and featured flame sit left of the tier symbols
         mark_y = y + 23
-        if club.is_secret:
+        if secret:
             draw_secret_mark(draw, mark_x, mark_y, 14, (160, 80, 235, 255))
             mark_x -= 32
-        if club.is_legacy:
+        hidden_secret = club.is_secret and not owned  # no star or flame either, they would give a secret club away
+        if club.is_legacy and not hidden_secret:
             draw_star(draw, mark_x, mark_y, 13, (255, 200, 60, 255))
             mark_x -= 32
-        if club.featured:
+        if club.featured and not hidden_secret:
             draw_flame(draw, mark_x, mark_y, 13, (255, 120, 40, 255))
             mark_x -= 32
 
@@ -5055,13 +5059,8 @@ async def load_groups(player: Player) -> Album:
             "club_id", "count", "shiny_count", "prismatic_count", "cosmic_count", "eclipse_count"
         )
     ]
-    # Secret clubs stay hidden until you own one, then they join the gallery (and the total, so 100% is always possible)
-    clubs = [
-        club
-        async for club in Club.objects.filter(Q(is_secret=False) | Q(id__in=[row[0] for row in rows]), enabled=True)
-        .select_related("family", "country")
-        .order_by("id")
-    ]
+    # Secret clubs are in the gallery like any other club (a "?" until you catch one)
+    clubs = [club async for club in Club.objects.filter(enabled=True).select_related("family", "country").order_by("id")]
     club_ids = {club.id for club in clubs}
     counts = {row[0]: row[1] for row in rows}
     tiers = {row[0]: (row[2], row[3], row[4], row[5]) for row in rows}
