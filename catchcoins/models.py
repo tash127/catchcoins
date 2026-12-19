@@ -102,6 +102,11 @@ class Club(models.Model):
         default=False,
         help_text="Featured clubs pay extra coins when guessed correctly in /guesstheclub.",
     )
+    is_secret = models.BooleanField(
+        default=False,
+        help_text="Secret clubs only come from natural spawns and the guess-the-club games. They are left out of packs, the shop, scouting, "
+        "the lottery, puzzles, rewards and Derby Clash (a purple border marks them in the gallery).",
+    )
 
     def __str__(self):
         return self.name
@@ -617,7 +622,7 @@ class RedCardSettings(models.Model):
     extreme_red_cards = models.PositiveSmallIntegerField(
         default=5,
         validators=[MinValueValidator(1), MaxValueValidator(9)],
-        help_text="How many of the 10 cards are red cards in /redcard run-extreme.",
+        help_text="How many of the 10 cards are red cards in extreme /redcard runs.",
     )
     normal_cooldown_minutes = models.PositiveIntegerField(
         default=180,
@@ -626,7 +631,7 @@ class RedCardSettings(models.Model):
     extreme_daily_limit = models.PositiveSmallIntegerField(
         default=1,
         validators=[MinValueValidator(1)],
-        help_text="How many /redcard run-extreme runs a player can start per day (the day resets at midnight, UK time).",
+        help_text="How many extreme /redcard runs a player can start per day (the day resets at midnight, UK time).",
     )
     red_card_image = models.ImageField(
         upload_to="catchcoins/redcard/",
@@ -641,7 +646,7 @@ class RedCardSettings(models.Model):
     extreme_card_back_image = models.ImageField(
         upload_to="catchcoins/redcard/",
         blank=True,
-        help_text="The back of a face-down card in /redcard run-extreme. Leave empty to use the normal card back.",
+        help_text="The back of a face-down card in extreme /redcard runs. Leave empty to use the normal card back.",
     )
 
     class Meta:
@@ -653,7 +658,7 @@ class RedCardSettings(models.Model):
 
 
 class RedCardPrize(models.Model):
-    """One prize that can be behind a card in /redcard run and /redcard run-extreme."""
+    """One prize that can be behind a card in /redcard run and extreme /redcard run."""
 
     name = models.CharField(
         max_length=100,
