@@ -3033,14 +3033,12 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
         y = header + pad + row * (sh + pad)
 
         special = owned and tier != "normal"
-        secret = club.is_secret and owned  # until it's caught, a secret club looks like any other club you haven't got
+        secret = club.is_secret  # the purple border shows before you catch it, like the legacy and featured ones
         outline, line_width = theme["line"], 2
         if special:
             outline, line_width = TIER_OUTLINE[tier], 6
         elif secret:
             outline, line_width = SECRET_OUTLINE, 6
-        elif club.is_secret:
-            pass  # not caught yet: plain, like every other club you haven't got
         elif club.featured:
             outline, line_width = (255, 120, 40), 6
         elif club.is_legacy:
@@ -3102,11 +3100,10 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
         if secret:
             draw_secret_mark(draw, mark_x, mark_y, 14, (160, 80, 235, 255))
             mark_x -= 32
-        hidden_secret = club.is_secret and not owned  # no star or flame either, they would give a secret club away
-        if club.is_legacy and not hidden_secret:
+        if club.is_legacy:
             draw_star(draw, mark_x, mark_y, 13, (255, 200, 60, 255))
             mark_x -= 32
-        if club.featured and not hidden_secret:
+        if club.featured:
             draw_flame(draw, mark_x, mark_y, 13, (255, 120, 40, 255))
             mark_x -= 32
 
