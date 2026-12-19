@@ -821,7 +821,7 @@ class TrainingMatch(D.Match):
 async def training_bot(types: list, difficulty: str, kits: list, rng=None):
     """The bot's squad for a Training match: the chosen kind of club in each slot, the difficulty's AI, and the attacks chosen (or the difficulty's kit)."""
     rng = rng or random.Random()
-    everyone = [c async for c in Club.objects.filter(enabled=True).select_related("family")]
+    everyone = [c async for c in Club.objects.filter(enabled=True, is_secret=False).select_related("family")]
     if not everyone:
         raise ValueError("There are no clubs in the game yet.")
     legacy = [c for c in everyone if c.is_legacy] or everyone
