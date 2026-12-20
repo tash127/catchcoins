@@ -79,7 +79,7 @@ def charm_line(run: dict) -> str:
         c = A.CHARMS[key]
         used = key in run["charm_used"] or (key == "secondwind" and "secondwind" in run["saves_used"]) or (key == "reroll" and run.get("rerolled"))
         parts.append(f"{c['emoji']} ~~{c['name']}~~" if used else f"{c['emoji']} {c['name']}")
-    return "🔮 Charms: " + ", ".join(parts)
+    return "🌿 Charms: " + ", ".join(parts)
 
 
 def new_run(derby: dict, owned: dict, coach, rng=random) -> dict:
@@ -392,7 +392,7 @@ class OdysseyMatchView(D.MatchView):
         b = match.battle
         keys = match.usable_charms()
         button = discord.ui.Button(
-            label=f"Use charm ({len(keys)})", emoji="🔮", style=discord.ButtonStyle.secondary,
+            label=f"Use charm ({len(keys)})", emoji="🌿", style=discord.ButtonStyle.secondary,
             disabled=not keys or b.need_pick or b.sides[b.turn].is_bot, row=2,
         )
         button.callback = self.charm_pressed
@@ -426,7 +426,7 @@ class CharmPicker(discord.ui.View):
         if self.key:
             c = A.CHARMS[self.key]
             text = f"{c['emoji']} **{c['name']}**: {c['info']}\nNow pick the club."
-        return discord.Embed(title="🔮 Odyssey charms", description=text, color=CORE.GOLD)
+        return discord.Embed(title="🌿 Odyssey charms", description=text, color=CORE.GOLD)
 
     def club_options(self, key: str) -> list:
         side = self.match.battle.sides[0]
@@ -634,7 +634,7 @@ class OdysseyScreen(discord.ui.View):
                 "",
                 f"❤️ Your clubs start with **{HP_MULTIPLIER}x HP**, but there is no healing between rounds. A club that faints stays out.",
                 "🌀 One random **Tide** changes the whole run. Cooldowns reset every round.",
-                "🔮 Your equipped charms work once per Odyssey.",
+                "🌿 Your equipped charms work once per Odyssey.",
                 "👑 The boss has a club with an ultimate attack.",
                 "",
                 f"🏆 **Prize for finishing all 5 rounds:** {odyssey_prize_text()}",
@@ -646,7 +646,7 @@ class OdysseyScreen(discord.ui.View):
                 lines += ["", self.problem]
             charms = [A.CHARMS[k] for k in self.derby["equipped"]]
             if charms:
-                lines += ["", "🔮 Equipped: " + ", ".join(f"{c['emoji']} {c['name']}" for c in charms)]
+                lines += ["", "🌿 Equipped: " + ", ".join(f"{c['emoji']} {c['name']}" for c in charms)]
             return discord.Embed(title="🌊 Derby Clash Odyssey", description="\n".join(lines), color=CORE.GOLD)
         text = tracker(run) + "\n\n" + run_hp_lines(run)
         charms = charm_line(run)
@@ -1040,7 +1040,7 @@ class TrainingAttacks(discord.ui.View):
         kit = self.kit()
         lines = [f"{A.ATTACKS[k].dot} **{A.ATTACKS[k].name}**: {A.ATTACKS[k].info}" if k else "🔒 Slot 4: empty" for k in kit]
         embed = discord.Embed(title=f"🏋️ Bot club {self.index + 1}: attacks", description="\n".join(lines), color=CORE.GOLD)
-        embed.set_footer(text="Same rules as yours: at least 1 common, max 2 legendaries, slot 4 legendary or ultimate, 1 ultimate in the whole squad. Bots can't use Ambidexterity, Irish Goodbye or Max Effort Sprint.")
+        embed.set_footer(text="Same rules as yours: at least 1 common, max 2 legendaries, slot 4 legendary or ultimate, 1 ultimate in the whole squad. Bots can't use Ambidexterity, Super Sub or Max Effort Sprint.")
         return embed
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -1281,9 +1281,9 @@ async def open_new_item(interaction: discord.Interaction, view, key: str):
             got, duplicate = await D.derby_edit(uid, roll)
             if duplicate:
                 refund = D.CHARM_DUPLICATE_COINS
-                embed = charm_embed("🔮 Odyssey Charm opened!", got, f"You already had it, so you got **{refund} {settings.currency_name}** back.")
+                embed = charm_embed("🌿 Odyssey Charm opened!", got, f"You already had it, so you got **{refund} {settings.currency_name}** back.")
             else:
-                embed = charm_embed("🔮 Odyssey Charm opened!", got, f"It's yours now. Equip it in /{GROUP} setup.")
+                embed = charm_embed("🌿 Odyssey Charm opened!", got, f"It's yours now. Equip it in /{GROUP} setup.")
         elif key == "charm_slot":
             def unlock(d, p, extra):
                 if d["charm_slots"] >= MAX_CHARM_SLOTS:
@@ -1811,7 +1811,7 @@ class CharmEquip(discord.ui.View):
             mark = "🔹" if key in self.derby["equipped"] else ("✅" if have else "🔒")
             lines.append(f"{mark} {c['emoji']} **{c['name']}**: {c['info']}")
         text = "\n".join(lines) + f"\n\nEquipped: {len(self.derby['equipped'])}/{self.derby['charm_slots']} slot{'s' if self.derby['charm_slots'] != 1 else ''}. Charms only work in an Odyssey, once each per run. Buy more in /{GROUP} shop."
-        return discord.Embed(title="🔮 Odyssey charms", description=text, color=CORE.GOLD)
+        return discord.Embed(title="🌿 Odyssey charms", description=text, color=CORE.GOLD)
 
     def make_callback(self, slot: int):
         async def callback(interaction: discord.Interaction):
