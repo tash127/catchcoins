@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Auction, AuctionSettings, Bounty, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, DerbyReward, DerbySettings, LeagueLogo, Manager, RedCardPrize, RedCardSettings, ShopItem, SpawnSettings, SpotlightClub
+from .models import Auction, AuctionSettings, BankSettings, Bounty, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, DerbyReward, DerbySettings, LeagueLogo, Manager, RedCardPrize, RedCardSettings, ShopItem, SpawnSettings, SpotlightClub
 
 
 @admin.register(ClubFamily)
@@ -35,7 +35,7 @@ class ClubAdmin(admin.ModelAdmin):
 
 @admin.register(ClubOwnership)
 class ClubOwnershipAdmin(admin.ModelAdmin):
-    list_display = ("player", "club", "count", "shiny_count", "prismatic_count", "cosmic_count", "eclipse_count", "obtained_at")
+    list_display = ("player", "club", "count", "shiny_count", "prismatic_count", "cosmic_count", "eclipse_count", "supernova_count", "obtained_at")
     list_select_related = ("player", "club")
     raw_id_fields = ("player",)
     search_fields = ("club__name",)
@@ -126,6 +126,17 @@ class AuctionAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(BankSettings)
+class BankSettingsAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "channel_id", "last_post_date")
+
+    def has_add_permission(self, request):
+        return not BankSettings.objects.exists()  # one row only
 
     def has_delete_permission(self, request, obj=None):
         return False
