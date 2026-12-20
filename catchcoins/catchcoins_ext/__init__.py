@@ -47,9 +47,10 @@ GUESS_REWARD = 3  # a normal club
 LEGACY_REWARD = 25  # added when the club is legacy
 FEATURED_REWARD = 100  # added when the club is featured
 SHINY_REWARD = 15  # added when the club is shiny 💎
-PRISMATIC_REWARD = 75  # added when the club is prismatic 🌈
-COSMIC_REWARD = 150  # added when the club is cosmic 🌌
-TIER_ICON_DATA = {  # tiny PNGs of the tier emoji (💎 🌈 🌌 🌑), because the picture drawer has no emoji font
+PRISMATIC_REWARD = 100  # added when the club is prismatic 🌈
+COSMIC_REWARD = 250  # added when the club is cosmic 🌌
+TIER_ICON_DATA = {  # tiny PNGs of the tier emoji (💎 🌈 🌌 🌑 🔮), because the picture drawer has no emoji font
+    "supernova": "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",
     "eclipse": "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",
     "cosmic": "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",
     "prismatic": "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",
@@ -57,6 +58,7 @@ TIER_ICON_DATA = {  # tiny PNGs of the tier emoji (💎 🌈 🌌 🌑), because
 }
 
 ECLIPSE_REWARD = 500  # added when the club is eclipse 🌑
+SUPERNOVA_REWARD = 2500  # added when the club is supernova 🔮
 GUESS_TIME = 60  # seconds a single round stays open
 TWIN_TIME = 90  # seconds a twin round (2 clubs) stays open
 TWIN_CHANCE = 0.10  # chance that /guesstheclub shows two clubs (0.10 = 10%)
@@ -70,7 +72,8 @@ FEATURED_WEIGHT = 3.0  # featured clubs come up this many times as often as othe
 SHINY_CHANCE = 1 / 30  # shiny 💎, about 1 in 30
 PRISMATIC_CHANCE = 1 / 100  # prismatic 🌈, about 1 in 100
 COSMIC_CHANCE = 1 / 150  # cosmic 🌌, about 1 in 150 (can't be crafted, only caught)
-ECLIPSE_CHANCE = 1 / 500  # eclipse 🌑, about 1 in 500, the rarest (can't be crafted, only caught)
+ECLIPSE_CHANCE = 1 / 500  # eclipse 🌑, about 1 in 500 (can't be crafted, only caught)
+SUPERNOVA_CHANCE = 1 / 1000  # supernova 🔮, about 1 in 1000, the rarest (can't be crafted, only caught; never in packs)
 SHINY_STRENGTH = 0.25  # how strongly shiny logos are tinted icy blue (0 = none, 1 = full)
 SHINY_RAINBOW = 0.10  # the small rainbow hint left on shiny logos (0 = none)
 PRISMATIC_STRENGTH = 0.30  # rainbow tint on prismatic logos
@@ -80,7 +83,8 @@ PRISMATIC_COST = 5  # shiny copies of a club needed to rank it up into a prismat
 
 PACK_PRICE = 500
 PACK_SIZE = 5
-LEGACY_PACK_CHANCE = 1 / 10  # the chance that a club from a pack (club pack, shiny pack, daily pack, ...) is a legacy one
+LEGACY_PACK_CHANCE = LEGACY_SPAWN_CHANCE  # packs use the very same 1-in-15 legacy chance as spawns (change LEGACY_SPAWN_CHANCE to change both)
+SECRET_CHANCE = 1 / 25  # the chance that a pick from a natural spawn or a guess game is a secret club (only when secret clubs exist)
 DUPLICATE_REFUND = 0  # coins given back for each club in a pack that you already own
 
 LEGACY_PACK_PRICE = 1000  # price of a legacy pack in /club shop (always gives one legacy club)
@@ -186,7 +190,7 @@ PASS_KEY = "catchcoins_pass"  # saved per player: {"xp": {pass id: xp}, "claimed
 CRAFTS_KEY = "catchcoins_crafts"  # saved per player: {club id: times crafted with /club rankup}
 PASS_FRAMES = ("aurora", "lava", "artdeco", "blossom", "frost", "circuit")  # frames that only come from the club pass
 PASS_FRAME_NOTE = "obtainable through club pass"
-PASS_XP = {"normal": 1, "legacy": 2, "shiny": 2, "prismatic": 3, "cosmic": 3, "eclipse": 4}  # club pass XP per club received (no stacking)
+PASS_XP = {"normal": 1, "legacy": 2, "shiny": 2, "prismatic": 3, "cosmic": 3, "eclipse": 4, "supernova": 5}  # club pass XP per club received (no stacking)
 FRAME_PUZZLE_WINS = 25  # puzzles (normal or hard) you must win to unlock the Puzzle master frame
 FRAME_SCOUTS = 50  # scouting missions (any mode, failed ones too) that unlock the Cloud Nine frame
 FRAME_GLOVES_SAVES = 100  # saves in /penalty goalkeeper that unlock the Golden gloves frame
@@ -360,6 +364,7 @@ FRAMES = {
     "prismatic": "Prismatic",
     "cosmic": "Cosmic",
     "eclipse": "Eclipse",
+    "supernova": "Supernova",
     "questmaster": "Quest Master",
     "hotstreak": "Hot streak",
     "pitch": "Pitch",
@@ -389,6 +394,7 @@ FRAME_UNLOCKS = {
     "prismatic": "prismatic_count",
     "cosmic": "cosmic_count",
     "eclipse": "eclipse_count",
+    "supernova": "supernova_count",
 }
 OWNERSHIP_FRAMES = set(FRAME_UNLOCKS) | {"rosegold", "collector_silver", "collector_gold"}  # lost if progress is reset
 FRAME_COLORS = {  # body, highlight, shadow
@@ -410,11 +416,11 @@ DAILY_PACK_COOLDOWN = timedelta(hours=24)
 DAILY_PACK_SIZE = 3  # clubs in /club pack-daily
 SHOP_BULK = (1, 5, 10)  # the "Buy x1 / x5 / x10" buttons in /club shop
 DERBY_SHOP_BULK = (1, 2, 3)  # the "Buy x1 / x2 / x3" buttons in /derbyclash shop (the items there cost more)
-PENALTY_PASS_PRICE = 10000  # price of the Penalty Pass in /club shop (bought once, kept for good)
+PENALTY_PASS_PRICE = 15000  # price of the Penalty Pass in /club shop (bought once, kept for good)
 
 PUZZLE_KEY = "catchcoins_puzzle"
-PUZZLE_COOLDOWN = timedelta(minutes=30)  # a new /club puzzle every 30 minutes, counted from when you first open it
-HARDPUZZLE_COOLDOWN = timedelta(hours=1)  # a new /club puzzle-hard every hour (each puzzle has its own timer)
+PUZZLE_COOLDOWN = timedelta(minutes=15)  # a new /club puzzle every 15 minutes, counted from when you first open it
+HARDPUZZLE_COOLDOWN = timedelta(minutes=30)  # a new /club puzzle-hard every 30 minutes (each puzzle has its own timer)
 PUZZLE_GRID = 4  # the logo is cut into GRID x GRID squares (4 x 4 = 16)
 PUZZLE_REVEAL = (2, 4, 6)  # squares shown on try 1, try 2 and try 3
 PUZZLE_TRIES = len(PUZZLE_REVEAL)  # tries per puzzle (3)
@@ -429,8 +435,9 @@ PUZZLE_PAD = 40  # empty space round the logo in the puzzle picture
 FRAGMENT_KEY = "catchcoins_fragments"  # saved per player: {logo id: [fragment numbers]}
 FRAGMENT_COUNT = PUZZLE_GRID * PUZZLE_GRID  # fragments per logo
 FRAGMENT_CHANCE = 1 / 50  # chance per counted interaction (a catch, a win, a daily claim, ...) of a new fragment
-FRAGMENT_COMPLETE_COINS = 2500  # coins for finishing a whole logo
-FRAGMENT_COMPLETE_PACKS = 5  # shiny packs (put in the inventory) for finishing a whole logo
+FRAGMENT_COMPLETE_COINS = 10000  # coins for finishing a whole logo (the same for every logo)
+FRAGMENT_COMPLETE_PACKS = 1  # prismatic packs (put in the inventory) for finishing a whole logo
+FRAGMENT_COMPLETE_CHESTS = 1  # Ultra Attack Chests (put in the inventory) for finishing a whole logo
 FRAGMENT_SHOP_KEY = "catchcoins_fragment_shop"
 FRAGMENT_SHOP_PRICE = 7500  # price of the League Fragment in /club shop
 FRAGMENT_SHOP_LIMIT = 2  # League fragments you can buy per week
@@ -611,7 +618,7 @@ SHOP_ITEMS = {
     },
     "odyssey_charm": {
         "name": "Odyssey Charm",
-        "emoji": "🔮",
+        "emoji": "🌿",
         "price": 5000,
         "info": "A random charm for /derbyclash odyssey, once per run. A charm you have pays back 1000",
         "derby_cap": True,
@@ -707,26 +714,28 @@ SECRET_COLOR = discord.Color.from_rgb(140, 60, 215)
 SECRET_OUTLINE = (140, 60, 215)
 
 # The special versions of a club, from most common to rarest. "normal" is a plain club.
-TIER_NAME = {"shiny": "Shiny", "prismatic": "Prismatic", "cosmic": "Cosmic", "eclipse": "Eclipse"}
-TIER_EMOJI = {"shiny": "💎", "prismatic": "🌈", "cosmic": "🌌", "eclipse": "🌑"}
-TIER_REWARD = {"shiny": SHINY_REWARD, "prismatic": PRISMATIC_REWARD, "cosmic": COSMIC_REWARD, "eclipse": ECLIPSE_REWARD}
+TIER_NAME = {"shiny": "Shiny", "prismatic": "Prismatic", "cosmic": "Cosmic", "eclipse": "Eclipse", "supernova": "Supernova"}
+TIER_EMOJI = {"shiny": "💎", "prismatic": "🌈", "cosmic": "🌌", "eclipse": "🌑", "supernova": "🔮"}
+TIER_REWARD = {"shiny": SHINY_REWARD, "prismatic": PRISMATIC_REWARD, "cosmic": COSMIC_REWARD, "eclipse": ECLIPSE_REWARD, "supernova": SUPERNOVA_REWARD}
 TIER_COLOR = {
     "shiny": discord.Color.from_rgb(125, 214, 245),
     "prismatic": discord.Color.from_rgb(236, 100, 220),
     "cosmic": discord.Color.from_rgb(130, 90, 255),
     "eclipse": discord.Color.from_rgb(255, 190, 110),
+    "supernova": discord.Color.from_rgb(190, 110, 255),
 }
-TIER_OUTLINE = {"shiny": (130, 225, 255), "prismatic": (255, 110, 225), "cosmic": (150, 110, 255), "eclipse": (255, 200, 130)}
-TIER_GLOW = {"shiny": (140, 225, 255), "prismatic": (255, 255, 255), "cosmic": (120, 210, 255), "eclipse": (255, 190, 110)}
-TIER_GLOW_STRENGTH = {"shiny": 0.55, "prismatic": 0.8, "cosmic": 1.2, "eclipse": 1.0}
+TIER_OUTLINE = {"shiny": (130, 225, 255), "prismatic": (255, 110, 225), "cosmic": (150, 110, 255), "eclipse": (255, 200, 130), "supernova": (200, 140, 255)}
+TIER_GLOW = {"shiny": (140, 225, 255), "prismatic": (255, 255, 255), "cosmic": (120, 210, 255), "eclipse": (255, 190, 110), "supernova": (170, 150, 255)}
+TIER_GLOW_STRENGTH = {"shiny": 0.55, "prismatic": 0.8, "cosmic": 1.2, "eclipse": 1.0, "supernova": 1.1}
 TIER_SPARKS = {
     "shiny": [(255, 255, 255, 225), (190, 235, 255, 215), (150, 210, 255, 210)],
     "prismatic": [(255, 255, 255, 230), (255, 240, 170, 215), (255, 190, 240, 215)],
     "cosmic": [(255, 255, 255, 230), (200, 230, 255, 220), (220, 190, 255, 215)],
     "eclipse": [(255, 255, 255, 235), (255, 230, 180, 225), (255, 200, 130, 215)],
+    "supernova": [(255, 255, 255, 235), (190, 235, 255, 225), (255, 190, 235, 215)],
 }
-ART_TIERS = ("prismatic", "cosmic", "eclipse")  # tiers that get their own background in the gallery and showcase
-TIER_FIELD = {"shiny": "shiny_count", "prismatic": "prismatic_count", "cosmic": "cosmic_count", "eclipse": "eclipse_count"}  # database columns
+ART_TIERS = ("prismatic", "cosmic", "eclipse", "supernova")  # tiers that get their own background in the gallery and showcase
+TIER_FIELD = {"shiny": "shiny_count", "prismatic": "prismatic_count", "cosmic": "cosmic_count", "eclipse": "eclipse_count", "supernova": "supernova_count"}  # database columns
 
 UID = "catchcoins_give_coin"
 
@@ -818,8 +827,11 @@ def accepted_answers(club: Club) -> set[str]:
 
 
 def roll_tier() -> str:
-    """One roll decides whether a spawned club is normal, shiny, prismatic, cosmic or eclipse."""
+    """One roll decides whether a spawned club is normal, shiny, prismatic, cosmic, eclipse or supernova."""
     roll = random.random()
+    if roll < SUPERNOVA_CHANCE:
+        return "supernova"
+    roll -= SUPERNOVA_CHANCE
     if roll < ECLIPSE_CHANCE:
         return "eclipse"
     roll -= ECLIPSE_CHANCE
@@ -834,7 +846,9 @@ def roll_tier() -> str:
     return "normal"
 
 
-def best_tier(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0) -> str:
+def best_tier(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0, supernova: int = 0) -> str:
+    if supernova > 0:
+        return "supernova"
     if eclipse > 0:
         return "eclipse"
     if cosmic > 0:
@@ -846,19 +860,19 @@ def best_tier(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0) -> str:
     return "normal"
 
 
-def tier_marks(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0) -> str:
+def tier_marks(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0, supernova: int = 0) -> str:
     emojis = "".join(
         TIER_EMOJI[tier]
-        for tier, amount in (("shiny", shiny), ("prismatic", prismatic), ("cosmic", cosmic), ("eclipse", eclipse))
+        for tier, amount in (("shiny", shiny), ("prismatic", prismatic), ("cosmic", cosmic), ("eclipse", eclipse), ("supernova", supernova))
         if amount
     )
     return f"({emojis}) " if emojis else ""
 
 
-def tier_counts_text(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0) -> str:
+def tier_counts_text(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0, supernova: int = 0) -> str:
     parts = [
         f"x{amount} {TIER_EMOJI[tier]}"
-        for tier, amount in (("shiny", shiny), ("prismatic", prismatic), ("cosmic", cosmic), ("eclipse", eclipse))
+        for tier, amount in (("shiny", shiny), ("prismatic", prismatic), ("cosmic", cosmic), ("eclipse", eclipse), ("supernova", supernova))
         if amount
     ]
     return ", ".join(parts)
@@ -1035,8 +1049,8 @@ def coins_text(amount: int) -> str:
 
 
 def club_xp(is_legacy: bool, tier: str = "normal") -> int:
-    """Club pass XP for receiving one club: normal 1, legacy or shiny 2, prismatic or cosmic 3, eclipse 4 (never added together)."""
-    if tier in ("prismatic", "cosmic", "eclipse"):
+    """Club pass XP for receiving one club: normal 1, legacy or shiny 2, prismatic or cosmic 3, eclipse 4, supernova 5 (never added together)."""
+    if tier in ("prismatic", "cosmic", "eclipse", "supernova"):
         return PASS_XP[tier]
     if tier == "shiny" or is_legacy:
         return PASS_XP["shiny"]
@@ -1253,6 +1267,9 @@ def apply_tier(logo: Image.Image, tier: str) -> Image.Image:
         glare_level = 170
     elif tier == "eclipse":
         tinted = Image.blend(rgb.point(lambda v: int(v * 0.92)), Image.new("RGB", (w, h), (255, 200, 130)), 0.10)
+        glare_level = 100
+    elif tier == "supernova":
+        tinted = Image.blend(rgb, Image.new("RGB", (w, h), (200, 225, 255)), 0.10)
         glare_level = 100
     else:
         cosmic = ImageOps.colorize(diagonal((w, h)), black=(150, 90, 255), white=(70, 215, 255))
@@ -1878,6 +1895,8 @@ def make_background(size, kind: str) -> Image.Image:
         return cosmic_background(size)
     if kind == "eclipse":
         return eclipse_background(size).convert("RGBA")
+    if kind == "supernova":
+        return load_sibling("supernova_art").background(size).convert("RGBA")
     top, bottom = KIND_COLORS.get(kind, KIND_COLORS["normal"])
     gradient = Image.linear_gradient("L").resize((w, h))
     return ImageOps.colorize(gradient, black=top, white=bottom).convert("RGBA")
@@ -1889,6 +1908,8 @@ def slot_art(tier: str, w: int, h: int, radius: int, logo_box=None, logo_cy=None
     `border` adds the Eclipse card's own gold frame and corner brackets (the gallery wants them, the showcase has its own frame)."""
     if tier == "eclipse":
         art = eclipse_background((w, h), min(logo_box) / 2 if logo_box else None, logo_cy, radius if border else None).convert("RGBA")
+    elif tier == "supernova":
+        art = load_sibling("supernova_art").background((w, h), logo_box, logo_cy, radius if border else None).convert("RGBA")
     else:
         art = make_background((w, h), tier)
     mask = Image.new("L", (w, h), 0)
@@ -1901,6 +1922,14 @@ def make_tile(data: bytes, size, kind: str, tier: str, radius: int = 28, blur: f
     w, h = size
     if tier == "eclipse":
         tile = eclipse_tile(data, size, radius)  # the rarest tier has its own full card
+        if blur:
+            tile = tile.filter(ImageFilter.GaussianBlur(blur))
+        mask = Image.new("L", size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
+        tile.putalpha(mask)
+        return tile
+    if tier == "supernova":
+        tile = load_sibling("supernova_art").tile(data, size, radius)  # the rarest tier has its own full card
         if blur:
             tile = tile.filter(ImageFilter.GaussianBlur(blur))
         mask = Image.new("L", size, 0)
@@ -2167,6 +2196,8 @@ def draw_frame(canvas, box, style: str, radius: int = 28):
         frame_ring(canvas, box, 1, 2, (235, 245, 255), radius)
     elif style == "eclipse":
         draw_eclipse_frame(canvas, box, radius)
+    elif style == "supernova":
+        load_sibling("supernova_art").draw_frame(canvas, box, radius)
     else:
         draw_special_frame(canvas, box, style, radius)
 
@@ -2925,11 +2956,11 @@ def tier_icon(tier: str, size: int = 22) -> Image.Image:
     return _tier_icon_cache[key]
 
 
-def owned_tiers(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0) -> tuple[str, ...]:
+def owned_tiers(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0, supernova: int = 0) -> tuple[str, ...]:
     """Every special tier a player owns of a club, rarest first (the symbols drawn on a gallery slot)."""
     return tuple(
         tier
-        for tier, amount in (("eclipse", eclipse), ("cosmic", cosmic), ("prismatic", prismatic), ("shiny", shiny))
+        for tier, amount in (("supernova", supernova), ("eclipse", eclipse), ("cosmic", cosmic), ("prismatic", prismatic), ("shiny", shiny))
         if amount
     )
 
@@ -3141,7 +3172,7 @@ def legacy_sample(rows, k: int, legacy_chance: float, repeat: bool = False) -> l
 
 
 def pack_sample(rows, k: int) -> list:
-    """Pick k different club ids for a pack from rows of (id, is_legacy): 1 in 10 is a legacy club."""
+    """Pick k different club ids for a pack from rows of (id, is_legacy): the legacy chance is LEGACY_PACK_CHANCE (1 in 15)."""
     return legacy_sample([(row[0], row[1], 1.0) for row in rows], k, LEGACY_PACK_CHANCE)
 
 
@@ -3150,10 +3181,20 @@ async def pick_clubs(count: int, secret: bool = False):
     query = Club.objects.filter(enabled=True)
     if not secret:
         query = query.filter(is_secret=False)
-    rows = [row async for row in query.values_list("id", "is_legacy", "featured")]
-    if not rows:
+    everything = [row async for row in query.values_list("id", "is_legacy", "featured", "is_secret")]
+    rows = [row for row in everything if not row[3]]
+    secrets = [(row[0], FEATURED_WEIGHT if row[2] else 1.0) for row in everything if row[3]]
+    if not rows and not secrets:
         return []
-    chosen_ids = legacy_sample([(row[0], row[1], FEATURED_WEIGHT if row[2] else 1.0) for row in rows], count, LEGACY_SPAWN_CHANCE)
+    # each pick is a secret club with a 1-in-SECRET_CHANCE roll (like legacy clubs); no secret clubs means a normal pick
+    secret_ids = []
+    for _ in range(count):
+        if secrets and (not rows or random.random() < SECRET_CHANCE):
+            index = random.choices(range(len(secrets)), weights=[w for _, w in secrets], k=1)[0]
+            secret_ids.append(secrets.pop(index)[0])
+    chosen_ids = legacy_sample([(row[0], row[1], FEATURED_WEIGHT if row[2] else 1.0) for row in rows], count - len(secret_ids), LEGACY_SPAWN_CHANCE) if rows else []
+    chosen_ids = chosen_ids + secret_ids
+    random.shuffle(chosen_ids)
     found = {club.id: club async for club in Club.objects.filter(id__in=chosen_ids).select_related("family")}
     return [(found[club_id], roll_tier()) for club_id in chosen_ids]
 
@@ -3361,6 +3402,7 @@ def _build_quest_pool():
     _quest("scoutgoldwin1", "hard", "goldscoutwin", "Complete a successful gold scouting mission with /club scout (Gold)", 1, _event("scout", lambda e, q: e["gold"] and e["success"]))
     _quest("rankup_prismatic", "hard", "rankup", "Rank up a club to prismatic", 1, _event("rankup", lambda e, q: e["tier"] == "prismatic"))
     _quest("cosmic1", "hard", "cosmic", "Catch a cosmic club", 1, _event("catch", lambda e, q: e["tier"] == "cosmic"), luck=True)
+    _quest("secret1", "hard", "secret", "Catch a secret club (from a spawn or a guess game)", 1, _event("catch", lambda e, q: bool(e.get("secret"))), luck=True)
     _quest("daily6", "hard", "daily", "Claim /earncoins daily {target} times", 6, _event("daily"))
     _quest("catch100", "hard", "catch", "Catch {target} clubs", 100, _event("catch"))
     _quest("hard25", "hard", "hardmode", "Catch {target} clubs in /guesstheclubhard", 25, _event("catch", lambda e, q: e["hard"]))
@@ -3477,6 +3519,7 @@ def catch_event(club: Club, tier: str, is_new: bool, hard: bool, seconds: float 
         "tier": tier,
         "legacy": bool(club.is_legacy),
         "featured": bool(club.featured),
+        "secret": bool(club.is_secret),
         "new": bool(is_new),
         "family": family_group(club),
         "seconds": seconds,
@@ -3714,7 +3757,7 @@ def update_stats(stats: dict, ev: dict) -> bool:
 
 
 TRACKED_FRAMES = (
-    "shiny", "legacy", "prismatic", "cosmic", "eclipse", "questmaster", "hotstreak", "pitch", "midnight",
+    "shiny", "legacy", "prismatic", "cosmic", "eclipse", "supernova", "questmaster", "hotstreak", "pitch", "midnight",
     "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass", "goldengloves", "cloud", "tidebound",
 )  # frames that get a "frame unlocked" pop-up
 OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle", "pack_open", "spotlight", "pass_claim", "xp", "auction_won"}  # events after which you may own new clubs
@@ -3954,7 +3997,8 @@ async def grant_fragment(player: Player, stats: dict, rng=random) -> dict | None
         stats["logos_complete"] = sorted(done)
         packs = FRAGMENT_COMPLETE_PACKS
         inventory = get_inventory(data)
-        inventory["shiny_pack"] = inventory.get("shiny_pack", 0) + packs
+        inventory["prismatic_pack"] = inventory.get("prismatic_pack", 0) + packs
+        inventory["attack_chest_ultra"] = inventory.get("attack_chest_ultra", 0) + FRAGMENT_COMPLETE_CHESTS
         data[INVENTORY_KEY] = inventory
     player.extra_data = data
     return {
@@ -3964,6 +4008,7 @@ async def grant_fragment(player: Player, stats: dict, rng=random) -> dict | None
         "complete": complete,
         "coins": FRAGMENT_COMPLETE_COINS if complete else 0,
         "packs": packs,
+        "chests": FRAGMENT_COMPLETE_CHESTS if complete else 0,
     }
 
 
@@ -3995,13 +4040,17 @@ def message_channel(message):
 
 
 def fragment_reward_text(result: dict) -> str:
-    """What finishing a league logo gives, e.g. '5 shiny packs and 2500 coins'."""
+    """What finishing a league logo gives, e.g. '1 prismatic pack, 1 Ultra Attack Chest and 10,000 coins'."""
     parts = []
     if result.get("packs"):
-        parts.append(f"**{result['packs']} shiny packs** 💎")
+        parts.append(f"**{result['packs']} prismatic pack{'s' if result['packs'] != 1 else ''}** 🌈")
+    if result.get("chests"):
+        parts.append(f"**{result['chests']} Ultra Attack Chest{'s' if result['chests'] != 1 else ''}** 🔱")
     if result.get("coins") and settings.currency_name:
         parts.append(f"**{coins_text(result['coins'])}**")
-    return " and ".join(parts) if parts else "a completed logo"
+    if len(parts) > 1:
+        return ", ".join(parts[:-1]) + " and " + parts[-1]
+    return parts[0] if parts else "a completed logo"
 
 
 async def send_logo_reward_message(result: dict, interaction: discord.Interaction):
@@ -4016,7 +4065,7 @@ async def send_logo_reward_message(result: dict, interaction: discord.Interactio
             color=GOLD,
         )
         if result.get("packs"):
-            embed.set_footer(text=f"Open your shiny packs in /{CLUB_GROUP} inventory")
+            embed.set_footer(text=f"Open your packs and chests in /{CLUB_GROUP} inventory")
         await interaction.followup.send(embed=embed, ephemeral=True)
     except Exception:
         log.exception("Could not send the logo reward message")
@@ -4774,10 +4823,11 @@ async def give_pass_reward(player: Player, stats: dict, tier) -> dict:
                     done.append(logo.id)
                 stats["logos_complete"] = sorted(done)
                 inventory = get_inventory(data)
-                inventory["shiny_pack"] = inventory.get("shiny_pack", 0) + FRAGMENT_COMPLETE_PACKS
+                inventory["prismatic_pack"] = inventory.get("prismatic_pack", 0) + FRAGMENT_COMPLETE_PACKS
+                inventory["attack_chest_ultra"] = inventory.get("attack_chest_ultra", 0) + FRAGMENT_COMPLETE_CHESTS
                 data[INVENTORY_KEY] = inventory
                 player.extra_data = data
-                reward = f"+{FRAGMENT_COMPLETE_PACKS} shiny packs 💎"
+                reward = f"+{FRAGMENT_COMPLETE_PACKS} prismatic pack 🌈 and +{FRAGMENT_COMPLETE_CHESTS} Ultra Attack Chest 🔱"
                 if settings.currency_name:
                     await player.add_money(FRAGMENT_COMPLETE_COINS)
                     result["coins"] += FRAGMENT_COMPLETE_COINS
@@ -5030,7 +5080,7 @@ class Album:
     clubs: list
     owned_ids: set
     counts: dict  # club id -> total copies
-    tiers: dict  # club id -> (shiny, prismatic, cosmic, eclipse) copies
+    tiers: dict  # club id -> (shiny, prismatic, cosmic, eclipse, supernova) copies
     groups: list
     numbers: dict
     totals: dict  # tier -> copies across all clubs
@@ -5039,7 +5089,7 @@ class Album:
     fragments: dict = field(default_factory=dict)  # logo id -> fragment numbers the player owns
 
     def tier_of(self, club_id: int) -> str:
-        return best_tier(*self.tiers.get(club_id, (0, 0, 0, 0)))
+        return best_tier(*self.tiers.get(club_id, (0, 0, 0, 0, 0)))
 
 
 def other_sort_key(club: Club):
@@ -5053,21 +5103,22 @@ async def load_groups(player: Player) -> Album:
     rows = [
         row
         async for row in ClubOwnership.objects.filter(player=player).values_list(
-            "club_id", "count", "shiny_count", "prismatic_count", "cosmic_count", "eclipse_count"
+            "club_id", "count", "shiny_count", "prismatic_count", "cosmic_count", "eclipse_count", "supernova_count"
         )
     ]
     # Secret clubs are in the gallery like any other club (a "?" until you catch one)
     clubs = [club async for club in Club.objects.filter(enabled=True).select_related("family", "country").order_by("id")]
     club_ids = {club.id for club in clubs}
     counts = {row[0]: row[1] for row in rows}
-    tiers = {row[0]: (row[2], row[3], row[4], row[5]) for row in rows}
-    totals = {"shiny": 0, "prismatic": 0, "cosmic": 0, "eclipse": 0}
-    for club_id, (shiny, prismatic, cosmic, eclipse) in tiers.items():
+    tiers = {row[0]: (row[2], row[3], row[4], row[5], row[6]) for row in rows}
+    totals = {"shiny": 0, "prismatic": 0, "cosmic": 0, "eclipse": 0, "supernova": 0}
+    for club_id, (shiny, prismatic, cosmic, eclipse, supernova) in tiers.items():
         if club_id in club_ids:
             totals["shiny"] += shiny
             totals["prismatic"] += prismatic
             totals["cosmic"] += cosmic
             totals["eclipse"] += eclipse
+            totals["supernova"] += supernova
     owned_ids = set(counts)
 
     grouped: dict[int | None, list[Club]] = {}
@@ -5166,7 +5217,7 @@ def build_gallery_pages(album: Album, frames=None):
                 album.tier_of(club.id),
                 album.numbers[club.id],
                 album.counts.get(club.id, 0),
-                owned_tiers(*album.tiers.get(club.id, (0, 0, 0, 0))),
+                owned_tiers(*album.tiers.get(club.id, (0, 0, 0, 0, 0))),
             )
             for club in members
         ]
@@ -5208,6 +5259,8 @@ def progress_text(owned: int, total: int, legacy_owned: int, legacy_total: int, 
             text += f" · 🌌={totals['cosmic']}"
         if totals.get("eclipse"):
             text += f" · 🌑={totals['eclipse']}"
+        if totals.get("supernova"):
+            text += f" · 🔮={totals['supernova']}"
     if legacy_total:
         legacy_percent = round(legacy_owned / legacy_total * 100, 1)
         text += f"\nLegacy completion: {legacy_percent}%"
@@ -5224,7 +5277,7 @@ def win_text(user, club: Club, tier: str, is_new: bool, label: str = "") -> str:
     if club.featured:
         text += " (You caught today's featured club)"
     if club.is_secret:
-        text += " (Secret club 🟣)"
+        text += " ||Secret Club||"
     if tier != "normal":
         text += f" ({TIER_NAME[tier]}{TIER_EMOJI[tier]})"
     return text
@@ -5926,7 +5979,7 @@ class RankupView(discord.ui.View):
                 )
             else:
                 changed = await rows.filter(
-                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + RANKUP_COST + in_auctions
+                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count") + RANKUP_COST + in_auctions
                 ).aupdate(count=F("count") - (RANKUP_COST - 1), shiny_count=F("shiny_count") + 1)
 
         if not changed:
@@ -5953,7 +6006,7 @@ class RankupView(discord.ui.View):
             log.exception("Could not count a craft")
         marks = club_mark(club)
         used = f"{PRISMATIC_COST} shiny copies" if tier == "prismatic" else f"{RANKUP_COST} normal copies"
-        extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count)
+        extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count)
         embed = discord.Embed(
             title="Rank up!",
             description=(
@@ -5995,7 +6048,7 @@ async def rankup_plan(player: Player, target: str) -> list:
             spare = row.shiny_count - listed.get((row.club_id, "shiny"), 0)
             times = spare // PRISMATIC_COST
         else:
-            normal = row.count - row.shiny_count - row.prismatic_count - row.cosmic_count - row.eclipse_count
+            normal = row.count - row.shiny_count - row.prismatic_count - row.cosmic_count - row.eclipse_count - row.supernova_count
             times = (normal - listed.get((row.club_id, "normal"), 0)) // RANKUP_COST
         if times > 0:
             plan.append((row, times))
@@ -6050,7 +6103,7 @@ class RankupAllView(discord.ui.View):
                     )
                 else:
                     changed = await rows.filter(
-                        count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count")
+                        count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count")
                         + RANKUP_COST * times + listed.get((row.club_id, "normal"), 0)
                     ).aupdate(count=F("count") - (RANKUP_COST - 1) * times, shiny_count=F("shiny_count") + times)
                 if changed:
@@ -9251,6 +9304,7 @@ YOUR_CLUBS_FILTERS = (
     ("prismatic", "Prismatic clubs", "🌈", "The clubs you have as prismatic"),
     ("cosmic", "Cosmic clubs", "🌌", "The clubs you have as cosmic"),
     ("eclipse", "Eclipse clubs", "🌑", "The clubs you have as eclipse"),
+    ("supernova", "Supernova clubs", "🔮", "The clubs you have as supernova"),
 )
 YOUR_CLUBS_SHOWN = 10
 YOUR_CLUBS_SHOWN_FILTERED = 20
@@ -9282,7 +9336,7 @@ async def top_clubs_embed(user_id: int, kind: str = "all") -> discord.Embed:
         marker = BOARD_MEDALS[index] if index < 3 else f"**{index + 1}.**"
         star = (f"{LEGACY_MARK} " if row.club.is_legacy and kind != "legacy" else "") + (f"{SECRET_MARK} " if row.club.is_secret else "")
         if kind in ("all", "legacy"):
-            extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count)
+            extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count)
             extras = f" ({extras})" if extras else ""
             lines.append(f"{marker} {star}{row.club.name} - x{row.count}{extras}")
         else:
@@ -9487,12 +9541,13 @@ class InventoryView(discord.ui.View):
 CLUB_BOARD_PAGES = (
     ("total", "Total clubs", "🏆", "Every copy of every club"),
     ("kinds", "Different clubs", "🗂️", "How many different clubs each player has"),
-    ("normal", "Normal clubs", "⚽", "Copies that aren't shiny, prismatic, cosmic or eclipse"),
+    ("normal", "Normal clubs", "⚽", "Copies that aren't shiny, prismatic, cosmic, eclipse or supernova"),
     ("legacy", "Legacy clubs", "⭐", "Copies of legacy clubs"),
     ("shiny", "Shiny clubs", "💎", "Shiny copies"),
     ("prismatic", "Prismatic clubs", "🌈", "Prismatic copies"),
     ("cosmic", "Cosmic clubs", "🌌", "Cosmic copies"),
     ("eclipse", "Eclipse clubs", "🌑", "Eclipse copies"),
+    ("supernova", "Supernova clubs", "🔮", "Supernova copies"),
     ("fragments", "League fragments", "🧩", "Logo fragments owned across every league"),
     ("scouting", "Scouting missions", "🔭", "Missions finished with /club scout (Normal, Gold or Interstellar, failed ones count too)"),
     ("quickmatch", "Quick match wins", "⚔️", "Quick matches won with /club quickmatch, in any mode (draws don't count)"),
@@ -9508,15 +9563,17 @@ def club_board_values(row: dict) -> dict[str, int]:
     total = board_int(row.get("total"))
     shiny, prismatic, cosmic = board_int(row.get("shiny")), board_int(row.get("prismatic")), board_int(row.get("cosmic"))
     eclipse = board_int(row.get("eclipse"))
+    supernova = board_int(row.get("supernova"))
     return {
         "total": total,
         "kinds": board_int(row.get("kinds")),
-        "normal": max(0, total - shiny - prismatic - cosmic - eclipse),
+        "normal": max(0, total - shiny - prismatic - cosmic - eclipse - supernova),
         "legacy": board_int(row.get("legacy")),
         "shiny": shiny,
         "prismatic": prismatic,
         "cosmic": cosmic,
         "eclipse": eclipse,
+        "supernova": supernova,
     }
 
 
@@ -9630,6 +9687,7 @@ async def load_club_boards() -> dict[str, list[tuple[int, int]]]:
             prismatic=Sum("prismatic_count"),
             cosmic=Sum("cosmic_count"),
             eclipse=Sum("eclipse_count"),
+            supernova=Sum("supernova_count"),
             legacy=Sum("count", filter=Q(club__is_legacy=True)),
         )
     )
@@ -9740,6 +9798,7 @@ INTERSTELLAR_TRIP = timedelta(hours=24)
 INTERSTELLAR_PRICE = 5000
 INTERSTELLAR_SUCCESS_CHANCE = 0.5
 INTERSTELLAR_ECLIPSE_SHARE = 0.25  # a successful mission brings a cosmic club, or an eclipse club this often
+INTERSTELLAR_SUPERNOVA_SHARE = 0.02  # ...or, very rarely, a supernova club (the rest is cosmic)
 SCOUT_SUCCESS_CHANCE = 0.65  # for normal and gold missions
 SCOUT_CHECK_SECONDS = 60  # how often the bot looks for scouts that have come back
 SCOUT_ANNOUNCE_TRIES = 3  # how often it tries to post a report before leaving it for /club scout
@@ -9840,10 +9899,12 @@ def scout_mission_info(mode) -> str:
     gold = mode == "gold"
     if mode == "interstellar":
         chance = int(round(INTERSTELLAR_SUCCESS_CHANCE * 100))
-        cosmic = int(round((1 - INTERSTELLAR_ECLIPSE_SHARE) * 100))
+        eclipse = int(round(INTERSTELLAR_ECLIPSE_SHARE * 100))
+        supernova = int(round(INTERSTELLAR_SUPERNOVA_SHARE * 100))
+        cosmic = 100 - eclipse - supernova
         return (
             f"Pick a league and send your scouts to the stars. They're away for **24 hours**, then I'll post the report here and ping you.\n\n"
-            f"✅ **{chance}%**: **1 club** from the league you pick, **{cosmic}%** 🌌 cosmic or **{100 - cosmic}%** 🌑 eclipse, and nothing else\n"
+            f"✅ **{chance}%**: **1 club** from the league you pick, **{cosmic}%** 🌌 cosmic, **{eclipse}%** 🌑 eclipse or **{supernova}%** 🔮 supernova, and nothing else\n"
             f"❌ **{100 - chance}%**: a 💎 **shiny club** and a **legacy club**\n\n"
             f"💸 Cost: **{INTERSTELLAR_PRICE} {settings.currency_name}**".strip() + " • Send again as soon as they're back"
         )
@@ -9873,10 +9934,10 @@ def scout_mission_info(mode) -> str:
 
 
 def scout_tier() -> str:
-    """The tier of a scouted club in a normal or gold mission: the usual odds, but never eclipse (only interstellar missions can find it)."""
+    """The tier of a scouted club in a normal or gold mission: the usual odds, but never eclipse or supernova (only interstellar missions can find them)."""
     while True:
         tier = roll_tier()
-        if tier != "eclipse":
+        if tier not in ("eclipse", "supernova"):
             return tier
 
 
@@ -9908,7 +9969,8 @@ async def roll_scout(player: Player, mission: dict, mode) -> dict:
     coins = 0
     if mode == "interstellar":
         if success:
-            tier = "eclipse" if random.random() < INTERSTELLAR_ECLIPSE_SHARE else "cosmic"
+            roll = random.random()
+            tier = "supernova" if roll < INTERSTELLAR_SUPERNOVA_SHARE else "eclipse" if roll < INTERSTELLAR_SUPERNOVA_SHARE + INTERSTELLAR_ECLIPSE_SHARE else "cosmic"
             picks += [(club_id, tier, "league") for club_id in scout_choose(league_rows or any_rows, 1)]
         else:  # a shiny pack and a legacy pack, added straight away
             pack_rows = [row async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "is_legacy")]
@@ -10447,12 +10509,12 @@ async def load_scout_rows() -> list[tuple[int, int, int, int]]:
 # /club help: every command of the package, sorted into categories
 # ---------------------------------------------------------------------------
 
-HELP_GROUPS = ("earncoins", CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash")  # command groups that belong to the package
+HELP_GROUPS = ("earncoins", CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "bank")  # command groups that belong to the package
 HELP_TOP = (GUESS_COMMAND, HARD_COMMAND, BLUR_COMMAND, PALETTE_COMMAND)  # single commands that belong to the package
-HELP_ADMIN = ("club resetprogress", "club itemgive", "club spawnchannel", "auction channel", "auction pingrole", "derbyclash grant")  # only shown to admins
+HELP_ADMIN = ("club resetprogress", "club itemgive", "club spawnchannel", "auction channel", "auction pingrole", "derbyclash grant", "bank channel")  # only shown to admins
 HELP_CATEGORIES = (
-    ("📚", "Your collection", ("club gallery", "club info", "club showcase", "club favourite", "club theme", "club frame", "club title", "club rankup", "club leaderboards", "club inventory", "club help")),
-    ("🪙", "Economy", ("earncoins daily", "earncoins weekly", "club pack-daily", "club scout", "club shop", "club bounty", "club pass")),
+    ("📚", "Your collection", ("club gallery", "club collection", "club info", "club showcase", "club favourite", "club theme", "club frame", "club title", "club rankup", "club leaderboards", "club inventory", "club help")),
+    ("🪙", "Economy", ("earncoins daily", "earncoins weekly", "club pack-daily", "club scout", "club shop", "club bounty", "club pass", "club coindrop", "bank")),
     ("🎮", "Games", (GUESS_COMMAND, HARD_COMMAND, BLUR_COMMAND, PALETTE_COMMAND, "club lottery", "club puzzle", "club puzzle-hard", "club quickmatch", "penalty", "redcard")),
     ("🔨", "Auctions", ("auction",)),
     ("📜", "Quests", ("quests",)),
@@ -10566,7 +10628,7 @@ async def ensure_bounties() -> list:
         old = timezone.now() - timedelta(days=BOUNTY_REFRESH_DAYS)
         await Bounty.objects.filter(active=True, filled=0, created__lt=old).aupdate(active=False)
         active = [b async for b in Bounty.objects.select_related("club").filter(active=True, club__enabled=True)]
-        clubs = [pk async for pk in Club.objects.filter(enabled=True, is_secret=False).values_list("id", flat=True)]
+        clubs = [pk async for pk in Club.objects.filter(enabled=True, is_secret=False, is_legacy=False).values_list("id", flat=True)]  # base clubs only
         out = []
         for kind, (count, needed, _coins, _packs) in BOUNTY_PLAN.items():
             mine = [b for b in active if b.kind == kind][:count]
@@ -10879,7 +10941,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                 marks += f"{FEATURED_MARK} "
             if club.id not in album.owned_ids:
                 return f"{marks}{MISSING_MARK} {club.name}"
-            marks += tier_marks(*album.tiers.get(club.id, (0, 0, 0, 0)))
+            marks += tier_marks(*album.tiers.get(club.id, (0, 0, 0, 0, 0)))
             copies = album.counts.get(club.id, 0)
             suffix = f" x{copies}" if copies > 1 else ""
             return f"{marks}{OWNED_MARK} {club.name}{suffix}"
@@ -10893,7 +10955,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             if mode == "duplicates":
                 return album.counts.get(club.id, 0) >= 2
             if mode == "special":
-                return sum(album.tiers.get(club.id, (0, 0, 0, 0))) > 0
+                return sum(album.tiers.get(club.id, (0, 0, 0, 0, 0))) > 0
             return True
 
         text_groups = []
@@ -11099,7 +11161,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                 rows = rows.filter(shiny_count__gte=PRISMATIC_COST + in_auctions)
             else:
                 rows = rows.filter(
-                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + RANKUP_COST + in_auctions
+                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count") + RANKUP_COST + in_auctions
                 )
             owned = await rows.select_related("club").afirst()
         if owned is None:
@@ -11119,7 +11181,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                 "copies and gives you a prismatic 🌈 version."
             )
         else:
-            normal = owned.count - owned.shiny_count - owned.prismatic_count - owned.cosmic_count - owned.eclipse_count
+            normal = owned.count - owned.shiny_count - owned.prismatic_count - owned.cosmic_count - owned.eclipse_count - owned.supernova_count
             text = (
                 f"Rank up **{owned.club.name}**? This uses {RANKUP_COST} of your {normal} normal copies "
                 "and gives you a shiny 💎 version."
@@ -11132,7 +11194,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         if player is None:
             return []
         owned = ClubOwnership.objects.filter(player=player, club__enabled=True).filter(
-            Q(count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + RANKUP_COST)
+            Q(count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count") + RANKUP_COST)
             | Q(shiny_count__gte=PRISMATIC_COST)
         )
         if current:
@@ -11148,7 +11210,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                         app_commands.Choice(name=f"All clubs -> {emoji} {target} ({ranks} rank-up{'s' if ranks != 1 else ''}, {len(plan)} clubs)"[:100], value=f"all:{target}")
                     )
         for row in rows:
-            normal = row.count - row.shiny_count - row.prismatic_count - row.cosmic_count - row.eclipse_count
+            normal = row.count - row.shiny_count - row.prismatic_count - row.cosmic_count - row.eclipse_count - row.supernova_count
             if normal >= RANKUP_COST:
                 choices.append(
                     app_commands.Choice(
@@ -11228,18 +11290,19 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         prismatic = row.prismatic_count if row else 0
         cosmic = row.cosmic_count if row else 0
         eclipse = row.eclipse_count if row else 0
-        normal = max(0, count - shiny - prismatic - cosmic - eclipse)
+        supernova = row.supernova_count if row else 0
+        normal = max(0, count - shiny - prismatic - cosmic - eclipse - supernova)
 
         # A tier is only ticked if you hold a copy of that exact tier right now.
-        copies = {"normal": normal, "shiny": shiny, "prismatic": prismatic, "cosmic": cosmic, "eclipse": eclipse}
+        copies = {"normal": normal, "shiny": shiny, "prismatic": prismatic, "cosmic": cosmic, "eclipse": eclipse, "supernova": supernova}
         have = {tier: amount > 0 for tier, amount in copies.items()}
-        icons = {"normal": "⚪", "shiny": "💎", "prismatic": "🌈", "cosmic": "🌌", "eclipse": "🌑"}
+        icons = {"normal": "⚪", "shiny": "💎", "prismatic": "🌈", "cosmic": "🌌", "eclipse": "🌑", "supernova": "🔮"}
         checklist = " ".join(
             f"{icons[tier]}{'✅' if have[tier] else '❌'}" + (f" (x{copies[tier]})" if copies[tier] >= 2 else "")  # the number of copies, from 2 up
-            for tier in ("normal", "shiny", "prismatic", "cosmic", "eclipse")
+            for tier in ("normal", "shiny", "prismatic", "cosmic", "eclipse", "supernova")
         )
 
-        top = best_tier(shiny, prismatic, cosmic, eclipse)
+        top = best_tier(shiny, prismatic, cosmic, eclipse, supernova)
         found = await ClubOwnership.objects.filter(club=target).acount()
         collectors = await ClubOwnership.objects.values("player_id").distinct().acount()
         percent = round(found / collectors * 100, 1) if collectors else 0
@@ -11400,7 +11463,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
     @app_commands.command(name="puzzle")
     async def puzzle(self, interaction: discord.Interaction):
-        """Solve a logo puzzle to win the club. A new one every 30 minutes."""
+        """Solve a logo puzzle to win the club. A new one every 15 minutes."""
         now = timezone.now()
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         existing = read_puzzle_state(player.extra_data)
@@ -11466,7 +11529,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
     @app_commands.command(name="puzzle-hard")
     async def hardpuzzle(self, interaction: discord.Interaction):
-        """A harder puzzle: 2 blurry squares, one guess, part of the name is enough. New one every hour."""
+        """A harder puzzle: 2 blurry squares, one guess, part of the name is enough. New one every 30 minutes."""
         now = timezone.now()
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         existing = read_puzzle_state(player.extra_data, HARDPUZZLE_KEY)
@@ -11532,7 +11595,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
     @app_commands.command(name="scout")
     async def scout(self, interaction: discord.Interaction):
-        """Send scouts to a league. Pick Normal (free), Gold or Interstellar (cosmic or eclipse clubs)."""
+        """Send scouts to a league: Normal (free), Gold or Interstellar (cosmic to supernova clubs)."""
         await scout_command(interaction)
 
     @app_commands.command(name="quickmatch")
@@ -11543,7 +11606,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
     @app_commands.command(name="leaderboards")
     async def leaderboard(self, interaction: discord.Interaction):
-        """See who has the most clubs: total, different, normal, legacy, shiny, prismatic, cosmic and eclipse."""
+        """See who has the most clubs: total, different, normal, legacy, shiny and every special version."""
         await interaction.response.defer()
         boards = await load_club_boards()
         view = ClubBoardView(interaction.user.id, boards)
@@ -11741,7 +11804,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             return
 
         found = {
-            row.club_id: (row.club, best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count))
+            row.club_id: (row.club, best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count))
             async for row in ClubOwnership.objects.filter(
                 player=player, club_id__in=ids, club__enabled=True
             ).select_related("club")
@@ -12792,7 +12855,7 @@ class ClubGame(commands.Cog):
             "Each club has its own buttons. A wrong guess only locks you out of that club."
         )
         embed = discord.Embed(title="Twin round! Guess the clubs" if count == 2 else "Triple round! Guess the clubs")
-        order = ["normal", "shiny", "prismatic", "cosmic", "eclipse"]
+        order = ["normal", "shiny", "prismatic", "cosmic", "eclipse", "supernova"]
         top = max(tiers, key=order.index)
         if top != "normal":
             embed.color = TIER_COLOR[top]
@@ -12817,7 +12880,7 @@ class ClubGame(commands.Cog):
 # ===================================================================== Auctions (/auction)
 AUCTION_GROUP = "auction"
 AUCTION_MIN_PRICE = 100  # lowest starting bid (and lowest target)
-AUCTION_MAX_BID = 50000  # no bid can go higher; a bid this high wins at once
+AUCTION_MAX_BID = 100000  # no bid can go higher; a bid this high wins at once
 AUCTION_LIST_COST = 100  # coins it costs to put a club up (not refunded)
 AUCTION_MAX_ACTIVE = 3  # running auctions one player may have
 AUCTION_MAX_DAYS = 30  # a player auction ends by itself after this (the seller can end it sooner)
@@ -12836,7 +12899,7 @@ BOT_AUCTION_WEEKDAY = {0: "Monday", 1: "Tuesday", 2: "Wednesday", 3: "Thursday",
 AUCTION_CHECK_SECONDS = 60  # how often finished auctions are settled and the weekly auction is started
 AUCTION_PER_PAGE = 5  # auctions per page of /auction market
 AUCTION_LOCK = asyncio.Lock()  # one auction change at a time (bids, endings), so coins and clubs never get mixed up
-AUCTION_TIERS = ("normal", "shiny", "prismatic", "cosmic", "eclipse")
+AUCTION_TIERS = ("normal", "shiny", "prismatic", "cosmic", "eclipse", "supernova")
 KEPT_FRAMES_KEY = "kept_frames"  # inside the player's progress numbers: frames earned by owning clubs, kept forever
 
 
@@ -12845,7 +12908,7 @@ def money_name() -> str:
 
 
 def normal_copies(row) -> int:
-    return row.count - row.shiny_count - row.prismatic_count - row.cosmic_count - row.eclipse_count
+    return row.count - row.shiny_count - row.prismatic_count - row.cosmic_count - row.eclipse_count - row.supernova_count
 
 
 def copies_of(row, tier: str) -> int:
@@ -12910,7 +12973,7 @@ async def take_copy(player: Player, club_id: int, tier: str) -> bool:
     rows = ClubOwnership.objects.filter(player=player, club_id=club_id)
     if tier == "normal":
         changed = await rows.filter(
-            count__gt=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count")
+            count__gt=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count")
         ).aupdate(count=F("count") - 1)
     else:
         field = TIER_FIELD[tier]
@@ -15024,6 +15087,10 @@ async def setup(bot):
         await load_sibling("spawn").setup(bot)
     except Exception:
         log.exception("Could not add the natural club spawns")
+    try:
+        await load_sibling("bank").setup(bot)
+    except Exception:
+        log.exception("Could not add the bank commands")
 
 
 async def teardown(bot):
