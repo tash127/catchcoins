@@ -21,7 +21,7 @@ from settings.models import settings
 CORE = globals()["CORE"]  # put in by the main file before this file runs
 log = logging.getLogger("catchcoins")
 
-STATE_KEY = "catchcoins_coindrop"  # {"last": epoch seconds of the last drop, "pack_day": UK day of the last jackpot pack, "bet": last bet}
+STATE_KEY = "catchcoins_coindrop"  # {"last": epoch seconds of the last drop, "bet": last bet}
 MIN_BET = 500
 MAX_BET = 50000
 CONFIRM_OVER = 2000  # bets above this ask "are you sure?"
@@ -67,13 +67,12 @@ def fmt_mult(mult: float) -> str:
 
 def get_state(extra_data) -> dict:
     raw = (extra_data or {}).get(STATE_KEY)
-    state = {"last": 0.0, "pack_day": "", "bet": MIN_BET}
+    state = {"last": 0.0, "bet": MIN_BET}
     if isinstance(raw, dict):
         try:
             state["last"] = float(raw.get("last", 0) or 0)
         except (TypeError, ValueError):
             pass
-        state["pack_day"] = str(raw.get("pack_day", "") or "")
         try:
             state["bet"] = min(MAX_BET, max(MIN_BET, int(raw.get("bet", MIN_BET) or MIN_BET)))
         except (TypeError, ValueError):
@@ -93,7 +92,7 @@ def cooldown_left(state: dict, now: float | None = None) -> int:
 
 def store_state(player: Player, state: dict):
     data = dict(player.extra_data or {})
-    data[STATE_KEY] = {"last": state["last"], "pack_day": state["pack_day"], "bet": state["bet"]}
+    data[STATE_KEY] = {"last": state["last"], "bet": state["bet"]}
     player.extra_data = data
 
 
@@ -207,7 +206,7 @@ def banner_for(theme, bet, win, mult, jackpot, pack):
     name = settings.currency_name
     if jackpot:
         line1 = f"JACKPOT!  {win:,} {name} ({fmt_mult(mult)})"
-        line2 = f"+ a Prismatic Pack     {bet:,} -> {win:,}" if pack else f"daily Prismatic Pack already won     {bet:,} -> {win:,}"
+        line2 = f"+ a Prismatic Pack     {bet:,} -> {win:,}"
         return (line1, line2, (255, 235, 140) if dark else (150, 90, 0))
     if win >= bet:
         color = GOOD_DARK if dark else GOOD_LIGHT
@@ -289,7 +288,6 @@ def menu_embed(player: Player, state: dict, theme=None) -> discord.Embed:
         "",
         f"Slots: {odds_text()}",
         f"About 1 in {JACKPOT_ODDS} drops is a 🌈 **Jackpot Drop**: bigger multipliers (up to **x5**) and a **Prismatic Pack**.",
-        "A Prismatic Pack from a jackpot can be won once a day.",
         "",
         f"Bet: **{state['bet']:,}** {name} (from {MIN_BET:,} to {MAX_BET:,})",
         f"💰 Balance: **{player.money:,}** {name}",
@@ -317,8 +315,7 @@ async def run_drop(user_id: int, bet: int, rng: random.Random | None = None):
         drop = roll_drop(rng)
         mult = multiplier(drop["jackpot"], drop["slot"])
         win = payout(bet, mult)
-        today = CORE.uk_today()
-        pack = bool(drop["jackpot"] and state["pack_day"] != today)
+        pack = bool(drop["jackpot"])  # every jackpot drop gives a Prismatic Pack
         net = win - bet
         if net > 0:
             await player.add_money(net)
@@ -326,8 +323,6 @@ async def run_drop(user_id: int, bet: int, rng: random.Random | None = None):
             await player.remove_money(-net)
         state["last"] = time.time()
         state["bet"] = bet
-        if pack:
-            state["pack_day"] = today
         store_state(player, state)
         if pack:
             data = dict(player.extra_data or {})
@@ -351,10 +346,7 @@ def result_embed(result: dict, theme: dict) -> discord.Embed:
         color = discord.Color.from_rgb(*theme["accent"])
     lines = [f"Slot **{fmt_mult(result['mult'])}**: **{win:,}** {name} for a **{bet:,}** bet (**{win - bet:+,}**)."]
     if result["jackpot"]:
-        if result["pack"]:
-            lines.append("🎁 **+1 Prismatic Pack!** Open it from /club inventory.")
-        else:
-            lines.append("You already won a Prismatic Pack from a jackpot today, so this one pays the multiplier only.")
+        lines.append("🎁 **+1 Prismatic Pack!** Open it from /club inventory.")
     lines.append(f"💰 Balance: **{player.money:,}** {name}")
     lines.append(f"⏳ Next drop <t:{int(cooldown_end(state))}:R>")
     embed = discord.Embed(title=title, description="\n".join(lines), color=color)
@@ -403,21 +395,19 @@ class ConfirmView(discord.ui.View):
 
 
 class DropView(discord.ui.View):
-    """The menu (and the buttons under a finished drop). Both buttons are greyed out while the drop is cooling down."""
+    """The menu buttons. The drop button is greyed out while the drop is cooling down. A finished drop shows no buttons at all."""
 
-    def __init__(self, user_id: int, money: int, state: dict, finished: bool = False):
+    def __init__(self, user_id: int, money: int, state: dict):
         super().__init__(timeout=300)
         self.user_id = user_id
         self.money = money
         self.state = state
-        self.finished = finished
         self.sync()
 
     def sync(self):
         waiting = cooldown_left(self.state) > 0
-        self.drop_button.label = ("Drop again" if self.finished else "Drop") + f" ({self.state['bet']:,})"
+        self.drop_button.label = f"Drop ({self.state['bet']:,})"
         self.drop_button.disabled = waiting or self.money < self.state["bet"]
-        self.bet_button.disabled = waiting and self.finished
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
@@ -429,7 +419,6 @@ class DropView(discord.ui.View):
         player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
         self.state = get_state(player.extra_data)
         self.money = player.money
-        self.finished = False
         view = DropView(self.user_id, self.money, self.state)
         await interaction.response.edit_message(content=None, embed=menu_embed(player, self.state), view=view)
 
@@ -477,12 +466,12 @@ async def drop_now(interaction: discord.Interaction, user_id: int, bet: int):
         log.exception("Could not draw the coin drop")
         file = None
     embed = result_embed(result, theme)
-    view = DropView(user_id, player.money, result["state"], finished=True)
+    # No buttons under a finished drop: the next one is an hour away.
     if file is not None:
-        await interaction.edit_original_response(content=None, embed=embed, attachments=[file], view=view)
+        await interaction.edit_original_response(content=None, embed=embed, attachments=[file], view=None)
     else:
         embed.set_image(url=None)
-        await interaction.edit_original_response(content=None, embed=embed, view=view)
+        await interaction.edit_original_response(content=None, embed=embed, view=None)
 
 
 async def start(interaction: discord.Interaction):
