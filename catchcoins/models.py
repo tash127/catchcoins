@@ -129,6 +129,9 @@ class ClubOwnership(models.Model):
     eclipse_count = models.PositiveIntegerField(
         default=0, help_text="How many of this club's copies are the eclipse variant."
     )
+    supernova_count = models.PositiveIntegerField(
+        default=0, help_text="How many of this club's copies are the supernova variant."
+    )
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["player", "club"], name="catchcoins_unique_player_club")]
@@ -264,6 +267,7 @@ PASS_VARIANTS = [
     ("prismatic", "Prismatic"),
     ("cosmic", "Cosmic"),
     ("eclipse", "Eclipse"),
+    ("supernova", "Supernova"),
 ]
 PASS_ITEMS = [
     ("club_pack", "Club Pack"),
@@ -293,6 +297,7 @@ PASS_FRAMES = [
     ("prismatic", "Prismatic"),
     ("cosmic", "Cosmic"),
     ("eclipse", "Eclipse"),
+    ("supernova", "Supernova"),
     ("questmaster", "Quest Master"),
     ("hotstreak", "Hot streak"),
     ("pitch", "Pitch"),
@@ -330,7 +335,7 @@ class ClubPass(models.Model):
         default=100,
         validators=[MinValueValidator(1)],
         help_text="XP needed for each tier. Every club a player receives gives 1 XP "
-        "(legacy or shiny 2, prismatic or cosmic 3, eclipse 4).",
+        "(legacy or shiny 2, prismatic or cosmic 3, eclipse 4, supernova 5).",
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -495,6 +500,30 @@ class AuctionSettings(models.Model):
         return "Auction settings"
 
 
+class BankSettings(models.Model):
+    """The settings of /bank. There is only one row."""
+
+    channel_id = models.BigIntegerField(
+        null=True,
+        blank=True,
+        help_text="The channel where the bank posts today's interest rate at midnight (UK time). Set it in Discord with /bank channel "
+        "(or type the channel's ID here). Leave blank to post nothing.",
+    )
+    last_post_date = models.CharField(
+        max_length=10,
+        blank=True,
+        default="",
+        help_text="The UK date of the last rate message (filled in by the bot, so a restart never posts it twice).",
+    )
+
+    def __str__(self):
+        return "Bank settings"
+
+    class Meta:
+        verbose_name = "bank settings"
+        verbose_name_plural = "bank settings"
+
+
 class SpawnSettings(models.Model):
     """The settings of the natural club spawns (/club spawnchannel). There is only one row."""
 
@@ -547,7 +576,7 @@ class Auction(models.Model):
     tier = models.CharField(
         max_length=10,
         default="normal",
-        help_text="Which copy of the club is for sale: normal, shiny, prismatic, cosmic or eclipse.",
+        help_text="Which copy of the club is for sale: normal, shiny, prismatic, cosmic, eclipse or supernova.",
     )
     start_price = models.PositiveIntegerField(default=100, help_text="The lowest first bid, in coins.")
     target_price = models.PositiveIntegerField(
