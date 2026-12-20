@@ -86,8 +86,8 @@ DEFAULT_REWARDS = {  # used when the admin panel has no rows (coins, [(item, amo
 }
 
 COOLDOWN_MODES = ("easy", "medium", "hard", "extreme", "friend", "roulette", "roulette_friend", "odyssey")  # each one has its own cooldown (roulette and odyssey set their own length)
-TIER_ORDER = ("normal", "shiny", "prismatic", "cosmic", "eclipse")
-TIER_TEXT = {"normal": "⚪ Normal", "shiny": "💎 Shiny", "prismatic": "🌈 Prismatic", "cosmic": "🌌 Cosmic", "eclipse": "🌑 Eclipse"}
+TIER_ORDER = ("normal", "shiny", "prismatic", "cosmic", "eclipse", "supernova")
+TIER_TEXT = {"normal": "⚪ Normal", "shiny": "💎 Shiny", "prismatic": "🌈 Prismatic", "cosmic": "🌌 Cosmic", "eclipse": "🌑 Eclipse", "supernova": "🔮 Supernova"}
 
 MATCHES: dict = {}  # user id -> the Match they are in (one match per player)
 PENDING: set = set()  # users who are setting up a match (difficulty, challenge) so they can't start two
@@ -565,13 +565,14 @@ def hp_for(club, tier: str) -> int:
 
 def owned_tiers(row) -> list:
     """The versions of a club the player holds a copy of, normal first."""
-    others = row.shiny_count + row.prismatic_count + row.cosmic_count + row.eclipse_count
+    others = row.shiny_count + row.prismatic_count + row.cosmic_count + row.eclipse_count + row.supernova_count
     have = {
         "normal": row.count - others > 0,
         "shiny": row.shiny_count > 0,
         "prismatic": row.prismatic_count > 0,
         "cosmic": row.cosmic_count > 0,
         "eclipse": row.eclipse_count > 0,
+        "supernova": row.supernova_count > 0,
     }
     return [tier for tier in TIER_ORDER if have[tier]]
 
@@ -581,7 +582,7 @@ def pick_tier(derby: dict, club_id: int, row) -> str:
     chosen = derby["versions"].get(str(club_id))
     if chosen and chosen in owned_tiers(row):
         return chosen
-    return CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count)
+    return CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count)
 
 
 def choose_clubs(pool: list, count: int, used: list, rng) -> list:
@@ -1253,7 +1254,7 @@ class Match:
                 view = ComboView(self, side, slot)
                 await interaction.response.send_message(embed=view.make_embed(), view=view, ephemeral=True)
                 return
-            if b.pair_seconds(side, slot):  # Irish Goodbye: the club that just came in may add a second attack
+            if b.pair_seconds(side, slot):  # Super Sub: the club that just came in may add a second attack
                 view = PairView(self, side, slot)
                 await interaction.response.send_message(embed=view.make_embed(), view=view, ephemeral=True)
                 return
@@ -1293,7 +1294,7 @@ class Match:
             await self.advance()
 
     async def on_pair(self, interaction: discord.Interaction, slot: int, second: int | None):
-        """Irish Goodbye's club on its first turn: the attack it was given plus a second one (None: just the one)."""
+        """Super Sub's club on its first turn: the attack it was given plus a second one (None: just the one)."""
         async with self.lock:
             b = self.battle
             side = self.side_of(interaction.user.id)
@@ -1514,7 +1515,7 @@ class ComboView(discord.ui.View):
 
 
 class PairView(discord.ui.View):
-    """Irish Goodbye: the club that just came in may use a second attack together with the one it picked (any attack that can be used alone, an ultimate too)."""
+    """Super Sub: the club that just came in may use a second attack together with the one it picked (any attack that can be used alone, an ultimate too)."""
 
     def __init__(self, match: Match, side: int, slot: int):
         super().__init__(timeout=60)
@@ -1534,7 +1535,7 @@ class PairView(discord.ui.View):
     def make_embed(self) -> discord.Embed:
         club = self.match.battle.active_club(self.side)
         text = f"🍀 **{club.name}** just came in: no cooldowns this turn, and it can use 2 attacks together.\nFirst: **{A.ATTACKS[club.attacks[self.slot]].name}**. Pick a second attack, or use just this one."
-        return discord.Embed(title="Irish Goodbye", description=text, color=CORE.GOLD)
+        return discord.Embed(title="Super Sub", description=text, color=CORE.GOLD)
 
     async def second_picked(self, interaction: discord.Interaction):
         self.stop()
@@ -1715,7 +1716,7 @@ async def start_match(interaction: discord.Interaction, match: Match):
 
 
 def tier_label(tier: str) -> str:
-    return {"normal": "", "shiny": " 💎", "prismatic": " 🌈", "cosmic": " 🌌", "eclipse": " 🌑"}.get(tier, "")
+    return {"normal": "", "shiny": " 💎", "prismatic": " 🌈", "cosmic": " 🌌", "eclipse": " 🌑", "supernova": " 🔮"}.get(tier, "")
 
 
 def squad_lines(derby: dict, owned: dict, coach: Coach) -> list:
@@ -1859,7 +1860,7 @@ class AttacksView(discord.ui.View):
         self.copy_button = discord.ui.Button(label="Copy attacks", emoji="📋", style=discord.ButtonStyle.secondary, row=0)
         self.copy_button.callback = self.copy_pressed
         self.add_item(self.copy_button)
-        self.more_button = discord.ui.Button(label="Charms", emoji="🔮", style=discord.ButtonStyle.secondary, row=0)
+        self.more_button = discord.ui.Button(label="Charms", emoji="🌿", style=discord.ButtonStyle.secondary, row=0)
         self.more_button.callback = self.more_pressed
         self.add_item(self.more_button)
         self.slot_selects = []
@@ -2682,7 +2683,7 @@ async def owned_club_choices(interaction: discord.Interaction, current: str):
     for row, tier, multi in matching[:25]:
         legacy = " (legacy)" if row.club.is_legacy else ""
         if multi:  # one entry for every version you hold, so you choose which one plays
-            best = CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count)
+            best = CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count)
             label = f"{row.club.name} - {TIER_TEXT[tier]}" + (" (best)" if tier == best else "") + legacy
             out.append(app_commands.Choice(name=label[:100], value=f"{row.club_id}:{tier}"))
         else:
@@ -2725,7 +2726,7 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
                 d["loadouts"].setdefault(str(cid), list(A.DEFAULT_LOADOUT))
                 if tier is not None:  # the best version you hold is "automatic", so a better one later is used on its own
                     row = owned[cid]
-                    if tier == CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count):
+                    if tier == CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count):
                         d["versions"].pop(str(cid), None)
                     else:
                         d["versions"][str(cid)] = tier
