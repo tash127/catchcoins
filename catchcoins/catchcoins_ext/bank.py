@@ -340,29 +340,34 @@ class BankGroup(commands.GroupCog, name=BANK_GROUP):
 
     async def _send(self, interaction: discord.Interaction, result: dict, kind: str):
         if result.get("error"):
+            # the command was deferred in public, so drop that placeholder and show the error only to the player
+            try:
+                await interaction.delete_original_response()
+            except discord.HTTPException:
+                pass
             await interaction.followup.send(result["error"], ephemeral=True)
             return
         embed = balance_embed(result) if kind == "balance" else action_embed(result, kind)
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await interaction.followup.send(embed=embed)
 
     @app_commands.command(name="deposit")
     @app_commands.describe(amount="How many coins to put in (a number like 2500 or 5k, or all). The bank holds up to 50,000")
     async def deposit(self, interaction: discord.Interaction, amount: str):
         """Put coins in the bank to earn daily interest. Locked for 24 hours after each deposit."""
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer()
         await self._send(interaction, await do_deposit(interaction.user.id, amount), "deposit")
 
     @app_commands.command(name="balance")
     async def balance(self, interaction: discord.Interaction):
         """See your wallet, your bank deposit, today's interest rate and when you can withdraw."""
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer()
         await self._send(interaction, await do_balance(interaction.user.id), "balance")
 
     @app_commands.command(name="withdraw")
     @app_commands.describe(amount="How many coins to take out (a number like 2500 or 5k, or all)")
     async def withdraw(self, interaction: discord.Interaction, amount: str):
         """Take coins out of the bank (once the 24-hour lock after your latest deposit is over)."""
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer()
         await self._send(interaction, await do_withdraw(interaction.user.id, amount), "withdraw")
 
     @app_commands.command(name="channel")
