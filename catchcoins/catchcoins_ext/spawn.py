@@ -98,7 +98,7 @@ class SpawnCog(commands.Cog):
         self.talked = True
 
     async def set_channel(self, channel_id: int | None) -> None:
-        """/club spawnchannel: one channel, or None to turn spawns off. The first spawn comes 30 minutes later."""
+        """/adminclub spawnchannel: one channel, or None to turn spawns off. The first spawn comes 30 minutes later."""
         row = await load_spawn_settings()
         row.channel_id = channel_id
         row.next_due = timezone.now() + timedelta(minutes=SPAWN_MINUTES) if channel_id else None
