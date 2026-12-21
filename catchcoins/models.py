@@ -273,6 +273,7 @@ PASS_ITEMS = [
     ("club_pack", "Club Pack"),
     ("legacy_pack", "Legacy Pack"),
     ("shiny_pack", "Shiny Pack"),
+    ("prismatic_pack", "Prismatic Pack"),
     ("quest_reroll", "Quest Reroll"),
     ("streak_revive", "Streak Revive Token"),
     ("spotlight_token", "Spotlight Club Token"),
