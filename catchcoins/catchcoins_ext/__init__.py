@@ -459,11 +459,9 @@ HARDPUZZLE_GENERIC = {  # words that never count as a guess on their own (they a
 LOTTERY_KEY = "catchcoins_lottery"  # saved per player: {"day": UK date, "plain": plays today, "gold": gold plays today, "free": free plays today}
 LOTTERY_PRICE = 100  # coins for one play of the normal lottery (a Lottery Ticket pays for a play too)
 LOTTERY_BOXES = 3  # boxes in the normal lottery: 1 club, the rest empty
-LOTTERY_DAILY = 10  # normal lottery plays a day (coins and tickets together)
-LOTTERY_FREE_DAILY = 1  # free normal plays a day for everyone (they don't count towards LOTTERY_DAILY)
+LOTTERY_FREE_DAILY = 1  # free normal plays a day for everyone (paid and ticket plays have no daily limit)
 GOLD_TICKET_PRICE = 350  # price of a Gold Lottery Ticket in /club shop
 GOLD_BOXES = 5  # boxes in the gold lottery: every box has a club and one of them is always shiny (or better)
-GOLD_DAILY = 5  # gold lottery plays a day
 
 QUESTS_KEY = "catchcoins_quests"
 QUEST_REWARDS = {"easy": 100, "medium": 250, "hard": 500}  # coins per finished quest
@@ -509,13 +507,13 @@ SHOP_ITEMS = {
         "name": "Lottery Ticket",
         "emoji": "🎫",
         "price": LOTTERY_PRICE,
-        "info": f"1 play in /club lottery: {LOTTERY_BOXES} boxes, 1 club (max {LOTTERY_DAILY} plays a day)",
+        "info": f"1 play in /club lottery: {LOTTERY_BOXES} boxes, 1 club",
     },
     "gold_ticket": {
         "name": "Gold Lottery Ticket",
         "emoji": "🥇",
         "price": GOLD_TICKET_PRICE,
-        "info": f"1 gold play in /club lottery: {GOLD_BOXES} boxes, all clubs, one always shiny (max {GOLD_DAILY} a day)",
+        "info": f"1 gold play in /club lottery: {GOLD_BOXES} boxes, all clubs, one always shiny",
     },
     "quest_reroll": {
         "name": "Quest Reroll",
@@ -4584,7 +4582,7 @@ def draw_reward_icon(canvas, box, tier, theme):
         text = f"#{tier.fragment_piece}"
     elif kind == "item":
         colour = {
-            "club_pack": (70, 120, 220), "legacy_pack": (214, 160, 40), "shiny_pack": (90, 190, 240),
+            "club_pack": (70, 120, 220), "legacy_pack": (214, 160, 40), "shiny_pack": (90, 190, 240), "prismatic_pack": (170, 90, 220),
             "quest_reroll": (60, 170, 110), "streak_revive": (230, 100, 30), "penalty_pass": (200, 50, 70), "spotlight_token": (226, 150, 30),
             "lottery_ticket": (60, 150, 200), "gold_ticket": (214, 160, 30), "attack_chest": (150, 70, 200), "shard_box": (40, 170, 180),
         }.get(tier.item, theme["accent"])
@@ -4594,7 +4592,7 @@ def draw_reward_icon(canvas, box, tier, theme):
         mx, my = cx, top + h / 2
         if tier.item in ("club_pack", "legacy_pack", "spotlight_token", "lottery_ticket", "gold_ticket", "attack_chest"):
             draw_star(pen, mx, my, w * 0.3, (255, 240, 170))
-        elif tier.item in ("shiny_pack", "shard_box"):
+        elif tier.item in ("shiny_pack", "prismatic_pack", "shard_box"):
             draw_diamond(pen, mx, my, w * 0.3, (235, 250, 255))
         elif tier.item == "streak_revive":
             draw_flame(pen, mx, my, w * 0.3, (255, 230, 120))
@@ -8799,12 +8797,6 @@ def lottery_day(extra_data) -> dict:
     return state
 
 
-def lottery_left(extra_data) -> tuple[int, int]:
-    """(normal plays left today, gold plays left today)."""
-    state = lottery_day(extra_data)
-    return max(0, LOTTERY_DAILY - state["plain"]), max(0, GOLD_DAILY - state["gold"])
-
-
 def lottery_free_left(extra_data) -> int:
     """Free daily plays left today (they never count towards the normal limit)."""
     return max(0, LOTTERY_FREE_DAILY - lottery_day(extra_data)["free"])
@@ -8855,7 +8847,6 @@ class LotteryMenuView(discord.ui.View):
         self.message = None
         self.money = money
         self.inventory = get_inventory(extra_data)
-        self.plain_left, self.gold_left = lottery_left(extra_data)
         self.free_left = lottery_free_left(extra_data)
         self.sync()
 
@@ -8865,24 +8856,23 @@ class LotteryMenuView(discord.ui.View):
         self.free_button.disabled = self.free_left <= 0
         golds = self.inventory.get("gold_ticket", 0)
         self.coin_button.label = f"Play ({LOTTERY_PRICE} {settings.currency_name})"[:80]
-        self.coin_button.disabled = self.plain_left <= 0 or self.money < LOTTERY_PRICE
+        self.coin_button.disabled = self.money < LOTTERY_PRICE
         self.ticket_button.label = f"Use a ticket ({tickets})"
-        self.ticket_button.disabled = tickets <= 0 or self.plain_left <= 0
+        self.ticket_button.disabled = tickets <= 0
         self.gold_button.label = f"Use a gold ticket ({golds})"
-        self.gold_button.disabled = golds <= 0 or self.gold_left <= 0
+        self.gold_button.disabled = golds <= 0
 
     def make_embed(self) -> discord.Embed:
         reset = int(lottery_reset().timestamp())
         lines = [
             f"Pick one of **{LOTTERY_BOXES}** boxes. One has a random club, the others are empty.",
             f"Costs **{LOTTERY_PRICE} {settings.currency_name}**, or use a 🎫 Lottery Ticket.",
-            f"🎁 Everyone gets **{LOTTERY_FREE_DAILY} free play** a day. It doesn't count towards the daily limit.",
+            f"🎁 Everyone gets **{LOTTERY_FREE_DAILY} free play** a day. Paid and ticket plays have no limit.",
             "",
             f"🥇 **Gold lottery:** use a Gold Lottery Ticket. **{GOLD_BOXES}** boxes, every box has a club "
             "and one of them is always shiny or better!",
             "",
-            f"Plays left today: **{self.plain_left}/{LOTTERY_DAILY}** normal • **{self.gold_left}/{GOLD_DAILY}** gold "
-            f"• 🎁 free play: **{'ready' if self.free_left > 0 else 'used'}** (back <t:{reset}:R>)",
+            f"🎁 Free play: **{'ready' if self.free_left > 0 else f'used (back <t:{reset}:R>)'}**",
             f"💰 Balance: **{self.money} {settings.currency_name}**",
         ]
         inventory = inventory_line({INVENTORY_KEY: self.inventory})
@@ -9009,14 +8999,9 @@ class LotteryBoxView(discord.ui.View):
             extra = dict(player.extra_data or {})
             state = lottery_day(extra)
             inventory = get_inventory(extra)
-            plain_left, gold_left = lottery_left(extra)
             key = "gold_ticket" if self.mode == "gold" else "lottery_ticket"
-            if self.gold and gold_left <= 0:
-                error = f"You've used all {GOLD_DAILY} gold plays today. They're back <t:{int(lottery_reset().timestamp())}:R>."
-            elif self.mode == "free" and lottery_free_left(extra) <= 0:
+            if self.mode == "free" and lottery_free_left(extra) <= 0:
                 error = f"You've already used your free play today. It's back <t:{int(lottery_reset().timestamp())}:R>."
-            elif self.mode != "free" and not self.gold and plain_left <= 0:
-                error = f"You've used all {LOTTERY_DAILY} plays today. They're back <t:{int(lottery_reset().timestamp())}:R>."
             elif self.mode in ("ticket", "gold") and not inventory.get(key):
                 error = "You don't have one of those tickets."
             elif self.mode == "coins" and player.money < LOTTERY_PRICE:
@@ -9132,13 +9117,12 @@ class LotteryAgainView(discord.ui.View):
         self.mode = mode
         self.message = None
         inventory = get_inventory(extra_data)
-        plain_left, gold_left = lottery_left(extra_data)
         if mode == "coins":
-            label, ok = f"Play again ({LOTTERY_PRICE} {settings.currency_name})", plain_left > 0 and money >= LOTTERY_PRICE
+            label, ok = f"Play again ({LOTTERY_PRICE} {settings.currency_name})", money >= LOTTERY_PRICE
         elif mode == "ticket":
-            label, ok = f"Play again ({inventory.get('lottery_ticket', 0)} 🎫 left)", plain_left > 0 and inventory.get("lottery_ticket", 0) > 0
+            label, ok = f"Play again ({inventory.get('lottery_ticket', 0)} 🎫 left)", inventory.get("lottery_ticket", 0) > 0
         elif mode == "gold":
-            label, ok = f"Play again ({inventory.get('gold_ticket', 0)} 🥇 left)", gold_left > 0 and inventory.get("gold_ticket", 0) > 0
+            label, ok = f"Play again ({inventory.get('gold_ticket', 0)} 🥇 left)", inventory.get("gold_ticket", 0) > 0
         else:  # the free daily play can only be used once
             label, ok = "", False
         if mode != "free":
@@ -9408,9 +9392,7 @@ def inventory_items_embed(extra_data, money: int) -> discord.Embed:
             note = INVENTORY_NOTES.get(key)
             lines.append(f"{item['emoji']} **{item['name']}** x{count}" + (f" ({note})" if note else ""))
     text = "\n".join(lines) if lines else "Nothing stored yet. Packs, tickets and tokens you buy or win show up here."
-    plain_left, gold_left = lottery_left(extra_data)
-    text += f"\n\n🎰 Lottery plays left today: **{plain_left}/{LOTTERY_DAILY}** normal • **{gold_left}/{GOLD_DAILY}** gold"
-    text += f" • 🎁 free play: **{'ready' if lottery_free_left(extra_data) > 0 else 'used'}**"
+    text += f"\n\n🎰 Lottery free play: **{'ready' if lottery_free_left(extra_data) > 0 else 'used'}**"
     if settings.currency_name:
         text += f"\n💰 Balance: **{money} {settings.currency_name}**"
     embed = discord.Embed(title="🎒 Your inventory", description=text, color=GOLD)
@@ -9492,17 +9474,12 @@ class InventoryView(discord.ui.View):
     def usable_items(self) -> list[tuple[str, int, str]]:
         """What you can use from here: (item key, how many you have, a note when it can't be used right now). Only items you own."""
         inventory = get_inventory(self.extra_data)
-        plain_left, gold_left = lottery_left(self.extra_data)
         rows = []
         for key in USE_ITEMS:
             have = inventory.get(key, 0)
             if have <= 0:
                 continue
             note = ""
-            if key == "lottery_ticket" and plain_left <= 0:
-                note = "No normal lottery plays left today"
-            elif key == "gold_ticket" and gold_left <= 0:
-                note = "No gold lottery plays left today"
             rows.append((key, have, note))
         return rows
 
@@ -9611,7 +9588,6 @@ class InventoryView(discord.ui.View):
             await self.open_pack(interaction, key)
             return
         inventory = get_inventory(self.extra_data)
-        plain_left, gold_left = lottery_left(self.extra_data)
         if key not in USE_ITEMS or not inventory.get(key):
             await self.reload()
             self.sync()
@@ -9621,11 +9597,7 @@ class InventoryView(discord.ui.View):
         if key in DERBY_USE_ITEMS:
             await load_sibling("derby").open_item(interaction, self, key)
             return
-        if key == "lottery_ticket" and plain_left <= 0:
-            await interaction.response.send_message(f"You've used all {LOTTERY_DAILY} normal lottery plays for today. They come back at midnight UK time.", ephemeral=True)
-        elif key == "gold_ticket" and gold_left <= 0:
-            await interaction.response.send_message(f"You've used all {GOLD_DAILY} gold lottery plays for today. They come back at midnight UK time.", ephemeral=True)
-        elif key == "lottery_ticket":
+        if key == "lottery_ticket":
             await self.use_ticket(interaction, "ticket")
         elif key == "gold_ticket":
             await self.use_ticket(interaction, "gold")
