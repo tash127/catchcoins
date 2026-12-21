@@ -31,7 +31,7 @@ log = logging.getLogger("catchcoins")
 
 BANK_GROUP = "bank"
 STATE_KEY = "catchcoins_bank"  # {"dep": coins in the bank, "applied": UK date interest was added up to, "locked": epoch seconds the lock ends}
-DEPOSIT_CAP = 50000  # the most the bank holds for one player
+DEPOSIT_CAP = 75000  # the most the bank holds for one player
 MAX_RATE_TENTHS = 20  # the daily rate is 0.0% to 2.0%, in steps of 0.1%
 LOCK = timedelta(hours=24)  # how long a deposit stays locked after the latest deposit
 RATE_CHECK_SECONDS = 60  # how often the bot checks whether the day's rate message is due
@@ -351,7 +351,7 @@ class BankGroup(commands.GroupCog, name=BANK_GROUP):
         await interaction.followup.send(embed=embed)
 
     @app_commands.command(name="deposit")
-    @app_commands.describe(amount="How many coins to put in (a number like 2500 or 5k, or all). The bank holds up to 50,000")
+    @app_commands.describe(amount="How many coins to put in (a number like 2500 or 5k, or all). The bank holds up to 75,000")
     async def deposit(self, interaction: discord.Interaction, amount: str):
         """Put coins in the bank to earn daily interest. Locked for 24 hours after each deposit."""
         await interaction.response.defer()
