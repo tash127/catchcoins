@@ -10612,11 +10612,11 @@ async def load_scout_rows() -> list[tuple[int, int, int, int]]:
 # /club help: every command of the package, sorted into categories
 # ---------------------------------------------------------------------------
 
-HELP_GROUPS = ("earncoins", CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "bank", "trade", "adminclub")  # command groups that belong to the package
+HELP_GROUPS = ("earncoins", CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "bank", "clubtrade", "adminclub")  # command groups that belong to the package
 HELP_TOP = (GUESS_COMMAND, HARD_COMMAND, BLUR_COMMAND, PALETTE_COMMAND)  # single commands that belong to the package
 HELP_ADMIN = ("club resetprogress", "adminclub itemgive", "adminclub spawnchannel", "auction channel", "auction pingrole", "derbyclash grant", "bank channel")  # only shown to admins
 HELP_CATEGORIES = (
-    ("📚", "Your collection", ("club gallery", "club collection", "club info", "club last", "trade", "club showcase", "club favourite", "club theme", "club frame", "club title", "club rankup", "club leaderboards", "club inventory", "club help")),
+    ("📚", "Your collection", ("club gallery", "club collection", "club info", "club last", "clubtrade", "club showcase", "club favourite", "club theme", "club frame", "club title", "club rankup", "club leaderboards", "club inventory", "club help")),
     ("🪙", "Economy", ("earncoins daily", "earncoins weekly", "club pack-daily", "club scout", "club shop", "club bounty", "club pass", "club coindrop", "bank")),
     ("🎮", "Games", (GUESS_COMMAND, HARD_COMMAND, BLUR_COMMAND, PALETTE_COMMAND, "club lottery", "club puzzle", "club puzzle-hard", "club quickmatch", "penalty", "redcard")),
     ("🔨", "Auctions", ("auction",)),
@@ -15135,7 +15135,7 @@ def rc_menu_embed(status: dict) -> discord.Embed:
 
 
 # ---------------------------------------------------------------------------
-# /trade: swap one club for one club of the same version
+# /clubtrade: swap one club for one club of the same version
 # ---------------------------------------------------------------------------
 
 TRADE_OFFER_SECONDS = 180  # how long an offer waits for an answer
@@ -15343,7 +15343,7 @@ class TradeOfferView(discord.ui.View):
         await self.end(f"↩️ <@{self.sender_id}> took the offer back.")
 
 
-class TradeGroup(commands.GroupCog, name="trade"):
+class TradeGroup(commands.GroupCog, name="clubtrade"):
     """Swap one of your duplicate clubs for one of another player's, as long as they are the same version."""
 
     def __init__(self, bot):
