@@ -5,16 +5,20 @@ Everything is set by the constants below. The player's account lives in Player.e
 rate message in the BankSettings row (set with /bank channel).
 
 How it works
-- Every UK day has one interest rate from 0.0% to 2.0%, the same for everybody. It is worked out from the date, so it never changes.
+- Every UK day has one interest rate, the same for everybody: 0.0% to 20.0% (every 0.1% equally likely) from NEW_RATES_FROM on,
+  0.0% to 2.0% before that. It is worked out from the date, so it never changes.
 - Interest is added at UK midnight. Nothing runs at midnight: the account catches up for every day it missed the next time
   anybody looks at it (/bank deposit, balance or withdraw), however many days that is. Each day's interest is rounded UP
-  to a whole coin and compounds. Interest that would take the deposit over the cap is paid to the wallet instead.
+  to a whole coin and compounds. A full bank earns nothing more: interest that would go over the cap is dropped.
 - The whole deposit is locked for 24 hours after the latest deposit. Interest never restarts the lock.
 - Bank coins can't be spent, and interest doesn't count as coins earned for quests or leaderboards.
+- /bank invest: once per UK day you can put 100 to 10,000 coins from your wallet into an investment. The result comes at the next
+  UK midnight (-100% to +100% in steps of 20%, every step equally likely), is posted in the channel where you started it and pings you.
 """
 
 import hashlib
 import logging
+import random
 from datetime import date, datetime, timedelta, timezone as dt_timezone
 
 import discord
@@ -31,8 +35,15 @@ log = logging.getLogger("catchcoins")
 
 BANK_GROUP = "bank"
 STATE_KEY = "catchcoins_bank"  # {"dep": coins in the bank, "applied": UK date interest was added up to, "locked": epoch seconds the lock ends}
-DEPOSIT_CAP = 75000  # the most the bank holds for one player
-MAX_RATE_TENTHS = 20  # the daily rate is 0.0% to 2.0%, in steps of 0.1%
+DEPOSIT_CAP = 100000  # the most the bank holds for one player
+MAX_RATE_TENTHS = 200  # from NEW_RATES_FROM the daily rate is 0.0% to 20.0%, in steps of 0.1%
+OLD_MAX_RATE_TENTHS = 20  # before that it was 0.0% to 2.0%
+NEW_RATES_FROM = "2026-12-23"  # the first UK day with the 0-20% range (earlier days keep their old rates, so posted rates never change)
+INVEST_KEY = "catchcoins_invest"  # {"last_day": UK date of the latest investment, "note": a result the player hasn't seen yet}
+PENDING_KEY = "catchcoins_invest_pending"  # only present while an investment waits for midnight: {"amount", "settle_on", "channel_id"}
+INVEST_MIN = 100
+INVEST_MAX = 10000
+INVEST_STEPS = tuple(range(-100, 101, 20))  # the possible results in percent, every one equally likely
 LOCK = timedelta(hours=24)  # how long a deposit stays locked after the latest deposit
 RATE_CHECK_SECONDS = 60  # how often the bot checks whether the day's rate message is due
 RATE_SALT = "clubsdex-bank"  # part of what the daily rate is worked out from
@@ -42,9 +53,11 @@ RATE_SALT = "clubsdex-bank"  # part of what the daily rate is worked out from
 
 
 def rate_tenths(day: str) -> int:
-    """The interest rate of a UK day (an ISO date like 2026-12-20), in tenths of a percent: 0 to 20. The same every time you ask."""
+    """The interest rate of a UK day (an ISO date like 2026-12-20), in tenths of a percent: 0 to 200 (0 to 20 before NEW_RATES_FROM).
+    The same every time you ask."""
     digest = hashlib.sha256(f"{RATE_SALT}:{day}".encode()).hexdigest()
-    return int(digest, 16) % (MAX_RATE_TENTHS + 1)
+    top = MAX_RATE_TENTHS if day >= NEW_RATES_FROM else OLD_MAX_RATE_TENTHS
+    return int(digest, 16) % (top + 1)
 
 
 def rate_text(tenths: int) -> str:
@@ -82,8 +95,8 @@ def store_state(player: Player, state: dict):
 
 def catch_up(state: dict, today: str) -> dict:
     """Add the interest of every UK day since the account was last brought up to date, up to and including `today`.
-    Changes `state` in place. Returns {"interest": all the interest earned, "spill": the part paid to the wallet because of the cap}."""
-    earned = spill = 0
+    Changes `state` in place. Returns {"interest": all the interest added, "lost": interest that didn't fit because the bank was full}."""
+    earned = lost = 0
     try:
         day = date.fromisoformat(state["applied"]) + timedelta(days=1) if state["applied"] else date.fromisoformat(today)
     except ValueError:
@@ -93,15 +106,13 @@ def catch_up(state: dict, today: str) -> dict:
         while day <= last:
             gain = interest_for(state["dep"], rate_tenths(day.isoformat()))
             if gain:
-                earned += gain
-                total = state["dep"] + gain
-                if total > DEPOSIT_CAP:
-                    spill += total - DEPOSIT_CAP
-                    total = DEPOSIT_CAP
-                state["dep"] = total
+                fits = max(0, min(gain, DEPOSIT_CAP - state["dep"]))  # a full bank earns nothing more
+                earned += fits
+                lost += gain - fits
+                state["dep"] += fits
             day += timedelta(days=1)
     state["applied"] = today
-    return {"interest": earned, "spill": spill}
+    return {"interest": earned, "lost": lost}
 
 
 def next_midnight(now: datetime | None = None) -> int:
@@ -139,20 +150,20 @@ async def _open(user_id: int):
     state = get_state(player.extra_data)
     before = (state["dep"], state["applied"])
     caught = catch_up(state, CORE.uk_today())
-    if caught["spill"]:
-        await player.add_money(caught["spill"])
     if (state["dep"], state["applied"]) != before:
         store_state(player, state)
     return player, state, caught
 
 
 def _caught_line(caught: dict) -> str:
-    if not caught["interest"]:
-        return ""
     name = settings.currency_name
+    if not caught["interest"]:
+        if caught.get("lost"):
+            return "🏦 Your bank is full, so it earned no interest. Take some out to earn again."
+        return ""
     line = f"📈 Interest added: **+{caught['interest']:,}** {name}"
-    if caught["spill"]:
-        line += f" (**{caught['spill']:,}** of it went to your wallet because the bank is full)"
+    if caught.get("lost"):
+        line += f" (**{caught['lost']:,}** more didn't fit because the bank is full)"
     return line
 
 
@@ -221,6 +232,201 @@ async def do_withdraw(user_id: int, text: str) -> dict:
         return {"player": player, "state": state, "caught": caught, "amount": amount}
 
 
+# ---- investing ------------------------------------------------------------------------------------------------------
+
+
+def get_invest(extra_data) -> dict:
+    """{"last_day": the UK day of the latest investment, "last": the latest result or None}."""
+    raw = (extra_data or {}).get(INVEST_KEY)
+    data = {"last_day": "", "last": None}
+    if isinstance(raw, dict):
+        data["last_day"] = str(raw.get("last_day", "") or "")
+        if isinstance(raw.get("last"), dict):
+            data["last"] = raw["last"]
+    return data
+
+
+def get_pending(extra_data):
+    """The investment that is waiting for midnight, or None."""
+    raw = (extra_data or {}).get(PENDING_KEY)
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return {"amount": int(raw["amount"]), "settle_on": str(raw["settle_on"]), "channel_id": int(raw.get("channel_id") or 0)}
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def payout_for(amount: int, pct: int) -> int:
+    """What comes back from an investment: -100% gives nothing, +100% doubles it. Rounded down to a whole coin."""
+    return max(0, amount * (100 + pct) // 100)
+
+
+def result_bar(pct: int) -> str:
+    """One square for every possible result, red for losses, green for gains, with a pin where this result landed."""
+    cells = []
+    for step in INVEST_STEPS:
+        if step == pct:
+            cells.append("📍")
+        elif step < 0:
+            cells.append("🟥")
+        elif step == 0:
+            cells.append("⬜")
+        else:
+            cells.append("🟩")
+    return "".join(cells)
+
+
+async def do_invest(user_id: int, text: str, channel_id: int) -> dict:
+    """Start today's investment: the coins leave the wallet now and the result comes at the next UK midnight."""
+    if not settings.currency_name:
+        return {"error": "Currency is not enabled."}
+    name = settings.currency_name
+    async with CORE.user_lock(user_id):
+        player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        today = CORE.uk_today()
+        pending = get_pending(player.extra_data)
+        if pending is not None:
+            if pending["settle_on"] <= today:
+                return {"error": "Your last investment is being settled right now. Try again in a minute."}
+            return {"error": f"You already have an investment running. The result comes <t:{next_midnight()}:R>, and then you can invest again."}
+        if get_invest(player.extra_data)["last_day"] == today:
+            return {"error": f"You've already invested today. You can invest again <t:{next_midnight()}:R>."}
+        amount = parse_amount(text, min(player.money, INVEST_MAX))
+        if amount is None:
+            return {"error": "Type an amount like **2500**, **5k** or **all**."}
+        if amount < INVEST_MIN:
+            return {"error": f"The smallest investment is **{INVEST_MIN:,}** {name}."}
+        if amount > INVEST_MAX:
+            return {"error": f"You can invest up to **{INVEST_MAX:,}** {name} a day."}
+        if amount > player.money:
+            return {"error": f"You only have {player.money:,} {name} in your wallet."}
+        await player.remove_money(amount)
+        data = dict(player.extra_data or {})
+        tomorrow = (date.fromisoformat(today) + timedelta(days=1)).isoformat()
+        data[PENDING_KEY] = {"amount": amount, "settle_on": tomorrow, "channel_id": channel_id}
+        invest = get_invest(data)
+        data[INVEST_KEY] = {"last_day": today, "last": invest["last"]}
+        player.extra_data = data
+        await player.asave(update_fields=["money", "extra_data"])
+        return {"player": player, "amount": amount, "midnight": next_midnight()}
+
+
+async def settle_one(user_id: int, now: datetime | None = None, rng=random):
+    """Settle a player's investment if its midnight has come. Returns the result, or None when there was nothing to settle."""
+    async with CORE.user_lock(user_id):
+        player = await Player.objects.filter(discord_id=user_id).afirst()
+        pending = get_pending(player.extra_data) if player is not None else None
+        today = CORE.uk_today(now)
+        if pending is None or pending["settle_on"] > today:
+            return None
+        pct = rng.choice(INVEST_STEPS)
+        payout = payout_for(pending["amount"], pct)
+        if payout > 0:
+            await player.add_money(payout)
+        data = dict(player.extra_data or {})
+        data.pop(PENDING_KEY, None)
+        invest = get_invest(data)
+        last = {"amount": pending["amount"], "pct": pct, "payout": payout}
+        data[INVEST_KEY] = {"last_day": invest["last_day"], "last": last}
+        player.extra_data = data
+        await player.asave(update_fields=["money", "extra_data"])
+        return {"user_id": user_id, "channel_id": pending["channel_id"], **last}
+
+
+def started_embed(result: dict) -> discord.Embed:
+    name = settings.currency_name
+    lines = [
+        f"You invested **{result['amount']:,}** {name}.",
+        f"📈 The result comes <t:{result['midnight']}:R>, at midnight (UK time). I'll post it in this channel and ping you.",
+        "It could be anything from **-100%** (you lose it all) to **+100%** (you double it), in steps of 20%.",
+        f"💰 Wallet: **{result['player'].money:,}** {name}",
+    ]
+    return discord.Embed(title="📈 Investment started", description="\n".join(lines), color=discord.Color.gold())
+
+
+def result_embed(result: dict) -> discord.Embed:
+    name = settings.currency_name
+    pct, amount, payout = result["pct"], result["amount"], result["payout"]
+    if pct < 0:
+        color, head = discord.Color.red(), "📉 Your investment lost value"
+    elif pct == 0:
+        color, head = discord.Color.light_grey(), "➖ Your investment stayed the same"
+    else:
+        color, head = discord.Color.green(), "📈 Your investment grew"
+    lines = [
+        f"<@{result['user_id']}> invested **{amount:,}** {name} and the result is **{pct:+d}%**.",
+        "",
+        result_bar(pct),
+        "-100% ⟵ 0% ⟶ +100%",
+        "",
+    ]
+    if payout <= 0:
+        lines.append(f"💀 You lost all **{amount:,}** {name}.")
+    elif payout > amount:
+        lines.append(f"You get back **{payout:,}** {name} (**+{payout - amount:,}**).")
+    elif payout == amount:
+        lines.append(f"You get your **{payout:,}** {name} back.")
+    else:
+        lines.append(f"You get back **{payout:,}** {name} (**-{amount - payout:,}**).")
+    return discord.Embed(title=head, description="\n".join(lines), color=color)
+
+
+def invest_line(player, today: str) -> str:
+    """The investing line of /bank balance."""
+    pending = get_pending(player.extra_data)
+    if pending is not None:
+        if pending["settle_on"] <= today:
+            return f"📈 Investment: **{pending['amount']:,}** {settings.currency_name} is being settled right now"
+        return f"📈 Investment running: **{pending['amount']:,}** {settings.currency_name}, result <t:{next_midnight()}:R>"
+    invest = get_invest(player.extra_data)
+    lines = []
+    last = invest["last"]
+    if last:
+        lines.append(f"📈 Last investment: **{last['amount']:,}** → **{last['payout']:,}** ({last['pct']:+d}%)")
+    if invest["last_day"] != today:
+        lines.append(f"📈 You can invest today with /bank invest (up to {INVEST_MAX:,})")
+    return "\n".join(lines)
+
+
+async def post_result(bot, result: dict) -> bool:
+    """Say how the investment went, in the channel where it was started, pinging the player."""
+    channel = bot.get_channel(result["channel_id"]) if result.get("channel_id") else None
+    if channel is None and result.get("channel_id"):
+        try:
+            channel = await bot.fetch_channel(result["channel_id"])
+        except discord.HTTPException:
+            channel = None
+    if channel is None:
+        log.warning("Could not find channel %s to post an investment result", result.get("channel_id"))
+        return False
+    try:
+        await channel.send(
+            content=f"<@{result['user_id']}>",
+            embed=result_embed(result),
+            allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=result["user_id"])]),
+        )
+    except discord.HTTPException:
+        log.warning("Could not post an investment result in channel %s", result["channel_id"], exc_info=True)
+        return False
+    return True
+
+
+async def settle_due(bot, now: datetime | None = None, rng=random) -> int:
+    """Settle every investment whose midnight has come. Returns how many were settled."""
+    ids = [p.discord_id async for p in Player.objects.filter(extra_data__has_key=PENDING_KEY)]
+    done = 0
+    for user_id in ids:
+        try:
+            result = await settle_one(user_id, now, rng)
+            if result is not None:
+                done += 1
+                await post_result(bot, result)
+        except Exception:
+            log.exception("Could not settle the investment of %s", user_id)
+    return done
+
+
 # ---- the messages ---------------------------------------------------------------------------------------------------
 
 
@@ -236,11 +442,16 @@ def balance_embed(result: dict) -> discord.Embed:
         f"📊 Today's interest rate: **{rate_text(tenths)}**",
         f"🔄 The rate changes <t:{next_midnight()}:R>",
     ]
+    if state["dep"] >= DEPOSIT_CAP:
+        lines.append("🏦 **Your bank is full.** It earns no more interest until you take some out.")
     if state["dep"] > 0:
         if state["locked"] > now:
             lines.append(f"🔒 Withdraw unlocks <t:{int(state['locked'])}:R> (<t:{int(state['locked'])}:f>)")
         else:
             lines.append("🔓 You can withdraw any time")
+    invest = invest_line(player, CORE.uk_today())
+    if invest:
+        lines.append(invest)
     extra = _caught_line(result.get("caught") or {"interest": 0})
     if extra:
         lines += ["", extra]
@@ -333,6 +544,10 @@ class BankGroup(commands.GroupCog, name=BANK_GROUP):
             await post_rate(self.bot)
         except Exception:
             log.exception("The bank rate message failed")
+        try:
+            await settle_due(self.bot)
+        except Exception:
+            log.exception("Settling investments failed")
 
     @rate_tick.before_loop
     async def before_rate_tick(self):
@@ -351,11 +566,14 @@ class BankGroup(commands.GroupCog, name=BANK_GROUP):
         await interaction.followup.send(embed=embed)
 
     @app_commands.command(name="deposit")
-    @app_commands.describe(amount="How many coins to put in (a number like 2500 or 5k, or all). The bank holds up to 75,000")
+    @app_commands.describe(amount="How many coins to put in (a number like 2500 or 5k, or all). The bank holds up to 100,000")
     async def deposit(self, interaction: discord.Interaction, amount: str):
         """Put coins in the bank to earn daily interest. Locked for 24 hours after each deposit."""
         await interaction.response.defer()
-        await self._send(interaction, await do_deposit(interaction.user.id, amount), "deposit")
+        result = await do_deposit(interaction.user.id, amount)
+        await self._send(interaction, result, "deposit")
+        if not result.get("error"):
+            await CORE.fire_quest(interaction.user.id, {"kind": "bank_deposit", "amount": result["amount"]}, interaction)
 
     @app_commands.command(name="balance")
     async def balance(self, interaction: discord.Interaction):
@@ -369,6 +587,17 @@ class BankGroup(commands.GroupCog, name=BANK_GROUP):
         """Take coins out of the bank (once the 24-hour lock after your latest deposit is over)."""
         await interaction.response.defer()
         await self._send(interaction, await do_withdraw(interaction.user.id, amount), "withdraw")
+
+    @app_commands.command(name="invest")
+    @app_commands.describe(amount="How many coins to invest (100 to 10,000, like 2500 or 5k). The result comes at midnight")
+    async def invest(self, interaction: discord.Interaction, amount: str):
+        """Invest coins once a day. At UK midnight you get -100% to +100% back, in steps of 20%."""
+        await interaction.response.defer()
+        result = await do_invest(interaction.user.id, amount, interaction.channel_id or 0)
+        if result.get("error"):
+            await self._send(interaction, result, "invest")
+            return
+        await interaction.followup.send(embed=started_embed(result))
 
     @app_commands.command(name="channel")
     @app_commands.describe(channel="Where the daily interest rate is posted at midnight (UK time)")
