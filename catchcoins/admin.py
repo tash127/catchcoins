@@ -1,4 +1,6 @@
+from django import forms
 from django.contrib import admin
+from django.utils.safestring import mark_safe
 
 from .models import Auction, AuctionSettings, BankSettings, Bounty, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, DerbyReward, DerbySettings, LeagueLogo, Manager, RedCardPrize, RedCardSettings, ShopItem, SpawnSettings, SpotlightClub
 
@@ -62,20 +64,84 @@ class SpotlightClubAdmin(admin.ModelAdmin):
 
 
 
+# Which fields of a tier matter for each reward type. The other fields are hidden in the form
+# (their values are kept, the bot just ignores them).
+PASS_TIER_SHOWS = {
+    "club": ["club", "club_variant", "club_quantity", "emoji", "compensation_coins"],
+    "coins": ["coins", "image", "emoji"],
+    "item": ["item", "item_quantity", "image", "emoji", "compensation_coins"],
+    "fragment": ["fragment_logo", "fragment_piece", "image", "emoji", "compensation_coins"],
+    "frame": ["frame", "emoji", "compensation_coins"],
+}
+PASS_TIER_FIELDS = ["club", "club_variant", "club_quantity", "coins", "item", "item_quantity", "fragment_logo", "fragment_piece", "frame", "image", "emoji", "compensation_coins"]
+
+PASS_TIER_SCRIPT = """<script>
+(function () {
+  if (window.__passTierAdmin) { window.__passTierAdmin(); return; }
+  var SHOW = %s, ALL = %s;
+  function apply(sel) {
+    var row = sel.closest(".inline-related");
+    if (!row) return;
+    var keep = SHOW[sel.value] || [];
+    ALL.forEach(function (name) {
+      var el = row.querySelector(".form-row.field-" + name);
+      if (el) el.style.display = keep.indexOf(name) >= 0 ? "" : "none";
+    });
+  }
+  function all() { document.querySelectorAll('select[name$="-reward_type"]').forEach(apply); }
+  window.__passTierAdmin = all;
+  document.addEventListener("change", function (e) {
+    if (e.target && e.target.matches && e.target.matches('select[name$="-reward_type"]')) apply(e.target);
+  });
+  document.addEventListener("formset:added", all);
+  document.addEventListener("click", function (e) {
+    if (e.target && e.target.closest && e.target.closest(".add-row")) setTimeout(all, 60);
+  });
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", all); else all();
+})();
+</script>"""
+
+
+class RewardTypeSelect(forms.Select):
+    """The reward type dropdown. It also carries the little script that hides the fields of the other reward types."""
+
+    def render(self, name, value, attrs=None, renderer=None):
+        html = super().render(name, value, attrs, renderer)
+        if name.endswith("-0-reward_type") or "__prefix__" in name:  # once per page is enough, the script guards itself
+            import json
+
+            html += mark_safe(PASS_TIER_SCRIPT % (json.dumps(PASS_TIER_SHOWS), json.dumps(PASS_TIER_FIELDS)))
+        return html
+
+
+class ClubPassTierForm(forms.ModelForm):
+    class Meta:
+        model = ClubPassTier
+        fields = "__all__"
+        widgets = {"reward_type": RewardTypeSelect}
+
+
 class ClubPassTierInline(admin.StackedInline):
     model = ClubPassTier
+    form = ClubPassTierForm
     extra = 0
     min_num = 10
     validate_min = True
     autocomplete_fields = ("club", "fragment_logo")
+    # one field per row so the script can hide a field together with its label
     fields = (
         ("position", "reward_type"),
-        ("club", "club_variant", "club_quantity"),
+        "club",
+        "club_variant",
+        "club_quantity",
         "coins",
-        ("item", "item_quantity"),
-        ("fragment_logo", "fragment_piece"),
+        "item",
+        "item_quantity",
+        "fragment_logo",
+        "fragment_piece",
         "frame",
-        ("image", "emoji"),
+        "image",
+        "emoji",
         "compensation_coins",
     )
 
