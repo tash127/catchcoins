@@ -62,6 +62,12 @@ ROULETTE_SQUADS = {  # the bot's squad in Roulette, one entry per club: a versio
     "hard": ("prismatic", "prismatic", "cosmic"),
     "extreme": ("eclipse", "cosmic", "shiny"),
 }
+STANDARD_SQUADS = {  # the bot's squad in standard matches, one entry per club (see plan_from_kinds)
+    "easy": ("legacy", "normal", "normal"),
+    "medium": ("shiny", "shiny", "shiny"),
+    "hard": ("legacy-prismatic", "shiny", "legacy"),
+    "extreme": ("prismatic", "cosmic", "legacy-shiny"),
+}
 SKIN_ORDER = ("classic", "night", "snow", "sand", "neon", "tidebound", "sunset", "lava", "gold", "cherry", "cage")
 SKIN_NAMES = {"classic": "Classic", "night": "Night Match", "snow": "Snow Pitch", "sand": "Sandy Beach", "neon": "Neon Grid", "tidebound": "Tidebound", "sunset": "Sunset", "lava": "Lava Field", "gold": "Gold Cup", "cherry": "Cherry Blossom", "cage": "Street Cage"}
 SKIN_EMOJI = {"classic": "🟩", "night": "🌙", "snow": "❄️", "sand": "🏖️", "neon": "🟣", "tidebound": "🌊", "sunset": "🌅", "lava": "🌋", "gold": "🏆", "cherry": "🌸", "cage": "⛓️"}
@@ -585,6 +591,26 @@ def pick_tier(derby: dict, club_id: int, row) -> str:
     return CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count)
 
 
+def parse_kind(kind: str) -> tuple:
+    """A squad entry as (is legacy, version): "shiny", "legacy" (a legacy club in its normal version) or "legacy-shiny"."""
+    if kind == "legacy":
+        return True, "normal"
+    if kind.startswith("legacy-"):
+        return True, kind[len("legacy-"):]
+    return False, kind
+
+
+def plan_from_kinds(kinds, legacy: list, normal: list, rng) -> list:
+    """[(club, version)] for a squad of kinds, in the order of the kinds. Without enough legacy clubs a plain club takes the place."""
+    parsed = [parse_kind(kind) for kind in kinds]
+    old = choose_clubs(legacy, sum(1 for is_old, _ in parsed if is_old), [], rng) if legacy else []
+    rest = choose_clubs(normal, len(parsed) - len(old), old, rng)
+    plan = []
+    for is_old, tier in parsed:
+        plan.append(((old if is_old and old else rest).pop(0), tier))
+    return plan
+
+
 def choose_clubs(pool: list, count: int, used: list, rng) -> list:
     """Random clubs, at most 2 from one family (the limit is dropped only if the pool is too small)."""
     pool = [c for c in pool if c.id not in {u.id for u in used}]
@@ -609,39 +635,24 @@ def choose_clubs(pool: list, count: int, used: list, rng) -> list:
     return picked
 
 
-async def make_bot_side(difficulty: str, rng=None, boss: bool = False, plan_override=None, roulette: bool = False):
+async def make_bot_side(difficulty: str, rng=None, boss: bool = False, plan_override=None, roulette: bool = False, squad=None):
     """The bot's squad and attacks. Returns (side, {club id: picture bytes}). Raises ValueError with no clubs in the game.
     `boss`: the prismatic club of an Extreme squad holds one ultimate (the Odyssey boss). `plan_override`: a list of (club, tier) to use instead (Training).
-    `roulette`: the tougher Roulette squads (Easy: 1 legacy + 2 normal, Medium: 2 prismatic + 1 normal, Hard: 2 prismatic + 1 cosmic, Extreme: 1 eclipse + 1 cosmic + 1 shiny)."""
+    `roulette`: the tougher Roulette squads (Easy: 1 legacy + 2 normal, Medium: 2 prismatic + 1 normal, Hard: 2 prismatic + 1 cosmic, Extreme: 1 eclipse + 1 cosmic + 1 shiny).
+    `squad`: a tuple of club kinds to use instead of the standard squad of this difficulty (the Odyssey rounds), see plan_from_kinds."""
     rng = rng or random.Random()
     everyone = [c async for c in Club.objects.filter(enabled=True, is_secret=False).select_related("family")]
     normal = [c for c in everyone if not c.is_legacy] or everyone
     legacy = [c for c in everyone if c.is_legacy]
     if not everyone:
         raise ValueError("There are no clubs in the game yet.")
-    plan: list = []  # (club, tier)
     if roulette:
         kinds = ROULETTE_SQUADS[difficulty]
-        old = choose_clubs(legacy, kinds.count("legacy"), [], rng) if legacy else []
-        rest = choose_clubs(normal, 3 - len(old), old, rng)
-        for kind in kinds:
-            if kind == "legacy" and old:
-                plan.append((old.pop(0), "normal"))  # a legacy club in its normal version
-            else:
-                plan.append((rest.pop(0), "normal" if kind == "legacy" else kind))
-    elif difficulty == "easy":
-        plan = [(c, "normal") for c in choose_clubs(normal, 3, [], rng)]
-    elif difficulty == "medium":  # 2 normal clubs and 1 shiny club
-        base = choose_clubs(normal, 3, [], rng)
-        plan = [(c, "normal") for c in base[:2]] + [(c, "shiny") for c in base[2:3]]
-    elif difficulty == "hard":  # 2 shiny clubs and 1 legacy club (its normal version)
-        old = choose_clubs(legacy, 1, [], rng) if legacy else []
-        rest = choose_clubs(normal, 3 - len(old), old, rng)
-        plan = [(c, "shiny") for c in rest[:2]] + [(c, "normal") for c in old] + [(c, "normal") for c in rest[2:]]
-    else:  # 1 prismatic club, 1 shiny club and 1 club that is shiny and legacy
-        legends = choose_clubs(legacy, 1, [], rng) if legacy else []
-        rest = choose_clubs(normal, 3 - len(legends), legends, rng)
-        plan = [(c, "prismatic") for c in rest[:1]] + [(c, "shiny") for c in rest[1:]] + [(c, "shiny") for c in legends]
+    elif squad is not None:
+        kinds = squad
+    else:
+        kinds = STANDARD_SQUADS[difficulty]
+    plan = plan_from_kinds(kinds, legacy, normal, rng)
     if plan_override is not None:
         plan = list(plan_override)
     clubs, pictures = [], {}
@@ -2401,10 +2412,10 @@ class DifficultyView(discord.ui.View):
             }
         else:
             squads = {
-                "easy": "3 normal clubs, simple attacks",
-                "medium": "2 normal clubs and 1 shiny club, common and rare attacks",
-                "hard": "2 shiny clubs and 1 legacy club, rare and legendary attacks",
-                "extreme": "1 prismatic, 1 shiny and 1 shiny legacy club, 2 legendary attacks each",
+                "easy": "1 legacy club and 2 normal clubs, simple attacks",
+                "medium": "3 shiny clubs, common and rare attacks",
+                "hard": "1 prismatic legacy, 1 shiny and 1 legacy club, rare and legendary attacks",
+                "extreme": "1 prismatic, 1 cosmic and 1 shiny legacy club, 2 legendary attacks each",
             }
         lines = [
             f"{DIFF_EMOJI['easy']} **Easy**: {squads['easy']}. Win: {reward_text(*self.rewards['easy'])}",
