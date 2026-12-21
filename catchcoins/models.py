@@ -132,6 +132,9 @@ class ClubOwnership(models.Model):
     supernova_count = models.PositiveIntegerField(
         default=0, help_text="How many of this club's copies are the supernova variant."
     )
+    last_gained_at = models.DateTimeField(null=True, blank=True, help_text="When this player last gained a copy of this club (used by /club last).")
+    last_tier = models.CharField(max_length=12, blank=True, default="", help_text="The version of the copy gained last.")
+    last_source = models.CharField(max_length=24, blank=True, default="", help_text="How that copy was gained (catch, pack...).")
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["player", "club"], name="catchcoins_unique_player_club")]
@@ -526,13 +529,13 @@ class BankSettings(models.Model):
 
 
 class SpawnSettings(models.Model):
-    """The settings of the natural club spawns (/club spawnchannel). There is only one row."""
+    """The settings of the natural club spawns (/adminclub spawnchannel). There is only one row."""
 
     channel_id = models.BigIntegerField(
         null=True,
         blank=True,
         help_text="The one channel where a club spawns by itself every 30 minutes (only if someone sent a message there in that time). "
-        "Set it in Discord with /club spawnchannel (run it with no channel to turn spawns off), or type the channel's ID here.",
+        "Set it in Discord with /adminclub spawnchannel (run it with no channel to turn spawns off), or type the channel's ID here.",
     )
     next_due = models.DateTimeField(
         null=True,
