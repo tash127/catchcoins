@@ -23,7 +23,14 @@ A = D.A
 log = logging.getLogger("catchcoins")
 
 GROUP = D.GROUP
-STAGES = ("easy", "easy", "medium", "hard", "extreme")  # the 5 rounds of an Odyssey; the last one is the boss
+STAGES = ("easy", "easy", "medium", "hard", "extreme")  # the 5 rounds of an Odyssey (they set the bots' attacks); the last one is the boss
+ODYSSEY_SQUADS = (  # the bot clubs of each round: 300 HP in total in round 1, 50 more every round (see Derby plan_from_kinds)
+    ("normal", "normal", "normal"),
+    ("normal", "shiny", "shiny"),
+    ("shiny", "shiny", "prismatic"),
+    ("prismatic", "prismatic", "prismatic"),
+    ("prismatic", "cosmic", "cosmic"),  # the boss: the first (prismatic) club holds the ultimate
+)
 STAGE_NAMES = ("Easy", "Easy", "Medium", "Hard", "BOSS")
 HP_MULTIPLIER = 3  # your clubs start an Odyssey with this many times their normal HP
 MAX_CHARM_SLOTS = 2
@@ -346,7 +353,7 @@ class OdysseyMatch(D.Match):
             log.exception("Could not save an Odyssey result")
         if finished_all:
             try:
-                await CORE.fire_quest(uid, {"kind": "odyssey_done"}, channel=self.channel)
+                await CORE.fire_quest(uid, {"kind": "odyssey_done", "flawless": not any(c.get("fainted") for c in run["clubs"])}, channel=self.channel)
             except Exception:
                 log.exception("Could not tell the quests about an Odyssey")
         if not won:
@@ -494,7 +501,7 @@ async def begin_round(interaction: discord.Interaction, user, replace: bool):
     stage = run["stage"]
     try:
         side0 = run_side(run, user, coach)
-        side1, pictures = await D.make_bot_side(STAGES[stage], boss=(stage == 4))
+        side1, pictures = await D.make_bot_side(STAGES[stage], boss=(stage == 4), squad=ODYSSEY_SQUADS[stage])
     except ValueError as error:
         await reply(interaction, str(error), replace)
         return
@@ -630,7 +637,7 @@ class OdysseyScreen(discord.ui.View):
         run = self.run
         if run is None:
             lines = [
-                "Beat **5 rounds in a row** with the same 3 clubs and the same attacks: Easy, Easy, Medium, Hard, then the **Boss**.",
+                "Beat **5 rounds in a row** with the same 3 clubs and the same attacks. The bots get tougher every round (300 HP in total in round 1, 50 more each round), then comes the **Boss**.",
                 "",
                 f"❤️ Your clubs start with **{HP_MULTIPLIER}x HP**, but there is no healing between rounds. A club that faints stays out.",
                 "🌀 One random **Tide** changes the whole run. Cooldowns reset every round.",
