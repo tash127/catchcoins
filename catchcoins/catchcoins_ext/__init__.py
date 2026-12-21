@@ -194,7 +194,7 @@ PASS_XP = {"normal": 1, "legacy": 2, "shiny": 2, "prismatic": 3, "cosmic": 3, "e
 FRAME_PUZZLE_WINS = 25  # puzzles (normal or hard) you must win to unlock the Puzzle master frame
 FRAME_SCOUTS = 50  # scouting missions (any mode, failed ones too) that unlock the Cloud Nine frame
 FRAME_GLOVES_SAVES = 100  # saves in /penalty goalkeeper that unlock the Golden gloves frame
-FRAME_ODYSSEYS = 5  # Derby Clash Odysseys finished that unlock the Tidebound frame
+FRAME_ODYSSEYS = 5  # the old rule for the Tidebound frame (5 Odysseys finished): players who reached it keep the frame. Now: win one with all 3 clubs alive
 STATS_KEY = "catchcoins_penalty_stats"  # wins and games for /penalty bot and /penalty friend
 PENALTY_PICK_TIME = 20  # seconds each player has to pick a direction in /penalty friend
 PENALTY_IDLE_TIME = 60  # seconds before a solo shootout is abandoned
@@ -2838,10 +2838,11 @@ async def frame_lock_reason(player: Player, key: str) -> str | None:
             return None
         return f"make {FRAME_GLOVES_SAVES} saves in /penalty goalkeeper ({min(saves, FRAME_GLOVES_SAVES)}/{FRAME_GLOVES_SAVES})"
     if key == "tidebound":
-        done = int(stats.get("odysseys", 0) or 0)
-        if done >= FRAME_ODYSSEYS:
+        if int(stats.get("odyssey_flawless", 0) or 0) >= 1:
             return None
-        return f"finish {FRAME_ODYSSEYS} Derby Clash Odysseys with /derbyclash odyssey ({min(done, FRAME_ODYSSEYS)}/{FRAME_ODYSSEYS})"
+        if int(stats.get("odysseys", 0) or 0) >= FRAME_ODYSSEYS:  # earned with the old rule (finish 5 Odysseys)
+            return None
+        return "win a Derby Clash Odyssey with /derbyclash odyssey and keep all 3 of your clubs alive until the end"
     if key == "puzzlemaster":
         if int(stats.get("puzzle_wins", 0) or 0) >= FRAME_PUZZLE_WINS:
             return None
@@ -3032,7 +3033,7 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
     badge_font = get_font(20)
     mark_font = get_font(84)
 
-    count_text = f"{page['owned']}/{page['total']}"
+    count_text = page.get("count_text") or f"{page['owned']}/{page['total']}"
     count_width = draw.textlength(count_text, font=count_font)
     draw.text((pad, 14), fit_text(draw, album_title, album_font, width - 2 * pad), font=album_font, fill=theme["accent"])
     title = fit_text(draw, page["title"].upper(), title_font, int(width - count_width - 3 * pad))
@@ -3745,6 +3746,8 @@ def update_stats(stats: dict, ev: dict) -> bool:
         return True
     if kind == "odyssey_done":
         stats["odysseys"] = int(stats.get("odysseys", 0) or 0) + 1
+        if ev.get("flawless"):
+            stats["odyssey_flawless"] = int(stats.get("odyssey_flawless", 0) or 0) + 1
         return True
     if kind == "round" and ev["size"] == 3 and ev["caught"] == 3 and not stats.get("hattrick"):
         stats["hattrick"] = True
@@ -5204,6 +5207,68 @@ def fragment_page(logo, album: Album) -> dict:
     return {"title": logo_title(logo), "owned": len(have), "total": FRAGMENT_COUNT, "entries": [], "logo": logo, "have": have}
 
 
+GALLERY_FILTERS = (  # /club gallery show: key, name, emoji
+    ("shiny", "Shiny", "💎"),
+    ("prismatic", "Prismatic", "🌈"),
+    ("cosmic", "Cosmic", "🌌"),
+    ("eclipse", "Eclipse", "🌑"),
+    ("supernova", "Supernova", "🔮"),
+    ("legacy", "Legacy", "⭐"),
+    ("secret", "Secret", "🟣"),
+)
+GALLERY_TIER_SLOTS = {"shiny": 0, "prismatic": 1, "cosmic": 2, "eclipse": 3, "supernova": 4}
+
+
+def gallery_filter_match(album: Album, club: Club, key: str) -> bool:
+    """Does the player own this club in the version (or kind) the gallery is filtered by?"""
+    if club.id not in album.owned_ids:
+        return False
+    if key == "legacy":
+        return bool(club.is_legacy)
+    if key == "secret":
+        return bool(club.is_secret)
+    return album.tiers.get(club.id, (0, 0, 0, 0, 0))[GALLERY_TIER_SLOTS[key]] > 0
+
+
+def build_filtered_gallery(album: Album, key: str):
+    """The gallery with only the clubs you own in one version, all together in the usual order (by family, then country), with no gaps.
+
+    Returns (pages, family_pages, count). A club is drawn in the version you filtered by (the best version you own for Legacy and Secret)."""
+    name = next(item[1] for item in GALLERY_FILTERS if item[0] == key)
+    entries = []
+    family_starts: list = []  # (family title, index of its first club)
+    for title, members, _owned, _total in album.groups:
+        first = len(entries)
+        for club in members:
+            if not gallery_filter_match(album, club, key):
+                continue
+            entries.append(
+                (
+                    club,
+                    True,
+                    key if key in GALLERY_TIER_SLOTS else album.tier_of(club.id),
+                    album.numbers[club.id],
+                    album.counts.get(club.id, 0),
+                    owned_tiers(*album.tiers.get(club.id, (0, 0, 0, 0, 0))),
+                )
+            )
+        if title is not None and len(entries) > first:
+            family_starts.append((title, first))
+    pages = []
+    for start in range(0, len(entries), GALLERY_PER_PAGE):
+        pages.append(
+            {
+                "title": f"{name} clubs",
+                "owned": len(entries),
+                "total": len(entries),
+                "count_text": str(len(entries)),
+                "entries": entries[start : start + GALLERY_PER_PAGE],
+            }
+        )
+    family_pages = {title: first // GALLERY_PER_PAGE for title, first in family_starts}
+    return pages, family_pages, len(entries)
+
+
 def build_gallery_pages(album: Album, frames=None):
     """The gallery pages. `frames` is [(frame key, unlocked)] for the frame badge pages at the end (none if left out)."""
     pages = []
@@ -5914,13 +5979,13 @@ class CollectionView(PagedView):
 
 class GalleryView(PagedView):
     def __init__(
-        self, user_id, pages_data, family_pages, theme, owned, total, legacy_owned, legacy_total, totals, album_title
+        self, user_id, pages_data, family_pages, theme, owned, total, legacy_owned, legacy_total, totals, album_title, progress=None
     ):
         super().__init__(user_id, len(pages_data), family_pages)
         self.pages_data = pages_data
         self.theme = theme
         self.album_title = album_title
-        self.progress = progress_text(owned, total, legacy_owned, legacy_total, totals)
+        self.progress = progress or progress_text(owned, total, legacy_owned, legacy_total, totals)
 
     async def render(self):
         page = self.pages_data[self.page]
@@ -9022,7 +9087,9 @@ class LotteryBoxView(discord.ui.View):
                 description="\n".join(lines) + f"\n\n🎉 You got {lottery_box_text(club, tier)} {'(New)' if is_new else '(Duplicate)'}!",
                 color=TIER_COLOR.get(tier, GREEN),
             )
-        await interaction.response.edit_message(embed=summary, view=None)
+        again = LotteryAgainView(self.user.id, self.mode, player.money, player.extra_data)
+        await interaction.response.edit_message(embed=summary, view=again)
+        again.message = interaction.message
 
         if picked is None:
             others = next((box for box in boxes if box is not None), None)
@@ -9054,6 +9121,61 @@ class LotteryBoxView(discord.ui.View):
             await fire_quest(self.user.id, {"kind": "buy_ticket", "gold": False, "n": 1}, interaction)
         if picked is not None:
             await fire_quest(self.user.id, {"kind": "pack_open"}, interaction)  # so frames that need clubs are checked
+
+
+class LotteryAgainView(discord.ui.View):
+    """The buttons under a lottery result: play again with the same payment (in the same message), or go back to the menu."""
+
+    def __init__(self, user_id: int, mode: str, money: int, extra_data):
+        super().__init__(timeout=300)
+        self.user_id = user_id
+        self.mode = mode
+        self.message = None
+        inventory = get_inventory(extra_data)
+        plain_left, gold_left = lottery_left(extra_data)
+        if mode == "coins":
+            label, ok = f"Play again ({LOTTERY_PRICE} {settings.currency_name})", plain_left > 0 and money >= LOTTERY_PRICE
+        elif mode == "ticket":
+            label, ok = f"Play again ({inventory.get('lottery_ticket', 0)} 🎫 left)", plain_left > 0 and inventory.get("lottery_ticket", 0) > 0
+        elif mode == "gold":
+            label, ok = f"Play again ({inventory.get('gold_ticket', 0)} 🥇 left)", gold_left > 0 and inventory.get("gold_ticket", 0) > 0
+        else:  # the free daily play can only be used once
+            label, ok = "", False
+        if mode != "free":
+            self.again_button.label = label[:80]
+            self.again_button.disabled = not ok
+        else:
+            self.remove_item(self.again_button)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your lottery. Run /club lottery yourself!", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        for child in self.children:
+            child.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
+
+    @discord.ui.button(label="Play again", emoji="🎰", style=discord.ButtonStyle.success, row=0)
+    async def again_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        boxes = LotteryBoxView(interaction.user, self.mode)
+        await interaction.response.edit_message(embed=boxes.make_embed(), view=boxes)
+        boxes.message = interaction.message
+
+    @discord.ui.button(label="Menu", emoji="↩️", style=discord.ButtonStyle.secondary, row=0)
+    async def menu_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+        menu = LotteryMenuView(self.user_id, player.money, player.extra_data)
+        await interaction.response.edit_message(embed=menu.make_embed(), view=menu)
+        menu.message = interaction.message
 
 
 class ResetView(discord.ui.View):
@@ -10989,13 +11111,32 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         view.message = await interaction.followup.send(embed=view.make_embed(), view=view, wait=True)
 
     @app_commands.command(name="gallery")
-    async def gallery(self, interaction: discord.Interaction):
+    @app_commands.describe(show="Only show one version of your clubs, all together (the whole album if left empty)")
+    @app_commands.choices(show=[app_commands.Choice(name=f"{name} clubs", value=key) for key, name, _emoji in GALLERY_FILTERS])
+    async def gallery(self, interaction: discord.Interaction, show: app_commands.Choice[str] | None = None):
         """See your clubs as a sticker album."""
         await interaction.response.defer()
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         album = await load_groups(player)
         if not album.clubs:
             await interaction.followup.send("There are no clubs yet.")
+            return
+        if show is not None:
+            pages, family_pages, count = build_filtered_gallery(album, show.value)
+            label = next(item for item in GALLERY_FILTERS if item[0] == show.value)
+            if not pages:
+                await interaction.followup.send(f"You don't have any {label[2]} {label[1].lower()} clubs yet.")
+                return
+            album_title = clean_title((player.extra_data or {}).get(TITLE_KEY, ""))
+            if not album_title:
+                name = clean_title(interaction.user.display_name, 18)
+                album_title = f"{name}'s album" if name else "My album"
+            view = GalleryView(
+                interaction.user.id, pages, family_pages, get_theme(player.extra_data), count, count, 0, 0, album.totals, album_title,
+                progress=f"{label[2]} **{count}** {label[1].lower()} club{'s' if count != 1 else ''}, in the order of your album",
+            )
+            embed, file = await view.render()
+            view.message = await interaction.followup.send(embed=embed, file=file, view=view, wait=True)
             return
 
         club_ids = {club.id for club in album.clubs}
