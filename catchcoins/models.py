@@ -552,6 +552,17 @@ class SeasonSettings(models.Model):
     top10_shiny_packs = models.PositiveIntegerField(default=5, help_text="Shiny packs for finishing in the top 10 (the prizes stack).")
     top6_chest_plus = models.PositiveIntegerField(default=3, help_text="Attack Chest Plus for finishing in the top 6 (the prizes stack).")
     top3_prismatic_packs = models.PositiveIntegerField(default=1, help_text="Prismatic packs for finishing in the top 3 (the prizes stack).")
+    turns_each = models.PositiveIntegerField(
+        default=15,
+        validators=[MinValueValidator(1)],
+        help_text="Attacks each side gets in a match. If nobody is wiped out by then it is a draw (15 = 30 attacks in total).",
+    )
+    home_damage_bonus = models.PositiveIntegerField(default=5, help_text="Home advantage: extra damage every hit does when the home side attacks.")
+    home_guard_bonus = models.PositiveIntegerField(default=5, help_text="Home advantage: damage taken from every hit is this much lower for the home side.")
+    home_player_too = models.BooleanField(
+        default=False,
+        help_text="Tick to give the player the home advantage too when the match is at home. Unticked, only the league's bots get it.",
+    )
 
     class Meta:
         verbose_name = "season settings"
