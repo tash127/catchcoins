@@ -1659,14 +1659,15 @@ class ResignConfirm(discord.ui.View):
 class StarterPick(discord.ui.View):
     """Pick the club you start with. It is an ephemeral message, so nobody sees your choice."""
 
-    def __init__(self, user_id: int, side, on_pick, on_expire=None):
+    def __init__(self, user_id: int, side, on_pick, on_expire=None, blocked=()):
         super().__init__(timeout=STARTER_PICK_SECONDS)
         self.user_id = user_id
         self.on_pick = on_pick
         self.on_expire = on_expire
         self.picked = False
-        for i, club in enumerate(side.clubs):
-            button = discord.ui.Button(label=f"{club.name} ({club.hp} HP)"[:80], style=discord.ButtonStyle.primary, disabled=not club.alive)
+        for i, club in enumerate(side.clubs):  # `blocked`: clubs that can't start (an injured one)
+            label = f"{club.name} ({club.hp} HP)" if i not in blocked else f"🤕 {club.name} ({club.hp} HP)"
+            button = discord.ui.Button(label=label[:80], style=discord.ButtonStyle.primary, disabled=not club.alive or i in blocked)
             button.callback = self.make_callback(i)
             self.add_item(button)
 
