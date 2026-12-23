@@ -62,11 +62,11 @@ ECLIPSE_REWARD = 500  # added when the club is eclipse 🌑
 SUPERNOVA_REWARD = 2500  # added when the club is supernova 🔮
 GUESS_TIME = 60  # seconds a single round stays open
 TWIN_TIME = 90  # seconds a twin round (2 clubs) stays open
-TWIN_CHANCE = 0.10  # chance that /guesstheclub shows two clubs (0.10 = 10%)
+TWIN_CHANCE = 0.10  # chance that /guess club shows two clubs (0.10 = 10%)
 TRIPLE_TIME = 120  # seconds a triple round (3 clubs) stays open
-TRIPLE_CHANCE = 0.03  # chance that /guesstheclub shows three clubs (0.03 = 3%)
-GUESS_COOLDOWN = 10  # seconds before the same person can start another round
-LEGACY_SPAWN_CHANCE = 1 / 15  # the chance that a spawned club (/guesstheclub, natural spawns, puzzles, blur, scouting...) is a legacy one
+TRIPLE_CHANCE = 0.03  # chance that /guess club shows three clubs (0.03 = 3%)
+GUESS_COOLDOWN = 0  # seconds before the same person can start another /guess club round (none)
+LEGACY_SPAWN_CHANCE = 1 / 15  # the chance that a spawned club (/guess club, natural spawns, puzzles, blur, scouting...) is a legacy one
 FEATURED_WEIGHT = 3.0  # featured clubs come up this many times as often as other clubs of the same kind (legacy or not)
 
 # Chances that a spawned club is special. They are separate slices of one roll, so they never overlap.
@@ -90,15 +90,32 @@ DUPLICATE_REFUND = 0  # coins given back for each club in a pack that you alread
 
 LEGACY_PACK_PRICE = 1000  # price of a legacy pack in /club shop (always gives one legacy club)
 
-# Hard mode (/guesstheclubhard): one slightly blurry club, exact official name only.
-HARD_COMMAND = "guesstheclubhard"
-HARD_TIME = 30  # seconds a hard round stays open
-HARD_COOLDOWN = 30  # seconds before the same person can start another hard round
-HARD_BASE_REWARD = 10  # a plain club pays this; legacy, featured and tier bonuses are added on top
-HARD_BLUR = 3  # how much the logo is blurred in hard mode (0 = not at all)
+# Piece mode (/guess piece, the old hard mode): you only see 1 square of the logo (1 of the 16 puzzle squares). Nicknames count.
+HARD_COMMAND = "piece"
+HARD_TIME = 60  # seconds a piece round stays open
+HARD_COOLDOWN = 30  # seconds before the same person can start another piece round
+HARD_BASE_REWARD = 20  # a plain club pays this; legacy, featured and tier bonuses are added on top
 
-# Palette mode (/guesstheclubpalette): the picture is a pie chart of the main colours of the logo. Normal or legacy clubs only (never a special version).
-PALETTE_COMMAND = "guesstheclubpalette"
+# The three picture modes added to /guess. They always show a normal version of the club (like palette) and have a Hint button.
+SILHOUETTE_COMMAND = "silhouette"
+SILHOUETTE_TIME = 60
+SILHOUETTE_COOLDOWN = 30
+SILHOUETTE_BASE_REWARD = 10  # legacy and featured bonuses are added on top
+SILHOUETTE_MAX_SOLIDITY = 0.93  # a logo whose outline fills more than this share of its convex hull is too plain (a bare shield or circle)
+ZOOM_COMMAND = "zoom"
+ZOOM_TIME = 60
+ZOOM_COOLDOWN = 30
+ZOOM_BASE_REWARD = 10
+ZOOM_STEP_SECONDS = 12  # the picture zooms out this often
+ZOOM_LEVELS = (7.0, 4.5, 3.0, 1.8, 1.0)  # how far in the picture starts, and each step after it (1.0 = the whole logo)
+SCRAMBLE_COMMAND = "scramble"
+SCRAMBLE_TIME = 60
+SCRAMBLE_COOLDOWN = 30
+SCRAMBLE_BASE_REWARD = 10
+SCRAMBLE_GRID = 4  # the logo is cut into GRID x GRID tiles and shuffled
+
+# Palette mode (/guess palette): the picture is a pie chart of the main colours of the logo. Normal or legacy clubs only (never a special version).
+PALETTE_COMMAND = "palette"
 PALETTE_TIME = 60  # seconds a palette round stays open
 PALETTE_COOLDOWN = 30  # seconds before the same person can start another palette round
 PALETTE_BASE_REWARD = 10  # a plain club pays this; the legacy and featured bonuses are added on top
@@ -133,10 +150,10 @@ QM_BOT_LEAN = 0.3  # how much the bot leans against your habits (0 = purely rand
 QM_BOT_MIN_HISTORY = 3  # the bot needs this many of your picks before it notices a habit
 QM_ACTIVE_LIMIT = 3600  # seconds after which a stuck "already in a match" mark is ignored
 
-# Blur mode (/guesstheclubblur): the logo starts fully blurred and sharpens every 4 seconds. Faster answers pay more.
-BLUR_COMMAND = "guesstheclubblur"
-BLUR_TIME = 50  # seconds a blur round stays open (the picture is sharp at 40 s, then 10 more seconds to answer)
-BLUR_COOLDOWN = 60  # seconds before the same person can start another blur round
+# Blur mode (/guess blur): the logo starts fully blurred and sharpens every 4 seconds. Faster answers pay more.
+BLUR_COMMAND = "blur"
+BLUR_TIME = 60  # seconds a blur round stays open (the picture is sharp at 40 s, then 20 more seconds to answer)
+BLUR_COOLDOWN = 30  # seconds before the same person can start another blur round
 BLUR_STEP_SECONDS = 4  # the picture gets clearer this often
 BLUR_STEPS = 10  # 100% blur down to 0% in this many steps (10% each)
 BLUR_MAX_RADIUS = 30  # blur strength at 100% (0 = not blurred at all)
@@ -440,7 +457,7 @@ FRAGMENT_COMPLETE_COINS = 10000  # coins for finishing a whole logo (the same fo
 FRAGMENT_COMPLETE_PACKS = 1  # prismatic packs (put in the inventory) for finishing a whole logo
 FRAGMENT_COMPLETE_CHESTS = 1  # Ultra Attack Chests (put in the inventory) for finishing a whole logo
 FRAGMENT_SHOP_KEY = "catchcoins_fragment_shop"
-FRAGMENT_SHOP_PRICE = 7500  # price of the League Fragment in /club shop
+FRAGMENT_SHOP_PRICE = 5000  # price of the League Fragment in /club shop
 FRAGMENT_SHOP_LIMIT = 2  # League fragments you can buy per week
 PUZZLE_BG = (92, 96, 108)  # background colour of the puzzle picture
 
@@ -609,7 +626,7 @@ SHOP_ITEMS = {
     "shard_box": {
         "name": "Manager Shard Box",
         "emoji": "💠",
-        "price": 1500,
+        "price": 3000,
         "info": "1 random shard for a manager you haven't unlocked. Open it from /club inventory",
         "derby_cap": True,
         "shop": "derby",
@@ -698,7 +715,9 @@ SPOTLIGHT_MAX = min(SPOTLIGHT_MAX, 25 - len([item for item in SHOP_ITEMS.values(
 
 CLUB_GROUP = "club"  # the /club command group
 QUESTS_GROUP = "quests"  # the /quests command group (weekly and daily quests)
-GUESS_COMMAND = "guesstheclub"
+GUESS_GROUP = "guess"  # the /guess command group: club, piece, blur, palette, silhouette, zoom, scramble
+GUESS_MODES = ("club", "piece", "blur", "palette", "silhouette", "zoom", "scramble")  # the subcommands of /guess, in the order the help shows them
+GUESS_COMMAND = "club"
 
 
 def side_names(count: int):
@@ -916,6 +935,16 @@ def hard_reward(club: Club, tier: str = "normal") -> int:
 def palette_reward(club: Club) -> int:
     """Coins for winning a palette round: a base plus the legacy and featured bonuses (palette rounds are never a special version)."""
     total = PALETTE_BASE_REWARD
+    if club.is_legacy:
+        total += LEGACY_REWARD
+    if club.featured:
+        total += FEATURED_REWARD
+    return total
+
+
+def club_bonus_reward(club: Club, base: int) -> int:
+    """Coins for winning a round that always shows a normal version (silhouette, zoom, scramble): a base plus the legacy and featured bonuses."""
+    total = base
     if club.is_legacy:
         total += LEGACY_REWARD
     if club.featured:
@@ -2078,6 +2107,185 @@ def build_palette_image(data: bytes) -> bytes:
     out = io.BytesIO()
     card.save(out, format="PNG")
     return out.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# /guess: the piece, silhouette, zoom and scramble pictures
+# ---------------------------------------------------------------------------
+
+
+def _round_card(width: int = 900, height: int = 600, bg=(24, 25, 28, 255)) -> Image.Image:
+    card = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    ImageDraw.Draw(card).rounded_rectangle([0, 0, width - 1, height - 1], radius=36, fill=bg, outline=(70, 72, 80, 255), width=3)
+    return card
+
+
+def _png_bytes(image: Image.Image) -> bytes:
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
+def _convex_hull(points: list) -> list:
+    points = sorted(set(points))
+    if len(points) <= 2:
+        return points
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower: list = []
+    for p in points:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    upper: list = []
+    for p in reversed(points):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def logo_solidity(data: bytes) -> float:
+    """How much of its convex hull the logo's outline fills (1.0 = a plain blob like a circle or a shield, lower = a distinctive shape)."""
+    logo = fit_logo(data, 96, 96)
+    alpha = logo.getchannel("A").point(lambda v: 255 if v > 40 else 0)
+    width, height = alpha.size
+    px = alpha.load()
+    area = 0
+    points = []
+    for y in range(height):
+        row = [x for x in range(width) if px[x, y]]
+        area += len(row)
+        if row:
+            points.append((row[0], y))
+            points.append((row[-1] + 1, y))
+    for x in range(width):
+        col = [y for y in range(height) if px[x, y]]
+        if col:
+            points.append((x, col[0]))
+            points.append((x, col[-1] + 1))
+    hull = _convex_hull(points)
+    if len(hull) < 3 or area == 0:
+        return 1.0
+    hull_area = abs(sum(hull[i][0] * hull[(i + 1) % len(hull)][1] - hull[(i + 1) % len(hull)][0] * hull[i][1] for i in range(len(hull)))) / 2
+    return min(1.0, area / hull_area) if hull_area else 1.0
+
+
+def build_silhouette_image(data: bytes) -> bytes:
+    """The logo as one solid dark shape on a light card, 900 x 600."""
+    logo = fit_logo(data, 640, 480)
+    mask = logo.getchannel("A").point(lambda v: 255 if v > 60 else 0)
+    shape = Image.new("RGBA", logo.size, (0, 0, 0, 0))
+    shape.paste((14, 15, 18, 255), mask=mask)
+    card = _round_card(bg=(226, 228, 234, 255))
+    card.alpha_composite(shape, ((900 - shape.width) // 2, (600 - shape.height) // 2))
+    return _png_bytes(card)
+
+
+def build_piece_image(data: bytes, rng=None) -> bytes:
+    """One of the 16 puzzle squares of the logo (never an empty one), enlarged on a grey card, 900 x 600."""
+    rng = rng or random
+    logo = fit_logo(data, 1200, 1200)
+    fills = puzzle_fills(logo)
+    usable = [index for index, fill in enumerate(fills) if fill >= PUZZLE_MIN_FILL]
+    strong = [index for index in usable if fills[index] >= PUZZLE_FIRST_FILL] or usable or list(range(len(fills)))
+    index = rng.choice(strong)
+    piece = logo.crop(puzzle_box(logo.size, index))
+    scale = min(520 / max(1, piece.width), 520 / max(1, piece.height))
+    piece = piece.resize((max(1, round(piece.width * scale)), max(1, round(piece.height * scale))), Image.LANCZOS)
+    card = _round_card(bg=PUZZLE_BG + (255,))
+    card.alpha_composite(piece, ((900 - piece.width) // 2, (600 - piece.height) // 2))
+    return _png_bytes(card)
+
+
+def _zoom_focus(canvas: Image.Image, window: tuple, alpha: Image.Image | None = None) -> tuple:
+    """The centre (in canvas pixels) of the busiest window of this size, so the first zoomed picture shows real detail.
+    Windows that are mostly empty background do not count."""
+    small_w, small_h = 90, 60
+    rgb = canvas.convert("RGB").resize((small_w, small_h), Image.BILINEAR)
+    edges = [ImageChops.add(*[c.filter(ImageFilter.FIND_EDGES) for c in rgb.split()[:2]]), rgb.split()[2].filter(ImageFilter.FIND_EDGES)]
+    thumb = ImageChops.add(edges[0], edges[1])
+    cover = (alpha or Image.new("L", canvas.size, 255)).resize((small_w, small_h), Image.BILINEAR).point(lambda v: 1 if v > 128 else 0)
+    px = thumb.load()
+    cpx = cover.load()
+    ww = max(2, int(small_w / window[0]))
+    wh = max(2, int(small_h / window[1]))
+    integral = [[0] * (small_w + 1) for _ in range(small_h + 1)]
+    area = [[0] * (small_w + 1) for _ in range(small_h + 1)]
+    for y in range(small_h):
+        run = 0
+        run_area = 0
+        for x in range(small_w):
+            run += px[x, y]
+            run_area += cpx[x, y]
+            integral[y + 1][x + 1] = integral[y][x + 1] + run
+            area[y + 1][x + 1] = area[y][x + 1] + run_area
+    best, spot = -1.0, (small_w // 2, small_h // 2)
+    for y in range(0, small_h - wh + 1):
+        for x in range(0, small_w - ww + 1):
+            total = integral[y + wh][x + ww] - integral[y][x + ww] - integral[y + wh][x] + integral[y][x]
+            inside = (area[y + wh][x + ww] - area[y][x + ww] - area[y + wh][x] + area[y][x]) / (ww * wh)
+            score = total * inside * inside
+            if score > best:
+                best, spot = score, (x + ww / 2, y + wh / 2)
+    return spot[0] / small_w * canvas.width, spot[1] / small_h * canvas.height
+
+
+def build_zoom_frames(data: bytes) -> list:
+    """One 900 x 600 picture for every ZOOM_LEVELS entry, from a close-up of the busiest part of the logo to the whole logo."""
+    width, height, factor = 900, 600, 3
+    big = Image.new("RGB", (width * factor, height * factor), (24, 25, 28))
+    logo = fit_logo(data, 780 * factor, 520 * factor)
+    big.paste(logo, ((big.width - logo.width) // 2, (big.height - logo.height) // 2), logo)
+    shape = Image.new("L", big.size, 0)
+    shape.paste(logo.getchannel("A"), ((big.width - logo.width) // 2, (big.height - logo.height) // 2))
+    cx, cy = _zoom_focus(big, (ZOOM_LEVELS[0], ZOOM_LEVELS[0]), shape)
+    mask = Image.new("L", (width, height), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, width - 1, height - 1], radius=36, fill=255)
+    frames = []
+    for zoom in ZOOM_LEVELS:
+        cw, ch = big.width / zoom, big.height / zoom
+        left = min(max(0.0, cx - cw / 2), big.width - cw)
+        top = min(max(0.0, cy - ch / 2), big.height - ch)
+        view = big.crop((round(left), round(top), round(left + cw), round(top + ch))).resize((width, height), Image.LANCZOS)
+        out = view.convert("RGBA")
+        out.putalpha(mask)
+        frames.append(_png_bytes(out))
+    return frames
+
+
+def scramble_order(count: int, rng=None) -> list:
+    """A shuffle of 0..count-1 where no number stays in its place."""
+    rng = rng or random
+    order = list(range(count))
+    for _ in range(200):
+        rng.shuffle(order)
+        if all(order[i] != i for i in range(count)):
+            return order
+    return order[1:] + order[:1]
+
+
+def build_scramble_image(data: bytes, rng=None) -> bytes:
+    """The logo cut into SCRAMBLE_GRID x SCRAMBLE_GRID tiles that are shuffled around, 900 x 600."""
+    grid = SCRAMBLE_GRID
+    logo = fit_logo(data, 800, 520)
+    logo = logo.resize((max(grid, logo.width // grid * grid), max(grid, logo.height // grid * grid)), Image.LANCZOS)
+    tw, th = logo.width // grid, logo.height // grid
+    tiles = [logo.crop((c * tw, r * th, (c + 1) * tw, (r + 1) * th)) for r in range(grid) for c in range(grid)]
+    order = scramble_order(len(tiles), rng)
+    board = Image.new("RGBA", logo.size, (0, 0, 0, 0))
+    for slot, tile_index in enumerate(order):
+        board.alpha_composite(tiles[tile_index], ((slot % grid) * tw, (slot // grid) * th))
+    card = _round_card()
+    ox, oy = (900 - board.width) // 2, (600 - board.height) // 2
+    card.alpha_composite(board, (ox, oy))
+    pen = ImageDraw.Draw(card)
+    for k in range(grid + 1):
+        pen.line([(ox + k * tw, oy), (ox + k * tw, oy + grid * th)], fill=(70, 72, 80, 255), width=2)
+        pen.line([(ox, oy + k * th), (ox + grid * tw, oy + k * th)], fill=(70, 72, 80, 255), width=2)
+    return _png_bytes(card)
 
 
 def build_twin_image(items) -> bytes:
@@ -3301,7 +3509,11 @@ def _build_quest_pool():
 
     # ---- easy
     _quest("catch25", "easy", "catch", "Catch {target} clubs", 25, _event("catch"))
-    _quest("hard3", "easy", "hardmode", "Catch {target} clubs in /guesstheclubhard", 3, _event("catch", lambda e, q: e["hard"]))
+    _quest("hard3", "easy", "hardmode", "Win {target} rounds of /guess piece", 3, _event("catch", lambda e, q: e.get("mode") == "piece"))
+    _quest("gclub5", "easy", "guessclub", "Win {target} rounds of /guess club", 5, _event("catch", lambda e, q: e.get("mode") == "club"))
+    _quest("sil3", "easy", "silhouette", "Win {target} rounds of /guess silhouette", 3, _event("catch", lambda e, q: e.get("mode") == "silhouette"))
+    _quest("zoom3", "easy", "zoom", "Win {target} rounds of /guess zoom", 3, _event("catch", lambda e, q: e.get("mode") == "zoom"))
+    _quest("scr3", "easy", "scramble", "Win {target} rounds of /guess scramble", 3, _event("catch", lambda e, q: e.get("mode") == "scramble"))
     _quest("twin", "easy", "round", "Catch both clubs in a twin round", 1, _event("round", lambda e, q: e["size"] >= 2 and e["caught"] == 2))
     _quest("legacy2", "easy", "legacy", "Catch {target} legacy clubs", 2, _event("catch", lambda e, q: e["legacy"]))
     _quest("daily3", "easy", "daily", "Claim /earncoins daily {target} times", 3, _event("daily"))
@@ -3310,6 +3522,7 @@ def _build_quest_pool():
     _quest("winlong1", "easy", "longwin", "Win a long game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
     _quest("puzzle1", "easy", "puzzle", "Win a puzzle with /club puzzle", 1, _event("puzzle", lambda e, q: e["win"]))
     _quest("derby_play1", "easy", "derby", "Play 1 Derby Clash game with /derbyclash standard", 1, _event("derby"))
+    _quest("season1", "easy", "season", "Play {target} Season game with /season matchday", 1, _event("season"))
     _quest("odyssey_play1", "easy", "derby_odyssey", "Play 1 Derby Clash Odyssey with /derbyclash odyssey", 1, _event("odyssey_start"))
     _quest("roulette_play1", "easy", "derby_roulette", "Play 1 Derby Clash game with /derbyclash roulette", 1, _event("derby", lambda e, q: bool(e.get("roulette"))))
     _quest("scout1", "easy", "scout", "Finish a scouting mission with /club scout", 1, _event("scout"))
@@ -3317,8 +3530,8 @@ def _build_quest_pool():
     # The old cash-out quest: no longer handed out (replaced by the play quest), but kept so quests players already have still work.
     _quest("redcard1", "easy", "redcard", "Cash out a Red Card Run with /redcard run", 1, _event("redcard"), hidden=True)
     _quest("auctionbid1", "easy", "auctionbid", "Place a bid on an auction with /auction bid", 1, _event("auction_bid"))
-    _quest("blur3", "easy", "blur", "Win {target} rounds of /guesstheclubblur", 3, _event("catch", lambda e, q: bool(e.get("blur"))))
-    _quest("palette1", "easy", "palette", "Win a round of /guesstheclubpalette", 1, _event("catch", lambda e, q: bool(e.get("palette"))))
+    _quest("blur3", "easy", "blur", "Win {target} rounds of /guess blur", 3, _event("catch", lambda e, q: e.get("mode") == "blur"))
+    _quest("palette3", "easy", "palette", "Win {target} rounds of /guess palette", 3, _event("catch", lambda e, q: e.get("mode") == "palette"))
     _quest("auctionlist1", "easy", "auction", "List a club for auction with /auction sell", 1, _event("auction_list"))
     _quest("bank500", "easy", "bankdeposit", "Deposit {target} coins in the bank with /bank deposit", 500, _event("bank_deposit", amount=lambda e, q: e["amount"]))
     _quest("bank1000", "medium", "bankdeposit", "Deposit {target} coins in the bank with /bank deposit", 1000, _event("bank_deposit", amount=lambda e, q: e["amount"]))
@@ -3362,7 +3575,12 @@ def _build_quest_pool():
     # ---- medium
     _quest("catch50", "medium", "catch", "Catch {target} clubs", 50, _event("catch"))
     _quest("endless5", "medium", "endless", "Score {target} in a row in /penalty endless", 5, _streak)
-    _quest("hard10", "medium", "hardmode", "Catch {target} clubs in /guesstheclubhard", 10, _event("catch", lambda e, q: e["hard"]))
+    _quest("hard10", "medium", "hardmode", "Win {target} rounds of /guess piece", 10, _event("catch", lambda e, q: e.get("mode") == "piece"))
+    _quest("gclub25", "medium", "guessclub", "Win {target} rounds of /guess club", 25, _event("catch", lambda e, q: e.get("mode") == "club"))
+    _quest("palette10", "medium", "palette", "Win {target} rounds of /guess palette", 10, _event("catch", lambda e, q: e.get("mode") == "palette"))
+    _quest("sil10", "medium", "silhouette", "Win {target} rounds of /guess silhouette", 10, _event("catch", lambda e, q: e.get("mode") == "silhouette"))
+    _quest("zoom10", "medium", "zoom", "Win {target} rounds of /guess zoom", 10, _event("catch", lambda e, q: e.get("mode") == "zoom"))
+    _quest("scr10", "medium", "scramble", "Win {target} rounds of /guess scramble", 10, _event("catch", lambda e, q: e.get("mode") == "scramble"))
     for name in FAMILY_QUEST_GROUPS:
         _quest(
             f"fam10_{name.lower()}", "medium", "family", "Catch {target} clubs from {family}", 10,
@@ -3396,9 +3614,10 @@ def _build_quest_pool():
     _quest("scout3", "medium", "scoutmany", "Finish {target} scouting missions (any mode)", 3, _event("scout"))
     _quest("auctionwin1", "medium", "auctionwin", "Win an auction with /auction", 1, _event("auction_won"))
     _quest("redcardcash3", "medium", "redcardmany", "Cash out {target} Red Card Runs (any mode)", 3, _event("redcard"))
-    _quest("blur5", "medium", "blur", "Win {target} rounds of /guesstheclubblur", 5, _event("catch", lambda e, q: bool(e.get("blur"))))
+    _quest("blur10", "medium", "blur", "Win {target} rounds of /guess blur", 10, _event("catch", lambda e, q: e.get("mode") == "blur"))
     _quest("redcardx1", "medium", "redcardx", "Cash out an extreme Red Card Run (choose Extreme in /redcard run)", 1, _event("redcard", lambda e, q: e["extreme"]))
     _quest("qmwin3", "medium", "qmwinmany", "Win {target} quick matches (any mode, draws don't count)", 3, _event("quickmatch", lambda e, q: e["win"]))
+    _quest("season3", "medium", "season", "Play {target} Season games with /season matchday", 3, _event("season"))
     _quest("derby_win3", "medium", "derby", "Win {target} Derby Clash games (any difficulty)", 3, _event("derby", lambda e, q: e["win"] and e["mode"] != "friend"))
     _quest("derby_friend1", "medium", "derby", "Win 1 Derby Clash game against a friend with /derbyclash standard", 1, _event("derby", lambda e, q: e["win"] and e["mode"] == "friend"))
     _quest("roulette_win3", "medium", "derby_roulette", "Win {target} Derby Clash games with /derbyclash roulette", 3, _event("derby", lambda e, q: e["win"] and bool(e.get("roulette"))))
@@ -3413,7 +3632,13 @@ def _build_quest_pool():
     _quest("secret1", "hard", "secret", "Catch a secret club (from a spawn or a guess game)", 1, _event("catch", lambda e, q: bool(e.get("secret"))), luck=True)
     _quest("daily6", "hard", "daily", "Claim /earncoins daily {target} times", 6, _event("daily"))
     _quest("catch100", "hard", "catch", "Catch {target} clubs", 100, _event("catch"))
-    _quest("hard25", "hard", "hardmode", "Catch {target} clubs in /guesstheclubhard", 25, _event("catch", lambda e, q: e["hard"]))
+    _quest("hard25", "hard", "hardmode", "Win {target} rounds of /guess piece", 25, _event("catch", lambda e, q: e.get("mode") == "piece"))
+    _quest("gclub75", "hard", "guessclub", "Win {target} rounds of /guess club", 75, _event("catch", lambda e, q: e.get("mode") == "club"))
+    _quest("blur25", "hard", "blur", "Win {target} rounds of /guess blur", 25, _event("catch", lambda e, q: e.get("mode") == "blur"))
+    _quest("palette25", "hard", "palette", "Win {target} rounds of /guess palette", 25, _event("catch", lambda e, q: e.get("mode") == "palette"))
+    _quest("sil25", "hard", "silhouette", "Win {target} rounds of /guess silhouette", 25, _event("catch", lambda e, q: e.get("mode") == "silhouette"))
+    _quest("zoom25", "hard", "zoom", "Win {target} rounds of /guess zoom", 25, _event("catch", lambda e, q: e.get("mode") == "zoom"))
+    _quest("scr25", "hard", "scramble", "Win {target} rounds of /guess scramble", 25, _event("catch", lambda e, q: e.get("mode") == "scramble"))
     for name in FAMILY_QUEST_GROUPS:
         amount = 25 if name == "Other" else 20
         _quest(
@@ -3446,6 +3671,7 @@ def _build_quest_pool():
     _quest("gkwin5", "hard", "keeperwin", "Win {target} games of /penalty goalkeeper", 5, _keeper_win)
     _quest("scout10", "hard", "scoutmany", "Finish {target} scouting missions (any mode)", 10, _event("scout"))
     _quest("qmwin10", "hard", "qmwinmany", "Win {target} quick matches (any mode, draws don't count)", 10, _event("quickmatch", lambda e, q: e["win"]))
+    _quest("season5", "hard", "season", "Play {target} Season games with /season matchday", 5, _event("season"))
     _quest("derby_extreme1", "hard", "derby", "Win 1 Extreme Derby Clash game", 1, _event("derby", lambda e, q: e["win"] and e["mode"] == "extreme"))
     _quest("hardpuzzle5", "hard", "hardpuzzle", "Win {target} hard puzzles with /club puzzle-hard", 5, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
 
@@ -3462,7 +3688,7 @@ _build_quest_pool()
 DAILY_POOL = {
     # easy
     "dclaim", "dclaimpack", "dcatch5", "hard3", "twin", "puzzle1", "winbot1", "freeplay5", "featured1", "spend250", "goals20",
-    "playbot5", "gkwin1", "gksaves2", "buyticket1", "new5", "speed5", "perfect_any", "modes3", "winlong1", "palette1", "derby_play1", "odyssey_play1", "roulette_play1",
+    "playbot5", "gkwin1", "gksaves2", "buyticket1", "new5", "speed5", "perfect_any", "modes3", "winlong1", "palette3", "derby_play1", "odyssey_play1", "roulette_play1",
     # medium
     "bank500", "bank1000", "dcatch15", "derby_win3", "derby_friend1", "roulette_win3", "endless5", "rankup_shiny", "hardpuzzle1", "directions", "speed4", "perfect_friend", "buyticket5", "winbot3",
 }
@@ -3518,9 +3744,10 @@ def family_group(club) -> str | None:
     return None
 
 
-def catch_event(club: Club, tier: str, is_new: bool, hard: bool, seconds: float | None, blur: bool = False, palette: bool = False) -> dict:
+def catch_event(club: Club, tier: str, is_new: bool, hard: bool, seconds: float | None, blur: bool = False, palette: bool = False, mode: str = "") -> dict:
     return {
         "kind": "catch",
+        "mode": mode,  # which /guess mode it came from: club, piece, blur, palette, silhouette, zoom or scramble ("" for anything else)
         "hard": hard,
         "blur": blur,
         "palette": palette,
@@ -3981,15 +4208,15 @@ def fragment_event(ev: dict) -> bool:
     return False
 
 
-async def grant_fragment(player: Player, stats: dict, rng=random) -> dict | None:
-    """Give the player one random fragment they don't have yet. The caller holds the user lock and saves the player.
+async def grant_fragment(player: Player, stats: dict, rng=random, only_logo=None) -> dict | None:
+    """Give the player one random fragment they don't have yet (of one logo if `only_logo` is given). The caller holds the user lock and saves the player.
 
     `stats` (the player's progress numbers) is changed in place when a logo is finished. Coins for a finished logo are
     NOT paid here: the caller pays result["coins"] after saving. Returns None if there is nothing left to give.
     """
     logos = await load_logos()
     owned = get_fragments(player.extra_data)
-    pool = [(logo, n) for logo in logos for n in range(FRAGMENT_COUNT) if n not in owned.get(logo.id, [])]
+    pool = [(logo, n) for logo in logos for n in range(FRAGMENT_COUNT) if n not in owned.get(logo.id, []) and (only_logo is None or logo.id == only_logo.id)]
     if not pool:
         return None
     logo, number = rng.choice(pool)
@@ -5395,7 +5622,7 @@ class AnswerModal(discord.ui.Modal, title="Which club is this?"):
             await quiz.close(quiz.embed)
             await fire_quest(
                 user.id,
-                catch_event(quiz.club, quiz.tier, is_new, quiz.hard, answer_seconds(interaction, quiz.message), blur=isinstance(quiz, BlurQuizView), palette=isinstance(quiz, PaletteQuizView)),
+                catch_event(quiz.club, quiz.tier, is_new, quiz.hard, answer_seconds(interaction, quiz.message), blur=quiz.mode == "blur", palette=quiz.mode == "palette", mode=quiz.mode),
                 interaction,
             )
         else:
@@ -5436,8 +5663,9 @@ class QuizView(discord.ui.View):
         self.wrong_users: set[int] = set()
         self.message = None
         self.hard = hard
+        self.mode = "club"  # which /guess mode this round is (the quests count wins per mode)
         if hard:
-            self.remove_item(self.hint_button)  # no hints in hard mode
+            self.remove_item(self.hint_button)  # no hints in piece mode
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return await interaction.client.blacklist_check(interaction)
@@ -5515,14 +5743,18 @@ class QuizView(discord.ui.View):
         await interaction.response.edit_message(embed=self.embed, view=self)
 
 
-class PaletteQuizView(QuizView):
-    """A /guesstheclubpalette round. The picture is a pie chart of the logo's colours; when the round ends (a win, a skip or time running
-    out) the original message shows the answer and the club's picture instead."""
+class RevealQuizView(QuizView):
+    """A picture round (palette, piece, silhouette, zoom, scramble). When it ends (a win, a skip or time running out) the message shows
+    the answer and the club's real picture instead of the puzzle picture."""
 
-    def __init__(self, club: Club, answers: set[str], embed: discord.Embed, starter_id: int, reward: int, reveal_image: bytes):
-        super().__init__(club, "normal", answers, embed, starter_id, reward, timeout=PALETTE_TIME)
+    def __init__(self, club: Club, tier: str, answers: set[str], embed: discord.Embed, starter_id: int, reward: int, reveal_image: bytes, mode: str, timeout: float, hint: bool = True, legacy_hint: bool = False):
+        super().__init__(club, tier, answers, embed, starter_id, reward, timeout=timeout, hard=(mode == "piece"))
+        self.mode = mode
         self.reveal_image = reveal_image
         self.revealed = False
+        self.legacy_hint = legacy_hint
+        if not hint and not self.hard:
+            self.remove_item(self.hint_button)
 
     def reveal_file(self) -> discord.File:
         return discord.File(io.BytesIO(self.reveal_image), filename="club_reveal.png")
@@ -5554,12 +5786,10 @@ class PaletteQuizView(QuizView):
             return
         self.hint_used = True
         button.disabled = True
-        legacy = "This **IS** a legacy club." if self.club.is_legacy else "This is **NOT** a legacy club."
-        self.embed.add_field(
-            name="Hint",
-            value=f"Family: **{club_family_name(self.club)}**\n`{make_hint(self.club.name)}`\n{legacy}",
-            inline=False,
-        )
+        value = f"Family: **{club_family_name(self.club)}**\n`{make_hint(self.club.name)}`"
+        if self.legacy_hint:
+            value += "\n" + ("This **IS** a legacy club." if self.club.is_legacy else "This is **NOT** a legacy club.")
+        self.embed.add_field(name="Hint", value=value, inline=False)
         await interaction.response.edit_message(embed=self.embed, view=self)
 
     @discord.ui.button(label="Skip", style=discord.ButtonStyle.danger)
@@ -5582,11 +5812,49 @@ class PaletteQuizView(QuizView):
         self.revealed = True
 
 
+class PaletteQuizView(RevealQuizView):
+    """A /guess palette round: the picture is a pie chart of the logo's colours."""
+
+    def __init__(self, club: Club, answers: set[str], embed: discord.Embed, starter_id: int, reward: int, reveal_image: bytes):
+        super().__init__(club, "normal", answers, embed, starter_id, reward, reveal_image, "palette", PALETTE_TIME, legacy_hint=True)
+
+
+class ZoomQuizView(RevealQuizView):
+    """A /guess zoom round: the picture starts as a close-up and zooms out every few seconds (no speed bonus, the prize is flat)."""
+
+    def __init__(self, club: Club, answers: set[str], embed: discord.Embed, starter_id: int, reward: int, reveal_image: bytes, frames: list):
+        super().__init__(club, "normal", answers, embed, starter_id, reward, reveal_image, "zoom", ZOOM_TIME)
+        self.frames = frames
+        self.started = time.monotonic()
+        self.task: asyncio.Task | None = None
+
+    def start_animation(self):
+        self.task = asyncio.create_task(self.animate())
+
+    async def close(self, embed: discord.Embed | None = None):
+        if self.task is not None and self.task is not asyncio.current_task():
+            self.task.cancel()
+        await super().close(embed)
+
+    async def animate(self):
+        try:
+            for step in range(1, len(self.frames)):
+                await asyncio.sleep(max(0.0, self.started + step * ZOOM_STEP_SECONDS - time.monotonic()))
+                if self.finished or self.message is None:
+                    return
+                await self.message.edit(embed=self.embed, attachments=[discord.File(io.BytesIO(self.frames[step]), filename="club.png")])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("Could not zoom out the round picture", exc_info=True)
+
+
 class BlurQuizView(QuizView):
-    """A /guesstheclubblur round: the picture sharpens every few seconds and the prize shrinks with it."""
+    """A /guess blur round: the picture sharpens every few seconds and the prize shrinks with it."""
 
     def __init__(self, club: Club, tier: str, answers: set[str], embed: discord.Embed, starter_id: int, data: bytes, intro: str):
         super().__init__(club, tier, answers, embed, starter_id, 0, timeout=BLUR_TIME)
+        self.mode = "blur"
         self.remove_item(self.hint_button)  # no hints in blur mode
         self.data = data
         self.intro = intro
@@ -5666,7 +5934,7 @@ class TwinAnswerModal(discord.ui.Modal):
             await interaction.followup.send(text)
             await quiz.after_solve(index)
             quiz.catches[user.id] = quiz.catches.get(user.id, 0) + 1
-            await fire_quest(user.id, catch_event(club, tier, is_new, False, answer_seconds(interaction, quiz.message)), interaction)
+            await fire_quest(user.id, catch_event(club, tier, is_new, False, answer_seconds(interaction, quiz.message), mode="club"), interaction)
             await fire_quest(user.id, {"kind": "round", "size": len(quiz.clubs), "caught": quiz.catches[user.id]}, interaction)
         else:
             quiz.wrong_users[index].add(user.id)
@@ -8822,7 +9090,7 @@ def lottery_reset() -> datetime:
 async def roll_lottery(gold: bool):
     """Fill the boxes. Returns one entry per box: (club, tier), or None for an empty box (None if there are no clubs).
 
-    Clubs are picked and given a tier the same way as in /guesstheclub. In the gold lottery every box has a club and
+    Clubs are picked and given a tier the same way as in /guess club. In the gold lottery every box has a club and
     one box is made at least shiny, so it can never be a plain club.
     """
     if gold:
@@ -10612,16 +10880,17 @@ async def load_scout_rows() -> list[tuple[int, int, int, int]]:
 # /club help: every command of the package, sorted into categories
 # ---------------------------------------------------------------------------
 
-HELP_GROUPS = ("earncoins", CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "bank", "clubtrade", "adminclub")  # command groups that belong to the package
-HELP_TOP = (GUESS_COMMAND, HARD_COMMAND, BLUR_COMMAND, PALETTE_COMMAND)  # single commands that belong to the package
+HELP_GROUPS = ("earncoins", GUESS_GROUP, CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "season", "bank", "clubtrade", "adminclub")  # command groups that belong to the package
+HELP_TOP: tuple = ()  # single commands (none left: the guess modes are all in /guess now) that belong to the package
 HELP_ADMIN = ("club resetprogress", "adminclub itemgive", "adminclub spawnchannel", "auction channel", "auction pingrole", "derbyclash grant", "bank channel")  # only shown to admins
 HELP_CATEGORIES = (
     ("📚", "Your collection", ("club gallery", "club collection", "club info", "club last", "clubtrade", "club showcase", "club favourite", "club theme", "club frame", "club title", "club rankup", "club leaderboards", "club inventory", "club help")),
     ("🪙", "Economy", ("earncoins daily", "earncoins weekly", "club pack-daily", "club scout", "club shop", "club bounty", "club pass", "club coindrop", "bank")),
-    ("🎮", "Games", (GUESS_COMMAND, HARD_COMMAND, BLUR_COMMAND, PALETTE_COMMAND, "club lottery", "club puzzle", "club puzzle-hard", "club quickmatch", "penalty", "redcard")),
+    ("🎮", "Games", tuple(f"{GUESS_GROUP} {mode}" for mode in GUESS_MODES) + ("club lottery", "club puzzle", "club puzzle-hard", "club quickmatch", "penalty", "redcard")),
     ("🔨", "Auctions", ("auction",)),
     ("📜", "Quests", ("quests",)),
     ("⚔️", "Derby Clash", ("derbyclash",)),
+    ("🏟️", "Season", ("season setup", "season league", "season start", "season matchday", "season table", "season fixtures", "season opponent", "season team", "season prizes", "season history", "season abandon")),
 )
 
 
@@ -10706,8 +10975,8 @@ class HelpView(discord.ui.View):
 # ===================================================================== Bounties (/club bounty)
 BOUNTY_PLAN = {
     # kind: (bounties running at once, copies that fill one, coins per copy, prismatic packs per copy)
-    "normal": (3, 10, 500, 0),
-    "shiny": (1, 5, 1500, 0),
+    "normal": (3, 10, 750, 0),
+    "shiny": (1, 5, 2000, 0),
     "special": (1, 2, 5000, 1),
 }
 BOUNTY_KIND_TEXT = {"normal": "🟢 Normal copies", "shiny": "💎 Shiny copies", "special": "🌈 Prismatic, cosmic or eclipse copies"}
@@ -12696,29 +12965,46 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
         )
 
 
-class ClubGame(commands.Cog):
+class ClubGame(commands.GroupCog, name=GUESS_GROUP):
+    """Guess the club from its picture."""
+
     def __init__(self, bot):
         self.bot = bot
         self.cooldowns: dict[int, float] = {}
         self.hard_cooldowns: dict[int, float] = {}
         self.blur_cooldowns: dict[int, float] = {}
         self.palette_cooldowns: dict[int, float] = {}
+        self.silhouette_cooldowns: dict[int, float] = {}
+        self.zoom_cooldowns: dict[int, float] = {}
+        self.scramble_cooldowns: dict[int, float] = {}
         self.rounds: dict = {}
 
-    @app_commands.command(name=GUESS_COMMAND)
-    async def guess_the_club(self, interaction: discord.Interaction):
-        """Guess the club from its picture."""
+    async def can_start(self, interaction: discord.Interaction, cooldowns: dict) -> float | None:
+        """Checks that no round is running in this channel and the player's cooldown is over. Returns the time on the clock, or None (already answered)."""
         current = self.rounds.get(interaction.channel_id)
         if current is not None and not current.finished:
             await interaction.response.send_message("There's already a round running in this channel!", ephemeral=True)
-            return
-
+            return None
         now = time.monotonic()
-        wait = self.cooldowns.get(interaction.user.id, 0) - now
+        wait = cooldowns.get(interaction.user.id, 0) - now
         if wait > 0:
             await interaction.response.send_message(f"Slow down! Try again in {int(wait) + 1} seconds.", ephemeral=True)
-            return
+            return None
+        return now
 
+    async def one_club(self, interaction: discord.Interaction):
+        picks = await pick_clubs(1, secret=True)
+        if not picks:
+            await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
+            return None
+        await interaction.response.defer()
+        return picks[0]
+
+    @app_commands.command(name=GUESS_COMMAND, description="Guess the club from its logo. Twin and triple rounds can show up.")
+    async def guess_the_club(self, interaction: discord.Interaction):
+        now = await self.can_start(interaction, self.cooldowns)
+        if now is None:
+            return
         roll = random.random()
         picks = await pick_clubs(3 if roll < TRIPLE_CHANCE else 2 if roll < TRIPLE_CHANCE + TWIN_CHANCE else 1, secret=True)
         if not picks:
@@ -12731,71 +13017,87 @@ class ClubGame(commands.Cog):
         else:
             await self.start_single(interaction, picks[0][0], picks[0][1], now)
 
-    @app_commands.command(name=HARD_COMMAND)
+    @app_commands.command(name=HARD_COMMAND, description="You only see 1 square of the logo. Nicknames count.")
     async def guess_the_club_hard(self, interaction: discord.Interaction):
-        """Hard mode: one blurry club, and only the exact official name counts."""
-        current = self.rounds.get(interaction.channel_id)
-        if current is not None and not current.finished:
-            await interaction.response.send_message("There's already a round running in this channel!", ephemeral=True)
+        now = await self.can_start(interaction, self.hard_cooldowns)
+        if now is None:
             return
-
-        now = time.monotonic()
-        wait = self.hard_cooldowns.get(interaction.user.id, 0) - now
-        if wait > 0:
-            await interaction.response.send_message(f"Slow down! Try again in {int(wait) + 1} seconds.", ephemeral=True)
+        pick = await self.one_club(interaction)
+        if pick is None:
             return
+        await self.start_piece(interaction, pick[0], pick[1], now)
 
-        picks = await pick_clubs(1, secret=True)
-        if not picks:
-            await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
-            return
-
-        await interaction.response.defer()
-        await self.start_single(interaction, picks[0][0], picks[0][1], now, hard=True)
-
-    @app_commands.command(name=BLUR_COMMAND)
+    @app_commands.command(name=BLUR_COMMAND, description="The logo starts blurry and sharpens every 4 seconds. Faster answers pay more.")
     async def guess_the_club_blur(self, interaction: discord.Interaction):
-        """The logo starts blurry and sharpens every 4 seconds. Faster answers pay more coins."""
-        current = self.rounds.get(interaction.channel_id)
-        if current is not None and not current.finished:
-            await interaction.response.send_message("There's already a round running in this channel!", ephemeral=True)
+        now = await self.can_start(interaction, self.blur_cooldowns)
+        if now is None:
             return
-
-        now = time.monotonic()
-        wait = self.blur_cooldowns.get(interaction.user.id, 0) - now
-        if wait > 0:
-            await interaction.response.send_message(f"Slow down! Try again in {int(wait) + 1} seconds.", ephemeral=True)
+        pick = await self.one_club(interaction)
+        if pick is None:
             return
+        await self.start_blur(interaction, pick[0], pick[1], now)
 
-        picks = await pick_clubs(1, secret=True)
-        if not picks:
-            await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
-            return
-
-        await interaction.response.defer()
-        await self.start_blur(interaction, picks[0][0], picks[0][1], now)
-
-    @app_commands.command(name=PALETTE_COMMAND)
+    @app_commands.command(name=PALETTE_COMMAND, description="Guess the club from the main colours of its logo, shown as a pie chart.")
     async def guess_the_club_palette(self, interaction: discord.Interaction):
-        """Guess the club from the main colours of its logo, shown as a pie chart."""
-        current = self.rounds.get(interaction.channel_id)
-        if current is not None and not current.finished:
-            await interaction.response.send_message("There's already a round running in this channel!", ephemeral=True)
+        now = await self.can_start(interaction, self.palette_cooldowns)
+        if now is None:
             return
-
-        now = time.monotonic()
-        wait = self.palette_cooldowns.get(interaction.user.id, 0) - now
-        if wait > 0:
-            await interaction.response.send_message(f"Slow down! Try again in {int(wait) + 1} seconds.", ephemeral=True)
+        pick = await self.one_club(interaction)
+        if pick is None:
             return
+        await self.start_palette(interaction, pick[0], now)  # the version rolled for the spawn is ignored: palette rounds are always normal
 
-        picks = await pick_clubs(1, secret=True)
-        if not picks:
-            await interaction.response.send_message("There are no clubs yet.", ephemeral=True)
+    @app_commands.command(name=SILHOUETTE_COMMAND, description="Guess the club from the black outline of its logo.")
+    async def guess_the_club_silhouette(self, interaction: discord.Interaction):
+        now = await self.can_start(interaction, self.silhouette_cooldowns)
+        if now is None:
             return
+        pick = await self.one_club(interaction)
+        if pick is None:
+            return
+        await self.start_silhouette(interaction, pick[0], now)
 
-        await interaction.response.defer()
-        await self.start_palette(interaction, picks[0][0], now)  # the version rolled for the spawn is ignored: palette rounds are always normal
+    @app_commands.command(name=ZOOM_COMMAND, description="Starts as an extreme close-up of the logo and zooms out every 12 seconds.")
+    async def guess_the_club_zoom(self, interaction: discord.Interaction):
+        now = await self.can_start(interaction, self.zoom_cooldowns)
+        if now is None:
+            return
+        pick = await self.one_club(interaction)
+        if pick is None:
+            return
+        await self.start_zoom(interaction, pick[0], now)
+
+    @app_commands.command(name=SCRAMBLE_COMMAND, description="The logo is cut into 16 tiles and shuffled. Which club is it?")
+    async def guess_the_club_scramble(self, interaction: discord.Interaction):
+        now = await self.can_start(interaction, self.scramble_cooldowns)
+        if now is None:
+            return
+        pick = await self.one_club(interaction)
+        if pick is None:
+            return
+        await self.start_scramble(interaction, pick[0], now)
+
+    def round_embed(self, title: str, text: str, club: Club, reward_amount: int, seconds: int, extra: str = "", tier: str = "normal") -> discord.Embed:
+        reward = f" The first correct answer wins {reward_amount} {settings.currency_name}." if settings.currency_name else ""
+        lines = ""
+        if tier != "normal":
+            lines += f"{TIER_EMOJI[tier]} **{TIER_NAME[tier]} club!**\n"
+        if club.featured:
+            lines += "🔥 **Featured club!**\n"
+        if club.is_secret:
+            lines += "🟣 **Secret club!**\n"
+        embed = discord.Embed(title=title, description=f"{lines}{text} You have {seconds} seconds.{reward}\n{extra or 'One wrong guess and you are out for this round.'}")
+        if tier != "normal":
+            embed.color = TIER_COLOR[tier]
+        elif club.is_secret:
+            embed.color = SECRET_COLOR
+        embed.set_image(url="attachment://club.png")
+        return embed
+
+    async def send_reveal_round(self, interaction: discord.Interaction, view: RevealQuizView, embed: discord.Embed, image: bytes):
+        message = await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(image), filename="club.png"), view=view, wait=True)
+        view.message = message
+        self.rounds[interaction.channel_id] = view
 
     async def start_palette(self, interaction: discord.Interaction, club: Club, now: float):
         try:
@@ -12819,11 +13121,87 @@ class ClubGame(commands.Cog):
         )
         embed.set_image(url="attachment://club.png")
         view = PaletteQuizView(club, accepted_answers(club), embed, interaction.user.id, reward_amount, reveal)
-        message = await interaction.followup.send(
-            embed=embed, file=discord.File(io.BytesIO(pie), filename="club.png"), view=view, wait=True
-        )
-        view.message = message
-        self.rounds[interaction.channel_id] = view
+        await self.send_reveal_round(interaction, view, embed, pie)
+
+    async def start_piece(self, interaction: discord.Interaction, club: Club, tier: str, now: float):
+        try:
+            data = await asyncio.to_thread(read_image, club)
+            piece = await asyncio.to_thread(build_piece_image, data)
+            reveal = await asyncio.to_thread(build_spawn_image, data, club_kind(club, tier), tier)
+        except Exception:
+            log.exception("Could not build the piece round for club %s", club.name)
+            await interaction.followup.send("Couldn't load this club's image, try again.")
+            return
+
+        self.hard_cooldowns[interaction.user.id] = now + HARD_COOLDOWN
+        reward_amount = hard_reward(club, tier)
+        embed = self.round_embed("Guess the club! (PIECE)", "This is 1 square out of 16 of a club's logo. Which club is it?", club, reward_amount, HARD_TIME, "No hints! One wrong guess and you are out for this round.", tier)
+        view = RevealQuizView(club, tier, accepted_answers(club), embed, interaction.user.id, reward_amount, reveal, "piece", HARD_TIME, hint=False)
+        await self.send_reveal_round(interaction, view, embed, piece)
+
+    async def start_silhouette(self, interaction: discord.Interaction, club: Club, now: float):
+        try:
+            # a plain shape (a bare shield or circle) makes a boring round, so look for a club with a more distinctive outline
+            data = await asyncio.to_thread(read_image, club)
+            best = (await asyncio.to_thread(logo_solidity, data), club, data)
+            tries = 0
+            while best[0] > SILHOUETTE_MAX_SOLIDITY and tries < 8:
+                tries += 1
+                picks = await pick_clubs(1, secret=True)
+                if not picks:
+                    break
+                other = picks[0][0]
+                other_data = await asyncio.to_thread(read_image, other)
+                score = await asyncio.to_thread(logo_solidity, other_data)
+                if score < best[0]:
+                    best = (score, other, other_data)
+            _, club, data = best
+            shape = await asyncio.to_thread(build_silhouette_image, data)
+            reveal = await asyncio.to_thread(build_spawn_image, data, club_kind(club, "normal"), "normal")
+        except Exception:
+            log.exception("Could not build the silhouette round for club %s", club.name)
+            await interaction.followup.send("Couldn't load this club's image, try again.")
+            return
+
+        self.silhouette_cooldowns[interaction.user.id] = now + SILHOUETTE_COOLDOWN
+        reward_amount = club_bonus_reward(club, SILHOUETTE_BASE_REWARD)
+        embed = self.round_embed("Guess the club! (SILHOUETTE)", "This is the outline of a club's logo. Which club is it?", club, reward_amount, SILHOUETTE_TIME)
+        view = RevealQuizView(club, "normal", accepted_answers(club), embed, interaction.user.id, reward_amount, reveal, "silhouette", SILHOUETTE_TIME)
+        await self.send_reveal_round(interaction, view, embed, shape)
+
+    async def start_zoom(self, interaction: discord.Interaction, club: Club, now: float):
+        try:
+            data = await asyncio.to_thread(read_image, club)
+            frames = await asyncio.to_thread(build_zoom_frames, data)
+            reveal = await asyncio.to_thread(build_spawn_image, data, club_kind(club, "normal"), "normal")
+        except Exception:
+            log.exception("Could not build the zoom round for club %s", club.name)
+            await interaction.followup.send("Couldn't load this club's image, try again.")
+            return
+
+        self.zoom_cooldowns[interaction.user.id] = now + ZOOM_COOLDOWN
+        reward_amount = club_bonus_reward(club, ZOOM_BASE_REWARD)
+        embed = self.round_embed("Guess the club! (ZOOM)", f"This is a close-up of a club's logo. It zooms out every {ZOOM_STEP_SECONDS} seconds. Which club is it?", club, reward_amount, ZOOM_TIME)
+        view = ZoomQuizView(club, accepted_answers(club), embed, interaction.user.id, reward_amount, reveal, frames)
+        await self.send_reveal_round(interaction, view, embed, frames[0])
+        view.started = time.monotonic()
+        view.start_animation()
+
+    async def start_scramble(self, interaction: discord.Interaction, club: Club, now: float):
+        try:
+            data = await asyncio.to_thread(read_image, club)
+            board = await asyncio.to_thread(build_scramble_image, data)
+            reveal = await asyncio.to_thread(build_spawn_image, data, club_kind(club, "normal"), "normal")
+        except Exception:
+            log.exception("Could not build the scramble round for club %s", club.name)
+            await interaction.followup.send("Couldn't load this club's image, try again.")
+            return
+
+        self.scramble_cooldowns[interaction.user.id] = now + SCRAMBLE_COOLDOWN
+        reward_amount = club_bonus_reward(club, SCRAMBLE_BASE_REWARD)
+        embed = self.round_embed("Guess the club! (SCRAMBLE)", "The tiles of a club's logo have been shuffled. Which club is it?", club, reward_amount, SCRAMBLE_TIME)
+        view = RevealQuizView(club, "normal", accepted_answers(club), embed, interaction.user.id, reward_amount, reveal, "scramble", SCRAMBLE_TIME)
+        await self.send_reveal_round(interaction, view, embed, board)
 
     async def start_blur(self, interaction: discord.Interaction, club: Club, tier: str, now: float):
         try:
@@ -12858,56 +13236,19 @@ class ClubGame(commands.Cog):
         self.rounds[interaction.channel_id] = view
         view.start_animation()
 
-    async def start_single(self, interaction: discord.Interaction, club: Club, tier: str, now: float, hard: bool = False):
+    async def start_single(self, interaction: discord.Interaction, club: Club, tier: str, now: float):
         try:
             data = await asyncio.to_thread(read_image, club)
-            image = await asyncio.to_thread(
-                build_spawn_image, data, club_kind(club, tier), tier, HARD_BLUR if hard else 0
-            )
+            image = await asyncio.to_thread(build_spawn_image, data, club_kind(club, tier), tier, 0)
         except Exception:
             log.exception("Could not load the image for club %s", club.name)
             await interaction.followup.send("Couldn't load this club's image, try again.")
             return
 
-        if hard:
-            self.hard_cooldowns[interaction.user.id] = now + HARD_COOLDOWN
-            reward_amount = hard_reward(club, tier)
-            seconds = HARD_TIME
-            answers = {normalise(club.name)}  # exact official name only, no alternative names
-        else:
-            self.cooldowns[interaction.user.id] = now + GUESS_COOLDOWN
-            reward_amount = club_reward(club, tier)
-            seconds = GUESS_TIME
-            answers = accepted_answers(club)
-
-        reward = (
-            f" The first correct answer wins {reward_amount} {settings.currency_name}."
-            if settings.currency_name
-            else ""
-        )
-        lines = ""
-        if tier != "normal":
-            lines += f"{TIER_EMOJI[tier]} **{TIER_NAME[tier]} club!**\n"
-        if club.featured:
-            lines += "🔥 **Featured club!**\n"
-        if club.is_secret:
-            lines += "🟣 **Secret club!**\n"
-        rule = (
-            "Hard mode: type the exact official club name. No hints, no nicknames!"
-            if hard
-            else "One wrong guess and you're out for this round."
-        )
-        embed = discord.Embed(
-            title="Guess the club! (HARD)" if hard else "Guess the club!",
-            description=f"{lines}Which club is this? You have {seconds} seconds.{reward}\n{rule}",
-        )
-        if tier != "normal":
-            embed.color = TIER_COLOR[tier]
-        elif club.is_secret:
-            embed.color = SECRET_COLOR
-        embed.set_image(url="attachment://club.png")
-
-        view = QuizView(club, tier, answers, embed, interaction.user.id, reward_amount, timeout=seconds, hard=hard)
+        self.cooldowns[interaction.user.id] = now + GUESS_COOLDOWN
+        reward_amount = club_reward(club, tier)
+        embed = self.round_embed("Guess the club!", "Which club is this?", club, reward_amount, GUESS_TIME, "", tier)
+        view = QuizView(club, tier, accepted_answers(club), embed, interaction.user.id, reward_amount, timeout=GUESS_TIME)
         message = await interaction.followup.send(
             embed=embed,
             file=discord.File(io.BytesIO(image), filename="club.png"),
@@ -14395,7 +14736,7 @@ def rc_red_count(cfg, mode: str) -> int:
 async def deal_redcard_board(prizes: list, red_cards: int) -> list:
     """The 10 cards, dealt before anything is flipped: None is a red card, anything else is the prize behind that card.
 
-    A "random club" card holds a club picked exactly like /guesstheclub picks one (legacy and featured clubs weigh the same as
+    A "random club" card holds a club picked exactly like /guess club picks one (legacy and featured clubs weigh the same as
     when they spawn, and the shiny / prismatic / cosmic / eclipse chances are the spawn chances). Clubs on one board are different.
     """
     reds = set(random.sample(range(RC_CARDS), red_cards))
@@ -15570,6 +15911,10 @@ async def setup(bot):
         await load_sibling("derby").setup(bot)
     except Exception:
         log.exception("Could not add the Derby Clash commands")
+    try:
+        await load_sibling("season").setup(bot)
+    except Exception:
+        log.exception("Could not add the Season commands")
     try:
         await load_sibling("spawn").setup(bot)
     except Exception:
