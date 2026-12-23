@@ -192,6 +192,7 @@ SHOP_ITEM_CHOICES = [
     ("odyssey_charm", "Odyssey Charm"),
     ("charm_slot", "Extra Charm Slot"),
     ("arena_skin", "Arena Skin"),
+    ("energy_refill", "Season Energy Refill"),
 ]
 
 
@@ -563,6 +564,25 @@ class SeasonSettings(models.Model):
         default=False,
         help_text="Tick to give the player the home advantage too when the match is at home. Unticked, only the league's bots get it.",
     )
+    legendary_cooldown = models.PositiveSmallIntegerField(
+        default=4,
+        validators=[MinValueValidator(1)],
+        help_text="In a Season match a legendary attack can be used once every this many turns (3 in every other mode).",
+    )
+    injuries_per_season = models.PositiveSmallIntegerField(
+        default=2,
+        help_text="How many matchdays of a season one of the player's clubs is injured (random days, never two in a row). 0 switches injuries off.",
+    )
+    injury_hp_percent = models.PositiveSmallIntegerField(
+        default=50,
+        validators=[MinValueValidator(1), MaxValueValidator(100)],
+        help_text="An injured club starts the match with this percent of its HP, and can't be the starter.",
+    )
+    weather_enabled = models.BooleanField(default=True, help_text="Untick to switch the match weather off (every match is clear).")
+    rain_damage_cut = models.PositiveSmallIntegerField(default=5, help_text="Rain: starter and common attacks do this much less damage.")
+    wind_damage_cut = models.PositiveSmallIntegerField(default=5, help_text="Wind: attacks that hit several clubs do this much less damage to each club.")
+    frost_extra_cooldown = models.PositiveSmallIntegerField(default=1, help_text="Frost: legendary attacks wait this many more turns.")
+    heat_hp_loss = models.PositiveSmallIntegerField(default=10, help_text="Heat: every club starts the match with this much less HP.")
 
     class Meta:
         verbose_name = "season settings"
@@ -570,6 +590,29 @@ class SeasonSettings(models.Model):
 
     def __str__(self):
         return "Season settings"
+
+
+class FindSettings(models.Model):
+    """The settings of /find club (the box-picking game). There is only one row."""
+
+    enabled = models.BooleanField(default=True, help_text="Untick to switch /find off.")
+    boxes = models.PositiveSmallIntegerField(
+        default=16,
+        validators=[MinValueValidator(4), MaxValueValidator(25)],
+        help_text="How many boxes the board has (16 = a 4x4 grid; at most 25).",
+    )
+    prismatic_boxes = models.PositiveSmallIntegerField(default=1, help_text="Boxes with a prismatic club.")
+    shiny_boxes = models.PositiveSmallIntegerField(default=1, help_text="Boxes with a shiny club.")
+    normal_boxes = models.PositiveSmallIntegerField(default=3, help_text="Boxes with a normal club.")
+    bomb_boxes = models.PositiveSmallIntegerField(default=1, help_text="Boxes with a bomb. A bomb loses everything found in the run and ends it. The other boxes are empty.")
+    picks = models.PositiveSmallIntegerField(default=3, validators=[MinValueValidator(1)], help_text="How many boxes a player opens in one run.")
+
+    class Meta:
+        verbose_name = "find settings"
+        verbose_name_plural = "find settings"
+
+    def __str__(self):
+        return "Find settings"
 
 
 class SpawnSettings(models.Model):
