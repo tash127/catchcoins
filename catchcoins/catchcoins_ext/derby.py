@@ -45,7 +45,7 @@ DIFFICULTIES = ("easy", "medium", "hard", "extreme")
 DIFF_NAME = {"easy": "Easy", "medium": "Medium", "hard": "Hard", "extreme": "Extreme"}
 DIFF_EMOJI = {"easy": "🟢", "medium": "🟡", "hard": "🟠", "extreme": "🔴"}
 CHEST_PRICE = 2000
-SHARD_BOX_PRICE = 2000
+SHARD_BOX_PRICE = 3000
 DERBY_ITEMS = ("attack_box", "attack_chest", "attack_chest_plus", "attack_chest_ultra", "shard_box", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # stored items this file opens
 HP_TOKEN_HP = 25  # an HP Token adds this much HP to one copy of a club (a club in one version)
 TOKEN_BUY_LIMIT = 2  # HP tokens and Attack tokens that can be BOUGHT (gifts don't count)
@@ -935,7 +935,7 @@ def render_pitch(snap: dict, cache: dict) -> bytes:
     py0, py1 = 96, PH - 32
     cy = (py0 + py1) // 2
     d.rectangle([0, 0, PW, 86], fill=theme["bg"])
-    d.text((PW / 2, 28), "DERBY CLASH", font=f_big, fill=GOLD_RGB, anchor="mm")
+    d.text((PW / 2, 28), snap.get("heading", "DERBY CLASH"), font=f_big, fill=GOLD_RGB, anchor="mm")
     d.text((PW / 2, 64), snap["title"], font=f_sm, fill=theme["text"], anchor="mm")
 
     def chip(side: dict, x: int, right: bool):
