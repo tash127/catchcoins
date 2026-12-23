@@ -32,18 +32,42 @@ log = logging.getLogger("catchcoins")
 
 GROUP = "season"
 SEASON_KEY = "catchcoins_season"
-TEAMS = 20  # you and 19 opponents
+SIZES = (18, 20, 22)  # how many teams a league has (you and the opponents), chosen when the league is made
+DEFAULT_SIZE = 20
+TEAMS = DEFAULT_SIZE  # you and 19 opponents (the default league)
 OPPONENTS = TEAMS - 1
-MATCHDAYS = 2 * (TEAMS - 1)  # everybody plays everybody twice: 38
-MIX = (("easy", 6), ("medium", 6), ("hard", 4), ("extreme", 3))  # the 19 opponents, always (so nobody can farm only easy teams)
-MIX_COUNTS = dict(MIX)
-DIFFICULTIES = tuple(d for d, _ in MIX)
+MATCHDAYS = 2 * (TEAMS - 1)  # everybody plays everybody twice: 38 (34 and 42 for the other sizes)
+DIFFICULTIES = ("easy", "medium", "hard", "extreme")
+MIXES = {  # the opponents of a league by difficulty, always (so nobody can farm only easy teams)
+    18: {"easy": 4, "medium": 6, "hard": 4, "extreme": 3},
+    20: {"easy": 5, "medium": 7, "hard": 4, "extreme": 3},
+    22: {"easy": 5, "medium": 8, "hard": 5, "extreme": 3},
+}
+MIX_COUNTS = MIXES[DEFAULT_SIZE]
+RELEGATED = {18: 3, 20: 3, 22: 4}  # clubs that go down (and are replaced) at the end of a season
+
+
+def mix_for(size: int) -> dict:
+    return dict(MIXES.get(size, MIXES[DEFAULT_SIZE]))
+
+
+def matchdays_for(size: int) -> int:
+    return 2 * (size - 1)
+
+
+def relegation_spots(size: int) -> int:
+    return RELEGATED.get(size, 3)
+
+
+def size_of(cur: dict) -> int:
+    """The number of teams in a saved season (its table has a row for each)."""
+    return len(cur["table"])
 FAMILIES = A.FAMILY_RING  # the 7 families: a league is made of one family
 OPP_VERSIONS = {  # the three copies of an opponent club (one club, three copies), by difficulty
     "easy": ("normal", "normal", "normal"),
     "medium": ("shiny", "shiny", "shiny"),
     "hard": ("prismatic", "shiny", "normal"),
-    "extreme": ("prismatic", "cosmic", "shiny"),
+    "extreme": ("prismatic", "prismatic", "cosmic"),
 }
 # How the other teams do against each other: every team has a strength (its difficulty's base plus a random swing for this season)
 # and a form that drifts match by match, so upsets, surprise teams and slumps happen like in a real league.
@@ -84,6 +108,14 @@ DEFAULTS = {
     "home_damage_bonus": 5,
     "home_guard_bonus": 5,
     "home_player_too": False,
+    "legendary_cooldown": 4,
+    "injuries_per_season": 2,
+    "injury_hp_percent": 50,
+    "weather_enabled": True,
+    "rain_damage_cut": 5,
+    "wind_damage_cut": 5,
+    "frost_extra_cooldown": 1,
+    "heat_hp_loss": 10,
 }
 
 
@@ -111,8 +143,9 @@ def blank_season() -> dict:
         "versions": {},  # club id (text) -> the version to use; missing = your best
         "loadouts": {},  # club id (text) -> 4 slots
         "energy": {"value": None, "stamp": None},  # None = full
-        "draft": {"family": None, "teams": []},  # a league being built with /season league
-        "last": {},  # family -> the 19 teams of the league played last (a new season in the same family reuses it)
+        "draft": {"family": None, "teams": [], "size": DEFAULT_SIZE},  # a league being built with /season league (a "quota" is set when it is the promotion draft)
+        "last": {},  # family -> the opponents of the league played last (a new season in the same family reuses it)
+        "promo": {},  # family -> the places in last[family] that went to the clubs that came up (you may choose them instead of the random picks)
         "current": None,  # the season being played
         "history": [],
         "stats": {"seasons": 0, "titles": 0, "best": None, "played": 0, "wins": 0, "draws": 0, "losses": 0},
@@ -137,15 +170,16 @@ def clean_current(raw) -> dict | None:
         return None
     teams = clean_teams(raw.get("teams"))
     table = raw.get("table")
-    if len(teams) != OPPONENTS or not isinstance(table, list) or len(table) != TEAMS:
+    if not isinstance(table, list) or len(table) not in SIZES or len(teams) != len(table) - 1:
         return None
+    size = len(table)
     clean_table = []
     for row in table:
         if not isinstance(row, list) or len(row) != 5 or not all(isinstance(v, int) for v in row):
             return None
         clean_table.append(list(row))
     day = raw.get("day")
-    if not isinstance(day, int) or not 0 <= day <= MATCHDAYS:
+    if not isinstance(day, int) or not 0 <= day <= matchdays_for(size):
         return None
     entries = []
     for entry in raw.get("log") or []:
@@ -153,10 +187,21 @@ def clean_current(raw) -> dict | None:
             entries.append({"day": entry["day"], "opp": entry["opp"], "home": bool(entry.get("home")), "res": entry["res"], "coins": int(entry.get("coins") or 0)})
     rates, form = raw.get("rates"), raw.get("form")
     numbers = lambda values, size: isinstance(values, list) and len(values) == size and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values)
-    if numbers(rates, OPPONENTS) and numbers(form, TEAMS):
+    if numbers(rates, size - 1) and numbers(form, size):
         rates, form = [float(v) for v in rates], [float(v) for v in form]
     else:
         rates = form = None  # made the first time a matchday is played
+    injuries = raw.get("injuries")
+    if isinstance(injuries, list):
+        injuries = [
+            {"day": e["day"], "club": e["club"] if isinstance(e.get("club"), int) and not isinstance(e.get("club"), bool) else None}
+            for e in injuries
+            if isinstance(e, dict) and isinstance(e.get("day"), int) and 1 <= e["day"] <= matchdays_for(size)
+        ]
+    else:
+        injuries = None  # planned the first time a matchday is played
+    weather = raw.get("weather")
+    weather = {"day": weather["day"], "kind": weather["kind"]} if isinstance(weather, dict) and isinstance(weather.get("day"), int) and weather.get("kind") in WEATHER else None
     return {
         "id": str(raw.get("id") or ""),
         "family": raw["family"],
@@ -169,6 +214,8 @@ def clean_current(raw) -> dict | None:
         "played_extra": int(raw.get("played_extra") or 0),
         "rates": rates,
         "form": form,
+        "injuries": injuries,
+        "weather": weather,
     }
 
 
@@ -198,13 +245,23 @@ def get_season(extra_data) -> dict:
             data["energy"] = {"value": value, "stamp": stamp}
     draft = raw.get("draft")
     if isinstance(draft, dict) and draft.get("family") in FAMILIES:
-        data["draft"] = {"family": draft["family"], "teams": clean_teams(draft.get("teams"))[:OPPONENTS]}
+        size = draft.get("size") if draft.get("size") in SIZES else DEFAULT_SIZE
+        data["draft"] = {"family": draft["family"], "teams": clean_teams(draft.get("teams"))[: size - 1], "size": size}
+        quota = draft.get("quota")
+        if isinstance(quota, dict) and all(isinstance(quota.get(d), int) and quota[d] >= 0 for d in DIFFICULTIES) and sum(quota[d] for d in DIFFICULTIES) == size - 1:
+            data["draft"]["quota"] = {d: quota[d] for d in DIFFICULTIES}
     last = raw.get("last")
     if isinstance(last, dict):
         for family, teams in last.items():
             cleaned = clean_teams(teams)
-            if family in FAMILIES and len(cleaned) == OPPONENTS:
+            if family in FAMILIES and len(cleaned) + 1 in SIZES:
                 data["last"][family] = cleaned
+    promo = raw.get("promo")
+    if isinstance(promo, dict):
+        for family, slots in promo.items():
+            kept = data["last"].get(family)
+            if kept and isinstance(slots, list) and slots and all(isinstance(i, int) and 0 <= i < len(kept) for i in slots) and len(set(slots)) == len(slots):
+                data["promo"][family] = list(slots)
     data["current"] = clean_current(raw.get("current"))
     data["guide"] = bool(raw.get("guide"))
     history = raw.get("history")
@@ -334,12 +391,21 @@ def make_schedule(n: int = TEAMS) -> list:
     return first + second
 
 
-SCHEDULE = make_schedule()
+SCHEDULES: dict = {}
 
 
-def fixture_of(day: int, team: int = 0) -> tuple:
-    """(opponent team number, True if the team plays at home) on a matchday (1 to 38)."""
-    for home, away in SCHEDULE[day - 1]:
+def schedule_for(size: int = DEFAULT_SIZE) -> list:
+    if size not in SCHEDULES:
+        SCHEDULES[size] = make_schedule(size)
+    return SCHEDULES[size]
+
+
+SCHEDULE = schedule_for(DEFAULT_SIZE)
+
+
+def fixture_of(day: int, team: int = 0, size: int = DEFAULT_SIZE) -> tuple:
+    """(opponent team number, True if the team plays at home) on a matchday (1 to 34, 38 or 42, by the size of the league)."""
+    for home, away in schedule_for(size)[day - 1]:
         if home == team:
             return away, True
         if away == team:
@@ -348,9 +414,9 @@ def fixture_of(day: int, team: int = 0) -> tuple:
 
 
 def new_ratings(cur: dict, rng):
-    """Give the 19 opponents their strength for this season (and a neutral form). Seasons saved before this existed get it the first time a matchday is played."""
+    """Give the opponents their strength for this season (and a neutral form). Seasons saved before this existed get it the first time a matchday is played."""
     cur["rates"] = [round(TIER_RATING[t["diff"]] + rng.gauss(0, RATING_SPREAD), 1) for t in cur["teams"]]
-    cur["form"] = [0.0] * TEAMS
+    cur["form"] = [0.0] * size_of(cur)
 
 
 def strength_of(cur: dict, team: int) -> float:
@@ -368,12 +434,12 @@ def sim_result(home_strength: float, away_strength: float, rng) -> str:
 
 
 def drift_form(cur: dict, rng):
-    for team in range(1, TEAMS):
+    for team in range(1, size_of(cur)):
         cur["form"][team] = cur["form"][team] * FORM_KEEP + rng.gauss(0, FORM_SWING)
 
 
-def blank_table() -> list:
-    return [[0, 0, 0, 0, 0] for _ in range(TEAMS)]  # per team: played, won, drawn, lost, points
+def blank_table(size: int = DEFAULT_SIZE) -> list:
+    return [[0, 0, 0, 0, 0] for _ in range(size)]  # per team: played, won, drawn, lost, points
 
 
 def table_add(table: list, a: int, b: int, result: str):
@@ -400,7 +466,7 @@ def position_of(table: list, team: int = 0) -> int:
     return standings(table).index(team) + 1
 
 
-def zone_of(position: int) -> str | None:
+def zone_of(position: int, size: int = DEFAULT_SIZE) -> str | None:
     if position == 1:
         return "gold"
     if position <= 3:
@@ -409,7 +475,7 @@ def zone_of(position: int) -> str | None:
         return "blue"
     if position <= 10:
         return "purple"
-    if position >= TEAMS - 2:
+    if position > size - relegation_spots(size):
         return "red"
     return None
 
@@ -428,7 +494,7 @@ def play_matchday(cur: dict, result: str, coins: int, rng) -> int:
     if not cur.get("rates"):
         new_ratings(cur, rng)
     day = cur["day"] + 1
-    for home, away in SCHEDULE[day - 1]:
+    for home, away in schedule_for(size_of(cur))[day - 1]:
         if home == 0 or away == 0:
             opponent = away if home == 0 else home
             mine = {"W": "A", "D": "D", "L": "B"}[result] if home == 0 else {"W": "B", "D": "D", "L": "A"}[result]
@@ -441,6 +507,101 @@ def play_matchday(cur: dict, result: str, coins: int, rng) -> int:
     return day
 
 
+# ---------------------------------------------------------------------------
+# Injuries and weather
+# ---------------------------------------------------------------------------
+
+WEATHER = {"clear": ("☀️", "Clear"), "rain": ("🌧️", "Rain"), "frost": ("❄️", "Frost"), "wind": ("🌬️", "Windy"), "heat": ("🔥", "Heat")}
+# The odds of each weather by how far into the season it is, counted as a 38-matchday season whatever the size (matchday 10 to 18 is winter).
+WEATHER_ODDS = (
+    (5, {"clear": 55, "heat": 35, "rain": 10}),
+    (9, {"clear": 55, "rain": 35, "wind": 5, "heat": 5}),
+    (18, {"clear": 30, "rain": 20, "frost": 30, "wind": 20}),
+    (28, {"clear": 50, "rain": 30, "wind": 20}),
+    (33, {"clear": 55, "rain": 20, "wind": 15, "heat": 10}),
+    (38, {"clear": 50, "heat": 35, "rain": 15}),
+)
+
+
+def weather_odds(day: int, total: int) -> dict:
+    """The weather odds of a matchday (1 to total), by how far into the season it is."""
+    place = 1 + (day - 1) * 37 / max(1, total - 1)
+    for upto, odds in WEATHER_ODDS:
+        if place <= upto + 1e-9:
+            return odds
+    return WEATHER_ODDS[-1][1]
+
+
+def roll_weather(day: int, total: int, rng) -> str:
+    odds = weather_odds(day, total)
+    return rng.choices(list(odds), weights=list(odds.values()))[0]
+
+
+def weather_text(kind: str, s: dict) -> str:
+    emoji, name = WEATHER[kind]
+    effect = {
+        "clear": "no effect",
+        "rain": f"starter and common attacks do {int(s['rain_damage_cut'])} less damage",
+        "frost": f"legendary attacks wait {int(s['frost_extra_cooldown'])} more turn{'s' if int(s['frost_extra_cooldown']) != 1 else ''}",
+        "wind": f"attacks that hit several clubs do {int(s['wind_damage_cut'])} less damage to each",
+        "heat": f"every club starts the match {int(s['heat_hp_loss'])} HP down",
+    }[kind]
+    return f"{emoji} {name}: {effect}"
+
+
+def apply_weather(battle, kind: str, s: dict):
+    """Season rules for a match: the legendary cooldown, and the weather's small change for both sides."""
+    battle.legend_cd = int(s["legendary_cooldown"])
+    if kind == "rain":
+        battle.common_mod = int(s["rain_damage_cut"])
+    elif kind == "wind":
+        battle.multi_mod = int(s["wind_damage_cut"])
+    elif kind == "frost":
+        battle.legend_cd += int(s["frost_extra_cooldown"])
+    elif kind == "heat":
+        for side in battle.sides:
+            for club in side.clubs:
+                club.hp = max(1, club.hp - int(s["heat_hp_loss"]))
+
+
+def plan_injuries(first_day: int, last_day: int, count: int, rng) -> list:
+    """The matchdays your clubs get injured on: `count` days between the two, never on two days in a row."""
+    days = list(range(first_day, last_day + 1))
+    count = max(0, min(int(count), len(days)))
+    for _ in range(100):
+        chosen = sorted(rng.sample(days, count)) if count else []
+        if all(b - a >= 2 for a, b in zip(chosen, chosen[1:])):
+            break
+    return [{"day": d, "club": None} for d in chosen]
+
+
+def prepare_matchday(data: dict, sid: str, day: int, s: dict, rng):
+    """Fix the weather and any injury of a matchday the first time it is opened (so opening the pick screen again, or replaying a cancelled match,
+    gives the same ones). Seasons that were saved before injuries existed get them planned over the matchdays still to play.
+    Returns (weather, id of the injured club or None), or None when the season isn't the one that was asked for."""
+    cur = data["current"]
+    if cur is None or cur["id"] != sid or cur["day"] != day - 1:
+        return None
+    total = matchdays_for(size_of(cur))
+    if cur.get("injuries") is None:
+        wanted = int(s["injuries_per_season"])
+        cur["injuries"] = plan_injuries(day, total, wanted if total - cur["day"] >= 10 else min(wanted, 1), rng)
+    weather = cur.get("weather")
+    if not (isinstance(weather, dict) and weather.get("day") == day):
+        cur["weather"] = {"day": day, "kind": roll_weather(day, total, rng) if s["weather_enabled"] else "clear"}
+    injured = None
+    squad = [cid for cid in squad_ids(data)]
+    for entry in cur["injuries"]:
+        if entry["day"] != day:
+            continue
+        if entry["club"] not in squad:
+            before = [e["club"] for e in cur["injuries"] if e["day"] < day and e["club"] in squad]
+            options = [cid for cid in squad if not before or cid != before[-1]] or squad
+            entry["club"] = rng.choice(options)
+        injured = entry["club"]
+    return cur["weather"]["kind"], injured
+
+
 def form_of(cur: dict, count: int = FORM_LENGTH) -> list:
     return [entry["res"] for entry in cur["log"]][-count:]
 
@@ -450,14 +611,17 @@ def form_of(cur: dict, count: int = FORM_LENGTH) -> list:
 # ---------------------------------------------------------------------------
 
 
-def position_coins(position: int, s: dict) -> int:
-    """End of season coins: last place pays the base, every place higher pays one step more, the champion gets its own amount."""
+def position_coins(position: int, s: dict, size: int = DEFAULT_SIZE) -> int:
+    """End of season coins by finishing position (the same in every league size): the champion gets its own amount, every place from 19th up
+    pays one step more than the one below, 20th and last place (in any size) pay the base."""
     if position == 1:
         return int(s["first_place_coins"])
+    if position >= TEAMS or position >= size:
+        return int(s["last_place_coins"])
     return int(s["last_place_coins"]) + (TEAMS - position) * int(s["place_step_coins"])
 
 
-def season_prizes(position: int, s: dict) -> dict:
+def season_prizes(position: int, s: dict, size: int = DEFAULT_SIZE) -> dict:
     """Everything a final position wins. The bonuses stack: top 3 also gets the top 6 and top 10 prizes. The league fragment is handled by the caller."""
     items: dict = {}
 
@@ -472,7 +636,7 @@ def season_prizes(position: int, s: dict) -> dict:
         add("attack_chest_plus", s["top6_chest_plus"])
     if position <= 3:
         add("prismatic_pack", s["top3_prismatic_packs"])
-    return {"coins": position_coins(position, s), "items": items, "fragments": int(s["finish_fragments"])}
+    return {"coins": position_coins(position, s, size), "items": items, "fragments": int(s["finish_fragments"])}
 
 
 def item_name(key: str, amount: int) -> str:
@@ -502,44 +666,63 @@ def mix_text(counts: dict | None = None) -> str:
     return ", ".join(f"{counts[d]} {d}" for d in DIFFICULTIES)
 
 
-def mix_problem(teams: list) -> str | None:
+def draft_size(draft: dict) -> int:
+    return draft.get("size") if draft.get("size") in SIZES else DEFAULT_SIZE
+
+
+def draft_quota(draft: dict) -> dict:
+    """How many opponents of each difficulty the draft needs: the promotion draft keeps the mix of its old league, a new one uses its size's mix."""
+    return dict(draft.get("quota") or mix_for(draft_size(draft)))
+
+
+def mix_problem(teams: list, size: int = DEFAULT_SIZE, quota: dict | None = None) -> str | None:
     """Why a full set of opponents can't be used (None when it is right)."""
-    if len(teams) != OPPONENTS:
-        return f"A league needs {OPPONENTS} opponents and yours has {len(teams)}."
+    quota = quota or mix_for(size)
+    if len(teams) != size - 1:
+        return f"A {size}-team league needs {size - 1} opponents and yours has {len(teams)}."
     counts = mix_counts(teams)
-    if counts != MIX_COUNTS:
-        return f"The league must have {mix_text()}. Yours has {mix_text(counts)}."
-    if len({t["club"] for t in teams}) != OPPONENTS:
+    if counts != quota:
+        return f"The league must have {mix_text(quota)}. Yours has {mix_text(counts)}."
+    if len({t["club"] for t in teams}) != size - 1:
         return "The same club is in the league twice."
     return None
 
 
-def difficulty_slots(rng) -> list:
-    slots = [d for d, n in MIX for _ in range(n)]
+def difficulty_slots(rng, quota: dict | None = None, have: dict | None = None) -> list:
+    """The difficulties still to fill (the quota minus what is already there), in a random order."""
+    quota = quota or MIX_COUNTS
+    have = have or {}
+    slots = [d for d in DIFFICULTIES for _ in range(max(0, quota[d] - have.get(d, 0)))]
     rng.shuffle(slots)
     return slots
 
 
-def random_league(pool: list, rng, exclude=()) -> list | None:
-    """19 teams from the clubs in `pool` (no legacy clubs, none of `exclude`), with the fixed difficulty mix. None if there aren't enough clubs."""
-    skip = set(exclude)
+def random_league(pool: list, rng, exclude=(), size: int = DEFAULT_SIZE, quota: dict | None = None, keep=()) -> list | None:
+    """The opponents of a league: `keep` plus random clubs from `pool` (no legacy clubs, none of `exclude`, none already kept) for the
+    places still open in the difficulty mix. None if there aren't enough clubs."""
+    quota = quota or mix_for(size)
+    kept = [dict(t) for t in keep]
+    slots = difficulty_slots(rng, quota, mix_counts(kept))
+    skip = set(exclude) | {t["club"] for t in kept}
     clubs = [c for c in pool if not c.is_legacy and c.id not in skip]
-    if len(clubs) < OPPONENTS:
+    if len(clubs) < len(slots):
         return None
     rng.shuffle(clubs)
-    return [team_entry(club, diff) for club, diff in zip(clubs, difficulty_slots(rng))]
+    return kept + [team_entry(club, diff) for club, diff in zip(clubs, slots)]
 
 
 def relegate(teams: list, table: list, pool: list, rng, exclude=()) -> tuple:
-    """The league for the next season of the same family: the bottom 3 clubs are replaced by new clubs (no legacy ones) that take the
-    difficulty of the club they replace. If you are in the bottom 3 yourself, only the other 2 are replaced. Returns (new teams, [(old name, new name)])."""
+    """The league for the next season of the same family: the bottom clubs (3, or 4 in a 22-team league) are replaced by new clubs (no legacy
+    ones) that take the difficulty of the club they replace. If you are in the bottom yourself, only the others are replaced.
+    Returns (new teams, [(old name, new name)], [the places in the list that got a new club])."""
     order = standings(table)
-    bottom = [t for t in order[-3:] if t != 0]
+    bottom = [t for t in order[-relegation_spots(len(table)):] if t != 0]
     used = {t["club"] for t in teams} | set(exclude)
     fresh = [c for c in pool if not c.is_legacy and c.id not in used]
     rng.shuffle(fresh)
     new_teams = [dict(t) for t in teams]
     swaps = []
+    slots = []
     for team in bottom:
         if not fresh:
             break
@@ -547,7 +730,8 @@ def relegate(teams: list, table: list, pool: list, rng, exclude=()) -> tuple:
         old = new_teams[team - 1]
         new_teams[team - 1] = team_entry(club, old["diff"])
         swaps.append((old["name"], club.name))
-    return new_teams, swaps
+        slots.append(team - 1)
+    return new_teams, swaps, slots
 
 
 def new_season(family: str, teams: list, rng, random_made: bool) -> dict:
@@ -558,7 +742,7 @@ def new_season(family: str, teams: list, rng, random_made: bool) -> dict:
         "id": f"{int(timezone.now().timestamp())}-{rng.randrange(1000, 9999)}",
         "family": family,
         "teams": shuffled,
-        "table": blank_table(),
+        "table": blank_table(len(shuffled) + 1),
         "day": 0,
         "log": [],
         "started": timezone.now().isoformat(),
@@ -566,6 +750,8 @@ def new_season(family: str, teams: list, rng, random_made: bool) -> dict:
         "played_extra": 0,
         "rates": None,
         "form": None,
+        "injuries": None,
+        "weather": None,
     }
 
 
@@ -786,13 +972,14 @@ def render_table(cur: dict, s: dict, you: str = "Your squad") -> bytes:
     """The league table: a coloured stripe for every prize zone, your row highlighted, the club difficulty as a dot."""
     f = _fonts()
     order = standings(cur["table"])
-    row_h = 42
+    size = size_of(cur)
+    row_h = 42 if size <= 20 else 38  # a 22-team table is squeezed a little so the picture stays a sensible size
     width = 1000
-    height = 150 + row_h * TEAMS + 130
+    height = 150 + row_h * size + 130
     img = Image.new("RGB", (width, height), BG)
     d = ImageDraw.Draw(img)
     d.rounded_rectangle([30, 24, width - 30, height - 24], radius=14, fill=CARD)
-    d.text((66, 72), f"Season table - {family_label(cur['family'])} - Matchday {cur['day']}", font=f[26], fill=TEXT, anchor="ls")
+    d.text((66, 72), f"Season table - {family_label(cur['family'])} - Matchday {cur['day']} of {matchdays_for(size)}", font=f[26], fill=TEXT, anchor="ls")
     heads = ((66, "#"), (120, "Club"), (560, "P"), (620, "W"), (680, "D"), (740, "L"), (810, "Pts"))
     for x, label in heads:
         d.text((x, 118), label, font=f[15], fill=SOFT, anchor="ls")
@@ -803,7 +990,7 @@ def render_table(cur: dict, s: dict, you: str = "Your squad") -> bytes:
         you_row = team == 0
         if you_row:
             d.rounded_rectangle([52, y, width - 52, y + row_h - 4], radius=8, fill=ROW_YOU)
-        zone = zone_of(pos)
+        zone = zone_of(pos, size)
         if zone:
             d.rounded_rectangle([56, y + 4, 63, y + row_h - 8], radius=3, fill=ZONE_RGB[zone])
         colour = (250, 250, 255) if you_row else (216, 220, 232)
@@ -819,14 +1006,14 @@ def render_table(cur: dict, s: dict, you: str = "Your squad") -> bytes:
         for x, value in ((560, p), (620, w), (680, dr), (740, lo)):
             d.text((x, mid), str(value), font=f[17], fill=colour, anchor="lm")
         d.text((810, mid), str(pts), font=f[18], fill=colour, anchor="lm")
-    ly = y0 + TEAMS * row_h + 30
+    ly = y0 + size * row_h + 30
     prizes = season_prizes(1, s)
     legend = (
         ("gold", f"1st: {s['first_place_coins']:,} coins"),
         ("green", f"Top 3: {s['top3_prismatic_packs']} prismatic pack{'s' if s['top3_prismatic_packs'] != 1 else ''}"),
         ("blue", f"Top 6: {s['top6_chest_plus']} Attack Chest Plus"),
         ("purple", f"Top 10: {s['top10_shiny_packs']} shiny packs"),
-        ("red", "Bottom 3: replaced next season"),
+        ("red", f"Bottom {relegation_spots(size)}: replaced next season"),
     )
     del prizes
     for k, (zone, label) in enumerate(legend):
@@ -842,10 +1029,10 @@ def render_table(cur: dict, s: dict, you: str = "Your squad") -> bytes:
 
 def next_fixture_text(cur: dict) -> str:
     """The next opponent as a line, e.g. 'Matchday 13: Napoli (Extreme), away'."""
-    if cur["day"] >= MATCHDAYS:
+    if cur["day"] >= matchdays_for(size_of(cur)):
         return "The season is over"
     day = cur["day"] + 1
-    opponent, home = fixture_of(day)
+    opponent, home = fixture_of(day, 0, size_of(cur))
     team = cur["teams"][opponent - 1]
     return f"Matchday {day}: {team['name']} ({D.DIFF_NAME[team['diff']]}), {'home' if home else 'away'}"
 
@@ -860,7 +1047,7 @@ def render_recap(info: dict, s: dict, season: dict | None) -> bytes:
     colour = {"W": (64, 184, 102), "D": (217, 179, 64), "L": (204, 77, 77)}[result]
     d.rounded_rectangle([30, 24, width - 30, height - 24], radius=14, fill=CARD)
     d.rounded_rectangle([30, 24, 38, height - 24], radius=4, fill=colour)
-    d.text((66, 74), f"Season - Matchday {info['day']} of {MATCHDAYS}", font=f[28], fill=TEXT, anchor="ls")
+    d.text((66, 74), f"Season - Matchday {info['day']} of {info.get('total', MATCHDAYS)}", font=f[28], fill=TEXT, anchor="ls")
     d.text((66, 112), "FULL TIME", font=f[17], fill=SOFT, anchor="ls")
     d.rounded_rectangle([66, 134, width - 66, 254], radius=12, fill=(30, 33, 41))
     d.text((260, 186), CORE.fit_text(d, "Your squad", f[26], 300), font=f[26], fill=TEXT, anchor="ms")
@@ -897,13 +1084,13 @@ def render_recap(info: dict, s: dict, season: dict | None) -> bytes:
     row_data = info["row"]
     d.text((int(260 + width_arrow + 170), y), f"{row_data[4]} pts   |   W{row_data[1]} D{row_data[2]} L{row_data[3]}", font=f[18], fill=(204, 209, 224), anchor="ls")
     y += 26
-    zone = zone_of(after)
+    zone = zone_of(after, info.get("size", DEFAULT_SIZE))
     zone_note = {
         "gold": "You are top of the league!",
         "green": f"You are in the Top 3 zone ({s['top3_prismatic_packs']} prismatic pack + the Top 6 and Top 10 prizes)",
         "blue": f"You are in the Top 6 zone ({s['top6_chest_plus']} Attack Chest Plus + the Top 10 prize)",
         "purple": f"You are in the Top 10 zone ({s['top10_shiny_packs']} shiny packs)",
-        "red": "You are in the relegation zone (bottom 3)",
+        "red": f"You are in the relegation zone (bottom {relegation_spots(info.get('size', DEFAULT_SIZE))})",
         None: "Outside the prize zones. The Top 10 starts one place up.",
     }[zone]
     d.text((260, y), zone_note, font=f[16], fill=ZONE_RGB[zone] if zone else SOFT, anchor="ls")
@@ -952,12 +1139,18 @@ def apply_result(season: dict, sid: str, day: int, result: str, coins: int, s: d
         "form": form_of(cur),
         "next": next_fixture_text(cur),
         "family": cur["family"],
+        "size": size_of(cur),
+        "total": matchdays_for(size_of(cur)),
         "final": None,
     }
-    if cur["day"] >= MATCHDAYS:
+    if cur["day"] >= matchdays_for(size_of(cur)):
         row = cur["table"][0]
-        new_teams, swaps = relegate(cur["teams"], cur["table"], pool, rng, exclude=squad_ids(season))
+        new_teams, swaps, slots = relegate(cur["teams"], cur["table"], pool, rng, exclude=squad_ids(season))
         season["last"][cur["family"]] = new_teams
+        if slots:
+            season["promo"][cur["family"]] = slots
+        else:
+            season["promo"].pop(cur["family"], None)
         entry = {"family": cur["family"], "pos": after, "pts": row[4], "w": row[1], "d": row[2], "l": row[3], "date": timezone.now().date().isoformat(), "swaps": swaps}
         season["history"] = (season["history"] + [entry])[-HISTORY_LIMIT:]
         stats["seasons"] += 1
@@ -965,7 +1158,7 @@ def apply_result(season: dict, sid: str, day: int, result: str, coins: int, s: d
             stats["titles"] += 1
         stats["best"] = after if stats["best"] is None else min(stats["best"], after)
         season["current"] = None
-        summary["final"] = {"position": after, "points": row[4], "swaps": swaps, "family": cur["family"], "prizes": season_prizes(after, s)}
+        summary["final"] = {"position": after, "points": row[4], "swaps": swaps, "family": cur["family"], "total": matchdays_for(size_of(cur)), "prizes": season_prizes(after, s, size_of(cur))}
         summary["next"] = "The season is over!"
     return summary
 
@@ -976,7 +1169,7 @@ async def settle_match(user_id: int, sid: str, day: int, result: str, coins: int
     pool: list = []
     _player, season = await load_season(user_id)
     cur = season["current"]
-    if cur is not None and cur["id"] == sid and cur["day"] == day - 1 and day == MATCHDAYS:
+    if cur is not None and cur["id"] == sid and cur["day"] == day - 1 and day == matchdays_for(size_of(cur)):
         pool = await family_clubs(cur["family"])  # the clubs that can replace the relegated ones
 
     def change(season_data, player, extra):
@@ -1066,7 +1259,7 @@ class SeasonMatch(D.Match):
         self.last_activity = time.monotonic()
 
     def title(self) -> str:
-        return f"Season - Matchday {self.info['day']} of {MATCHDAYS} - vs {self.battle.sides[1].name}"
+        return f"Season - Matchday {self.info['day']} of {self.info.get('total', MATCHDAYS)} - vs {self.battle.sides[1].name}"
 
     def snapshot(self) -> dict:
         snap = super().snapshot()
@@ -1081,6 +1274,10 @@ class SeasonMatch(D.Match):
         s = self.s
         turns = (self.battle.round_limit or A.SEASON_ROUND_LIMIT) // 2
         note = f" · 🏟️ {self.info['home_note']}" if self.info.get("home_note") else ""
+        if self.info.get("weather") and self.info["weather"] != "clear":
+            note += f" · {WEATHER[self.info['weather']][0]} {WEATHER[self.info['weather']][1]}"
+        if self.info.get("injury_note"):
+            note += f" · 🤕 {self.info['injury_note']}"
         return f"Win {s['win_coins']} · Draw {s['draw_coins']} · Loss {s['loss_coins']} {settings.currency_name or ''}".strip() + f" · {turns} turns each, then it's a draw{note}"
 
     async def render(self):
@@ -1265,6 +1462,8 @@ class SeasonMatch(D.Match):
         again = None
         if summary is not None and summary["final"] is None:
             again = NextMatchView(uid)
+        elif summary is not None and summary["final"] is not None and summary["final"]["swaps"]:
+            again = PromotionView(uid, summary["final"]["family"])
         try:
             if self.message is None:
                 self.message = await self.channel.send(embeds=embeds, files=files, **({"view": again} if again else {}))
@@ -1274,6 +1473,73 @@ class SeasonMatch(D.Match):
                 again.message = self.message
         except discord.HTTPException:
             log.exception("Could not show the end of a Season match")
+
+
+class PromotionView(discord.ui.View):
+    """Under the season summary: the clubs that came up were picked at random, but you can choose them yourself."""
+
+    def __init__(self, user_id: int, family: str):
+        super().__init__(timeout=3600)
+        self.user_id = user_id
+        self.family = family
+        self.message = None
+        button = discord.ui.Button(label="Choose the clubs that come up", emoji="✋", style=discord.ButtonStyle.primary)
+        button.callback = self.pressed
+        self.add_item(button)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your season.", ephemeral=True)
+            return False
+        return True
+
+    async def pressed(self, interaction: discord.Interaction):
+        await open_promotion_builder(interaction, self.family)
+
+    async def on_timeout(self):
+        if self.message is not None:
+            try:
+                await self.message.edit(view=None)
+            except discord.HTTPException:
+                pass
+
+
+async def promotion_draft(user_id: int, family: str):
+    """The season data with a draft for choosing the clubs that came up after a season (the clubs that stayed, and the places left to fill,
+    keeping the mix of the old league). None when there is nothing to choose or the player is busy with another league."""
+
+    def change(data, p, extra):
+        last, slots = data["last"].get(family), data["promo"].get(family)
+        draft = data["draft"]
+        if data["current"] is not None or not last or not slots:
+            return None
+        if draft["teams"] and draft["family"] == family:
+            return None
+        keep = [dict(t) for i, t in enumerate(last) if i not in slots]
+        data["draft"] = {"family": family, "teams": keep, "size": len(last) + 1, "quota": mix_counts(last)}
+        return data
+
+    return await season_edit(user_id, change)
+
+
+async def open_promotion_builder(interaction: discord.Interaction, family: str):
+    """The Choose button: the league builder with the clubs that stayed, and empty places for the ones that come up."""
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    uid = interaction.user.id
+    season = await promotion_draft(uid, family)
+    if season is None:
+        _player, season = await load_season(uid)
+        draft = season["draft"]
+        if draft["teams"] and draft["family"] == family and draft.get("quota"):  # already opened before: carry on
+            pass
+        else:
+            await interaction.followup.send(f"There is nothing to choose any more. Your next league is set (see /{GROUP} league view).", ephemeral=True)
+            return
+    draft = season["draft"]
+    view = LeagueBuilderView(uid, family, await family_clubs(family), squad_ids(season), draft["teams"], draft_size(draft), draft.get("quota"))
+    view.origin = interaction
+    view.note = "Tick the clubs that come up. Places you leave empty are filled randomly (no legacy clubs) when you start the season."
+    await interaction.followup.send(embed=view.make_embed(), view=view, ephemeral=True)
 
 
 class NextMatchView(discord.ui.View):
@@ -1309,13 +1575,13 @@ def final_embed(final: dict, lines: list) -> discord.Embed:
     place = {1: "🏆 CHAMPIONS! ", 2: "🥈 ", 3: "🥉 "}.get(position, "")
     embed = discord.Embed(
         title=f"{place}Season complete: you finished {ordinal(position)} in {family_label(final['family'])}",
-        description=f"**{final['points']} points** after {MATCHDAYS} matchdays.\n\n**Your prizes**\n" + ("\n".join(lines) if lines else "None"),
+        description=f"**{final['points']} points** after {final.get('total', MATCHDAYS)} matchdays.\n\n**Your prizes**\n" + ("\n".join(lines) if lines else "None"),
         color=CORE.GOLD,
     )
     if final["swaps"]:
         embed.add_field(
             name="Next season in this league",
-            value="The bottom of the table goes down, new clubs come in:\n" + "\n".join(f"• {old} ➜ {new}" for old, new in final["swaps"]),
+            value="The bottom of the table goes down, new clubs come in (picked at random, or press the button to choose them yourself):\n" + "\n".join(f"• {old} ➜ {new}" for old, new in final["swaps"]),
             inline=False,
         )
     embed.set_footer(text=f"Start a new one with /{GROUP} start")
@@ -1593,11 +1859,12 @@ class ConfirmView(discord.ui.View):
 # ---------------------------------------------------------------------------
 
 DIFF_CHOICES = [app_commands.Choice(name=f"{D.DIFF_EMOJI[d]} {D.DIFF_NAME[d]}", value=d) for d in DIFFICULTIES]
+SIZE_CHOICES = [app_commands.Choice(name=f"{n} teams ({matchdays_for(n)} matchdays)", value=n) for n in SIZES]
 DIFF_STYLE = {
-    "easy": "3 common attacks, normal clubs",
-    "medium": "2 common and 1 rare attack, shiny clubs",
-    "hard": "2 common, 1 rare and 1 legendary attack, a prismatic, a shiny and a normal club",
-    "extreme": "1 common, 2 rare and 1 legendary attack, a prismatic, a cosmic and a shiny club",
+    "easy": "2 common and 1 rare attack, normal clubs",
+    "medium": "1 common and 2 rare attacks, shiny clubs",
+    "hard": "1 common, 2 rare and 1 legendary attack, a prismatic, a shiny and a normal club",
+    "extreme": "1 common, 2 rare and 1 legendary attack, two prismatic clubs and a cosmic one",
 }
 
 
@@ -1612,25 +1879,26 @@ def guide_embed(s: dict) -> discord.Embed:
     """The short explainer a player sees the first time they use /season setup."""
     embed = discord.Embed(title="🏟️ How Season works", color=CORE.GOLD)
     embed.description = (
-        f"**Your squad:** 3 clubs from one family. That family is also your league, with 19 opponents and 38 matchdays (everybody twice).\n"
+        f"**Your squad:** 3 clubs from one family. That family is also your league: 18, 20 or 22 teams (20 if you don't choose), and you play everybody twice.\n"
         f"**Matches:** every matchday is one Derby-style battle against one club. Win {3} points, draw 1, lose 0. "
         f"{int(s['turns_each'])} attacks each, then it's a draw if nobody is wiped out.\n"
         f"**Energy {ENERGY_EMOJI}:** a match costs {s['energy_cost']}, you hold up to {s['energy_max']} and get 1 back every {s['energy_minutes']} minutes.\n"
         "**Attacks:** slots 1-3 take starter, common or rare attacks, slot 4 can hold 1 legendary for the whole squad. No ultimates, and no attack can be on two clubs (only the 3 starters can repeat), so you need plenty of different attacks.\n"
         f"**Your edge:** your manager, HP and attack tokens and arena skin all count. Opponents have none of them, but league bots get +{s['home_damage_bonus']} damage and -{s['home_guard_bonus']} damage taken when they play at home.\n"
-        "**The league:** easy, medium, hard and extreme opponents, always 6, 6, 4 and 3. Build your own with /season league build, or start with a random one.\n"
+        "**The league:** easy, medium, hard and extreme opponents, always in the same mix for the size (20 teams: 5, 7, 4 and 3). Build your own with /season league build, or start with a random one.\n"
         f"**Prizes:** coins for every match you play, then coins for your final place, a league fragment and attack chests for finishing, and bonus packs for the top 10, 6 and 3 (see /{GROUP} prizes).\n\n"
         f"**Next:** choose your attacks below, then /{GROUP} start and /{GROUP} matchday."
     )
     return embed
 
 
-def league_lines(teams: list) -> list:
+def league_lines(teams: list, quota: dict | None = None) -> list:
+    quota = quota or mix_for(len(teams) + 1 if len(teams) + 1 in SIZES else DEFAULT_SIZE)
     lines = []
     for diff in DIFFICULTIES:
         names = sorted(t["name"] + (" (legacy)" if t.get("legacy") else "") for t in teams if t["diff"] == diff)
         have = len(names)
-        lines.append(f"{D.DIFF_EMOJI[diff]} **{D.DIFF_NAME[diff]}** ({have}/{MIX_COUNTS[diff]}): " + (", ".join(names) if names else "-"))
+        lines.append(f"{D.DIFF_EMOJI[diff]} **{D.DIFF_NAME[diff]}** ({have}/{quota[diff]}): " + (", ".join(names) if names else "-"))
     return lines
 
 
@@ -1648,6 +1916,36 @@ async def begin_matchday(interaction: discord.Interaction):
     if uid in D.PENDING:
         await interaction.response.send_message("You are already setting up a match.", ephemeral=True)
         return
+    D.PENDING.add(uid)  # reserved at once, so two quick presses can't open two pick screens
+    state = {"handed": False}
+    try:
+        await open_matchday(interaction, s, uid, stuck_note, state)
+    finally:
+        if not state["handed"]:  # whatever went wrong (or if there was nothing to play), you are never left "setting up a match"
+            D.PENDING.discard(uid)
+            PICKS.pop(uid, None)
+
+
+PICKS: dict = {}  # user id -> (the starter pick view, its holder) while a Season pick screen is open
+
+
+async def cancel_pick(uid: int, text: str):
+    """Close an open Season pick screen (for /season abandon): nothing was charged."""
+    entry = PICKS.pop(uid, None)
+    D.PENDING.discard(uid)
+    if entry is None:
+        return False
+    view, holder = entry
+    view.picked = True
+    view.stop()
+    try:
+        await holder["message"].edit(content=text, embed=None, view=None)
+    except (discord.HTTPException, KeyError):
+        pass
+    return True
+
+
+async def open_matchday(interaction: discord.Interaction, s: dict, uid: int, stuck_note: str, state: dict):
     await interaction.response.defer(ephemeral=True, thinking=True)
     await D.ensure_started(uid)
     player, season, derby, owned = await load_context(uid)
@@ -1678,10 +1976,25 @@ async def begin_matchday(interaction: discord.Interaction):
     coach = D.equipped_coach(derby, coaches)
     rng = random.Random()
     day = cur["day"] + 1
-    opponent, home = fixture_of(day)
+    total = matchdays_for(size_of(cur))
+    opponent, home = fixture_of(day, 0, size_of(cur))
     team = cur["teams"][opponent - 1]
     side0 = build_player_side(interaction.user, season, derby, owned, coach)
     side1, pictures = await make_opponent_side(team, s, rng)
+    sid_now = cur["id"]
+    prepared = await season_edit(uid, lambda data, p, extra: prepare_matchday(data, sid_now, day, s, rng))
+    if prepared is None:
+        await interaction.followup.send(stuck_note + "Your season changed just now. Try /season matchday again.", ephemeral=True)
+        return
+    weather, injured = prepared
+    injury_note = ""
+    blocked: tuple = ()
+    if injured is not None:
+        for index, club in enumerate(side0.clubs):
+            if club.club_id == injured:
+                club.hp = max(1, -(-club.max_hp * int(s["injury_hp_percent"]) // 100))
+                blocked = (index,)
+                injury_note = f"{club.name} is injured: it starts at {club.hp}/{club.max_hp} HP and can't start the match"
     bonus = (int(s["home_damage_bonus"]), int(s["home_guard_bonus"]))
     home_note = ""
     if not home:  # the bot's ground
@@ -1696,17 +2009,18 @@ async def begin_matchday(interaction: discord.Interaction):
     infos = [{"boost": coach.boost_text(), "coach_img": await asyncio.to_thread(D.coach_picture, coach, 124)}, {"boost": "", "coach_img": None}]
     battle = A.Battle([side0, side1], rng=rng)
     battle.round_limit = max(2, int(s["turns_each"]) * 2)
-    info = {"sid": cur["id"], "day": day, "user_id": uid, "opponent": team["name"], "home_note": home_note}
+    apply_weather(battle, weather, s)
+    info = {"sid": cur["id"], "day": day, "total": total, "user_id": uid, "opponent": team["name"], "home_note": home_note, "weather": weather, "injury_note": injury_note}
     _enabled, _cooldown, seconds, _rewards = await D.load_settings()
     match = SeasonMatch(battle, interaction.user, images, infos, seconds, interaction.channel, info, s)
     match.fallback = interaction.followup
     match.skin = derby["skin"]
-    D.PENDING.add(uid)
     holder: dict = {}
 
     async def picked(inter: discord.Interaction, index: int):
         side0.active = index
         D.PENDING.discard(uid)
+        PICKS.pop(uid, None)
         cost = int(s["energy_cost"])
 
         def pay(data, p, extra):
@@ -1725,6 +2039,7 @@ async def begin_matchday(interaction: discord.Interaction):
 
     async def expired():
         D.PENDING.discard(uid)
+        PICKS.pop(uid, None)
         try:
             await holder["message"].edit(content="You took too long to pick a club, so the match was cancelled. Nothing was charged.", embed=None, view=None)
         except (discord.HTTPException, KeyError):
@@ -1732,12 +2047,17 @@ async def begin_matchday(interaction: discord.Interaction):
 
     opp_text = f"{D.DIFF_EMOJI[team['diff']]} **{team['name']}** ({D.DIFF_NAME[team['diff']]}), {'home' if home else 'away'}"
     home_line = f"\n🏟️ Home advantage: {home_note} (+{bonus[0]} damage dealt, -{bonus[1]} damage taken)" if home_note else ""
+    home_line += f"\n{weather_text(weather, s)}" if weather != "clear" else ""
+    home_line += f"\n🤕 {injury_note}" if injury_note else ""
     embed = discord.Embed(
-        title=f"Season - Matchday {day} of {MATCHDAYS}",
+        title=f"Season - Matchday {day} of {total}",
         description=f"Against {opp_text}{home_line}\nCosts {s['energy_cost']} {ENERGY_EMOJI} ({value}/{s['energy_max']} now)\n\nPick the club you start with. Only you can see this.\n\n" + "\n".join(D.squad_lines({"squad": season["squad"], "versions": season["versions"], "hp_boost": derby["hp_boost"]}, owned, coach)),
         color=CORE.GOLD,
     )
-    holder["message"] = await interaction.followup.send(content=stuck_note or None, embed=embed, view=D.StarterPick(uid, side0, picked, expired), ephemeral=True, wait=True)
+    view = D.StarterPick(uid, side0, picked, expired, blocked)
+    holder["message"] = await interaction.followup.send(content=stuck_note or None, embed=embed, view=view, ephemeral=True, wait=True)
+    PICKS[uid] = (view, holder)
+    state["handed"] = True  # from here the pick screen releases the player (a pick, a timeout or /season abandon)
 
 
 class SearchModal(discord.ui.Modal):
@@ -1759,10 +2079,13 @@ class LeagueBuilderView(discord.ui.View):
 
     PER_PAGE = 25
 
-    def __init__(self, user_id: int, family: str, pool: list, squad: list, draft_teams: list):
+    def __init__(self, user_id: int, family: str, pool: list, squad: list, draft_teams: list, size: int = DEFAULT_SIZE, quota: dict | None = None):
         super().__init__(timeout=900)
         self.user_id = user_id
         self.family = family
+        self.promo = quota is not None  # the clubs that came up after a season: the mix and the size are those of the old league
+        self.size = size if size in SIZES else DEFAULT_SIZE
+        self.quota = dict(quota) if quota else mix_for(self.size)
         self.pool = sorted(pool, key=lambda c: c.name.lower())
         self.squad = list(squad)
         self.teams = [dict(t) for t in draft_teams]
@@ -1798,6 +2121,10 @@ class LeagueBuilderView(discord.ui.View):
         self.done_button.callback = self.done_pressed
         for button in (self.prev_button, self.next_button, self.search_button, self.clear_search_button, self.fill_button, self.undo_button, self.reset_button, self.done_button):
             self.add_item(button)
+        self.size_select = discord.ui.Select(placeholder="League size", options=[discord.SelectOption(label="-", value="-")], min_values=1, max_values=1, row=4)
+        self.size_select.callback = self.size_picked
+        if not self.promo:  # a league that comes back after a season keeps its size
+            self.add_item(self.size_select)
         self.sync()
 
     # ---- what is shown -----------------------------------------------------
@@ -1814,15 +2141,19 @@ class LeagueBuilderView(discord.ui.View):
 
     def sync(self):
         counts = self.counts()
-        if counts[self.diff] >= MIX_COUNTS[self.diff]:  # the chosen difficulty is full: move to one that isn't
-            self.diff = next((d for d in DIFFICULTIES if counts[d] < MIX_COUNTS[d]), self.diff)
+        self.size_select.options = [
+            discord.SelectOption(label=f"{n} teams ({n - 1} opponents, {matchdays_for(n)} matchdays)", value=str(n), default=(n == self.size)) for n in SIZES
+        ]
+        self.size_select.placeholder = f"League size: {self.size} teams"
+        if counts[self.diff] >= self.quota[self.diff]:  # the chosen difficulty is full: move to one that isn't
+            self.diff = next((d for d in DIFFICULTIES if counts[d] < self.quota[d]), self.diff)
         for button, diff in zip(self.diff_buttons, DIFFICULTIES):
-            button.label = f"{D.DIFF_NAME[diff]} {counts[diff]}/{MIX_COUNTS[diff]}"
+            button.label = f"{D.DIFF_NAME[diff]} {counts[diff]}/{self.quota[diff]}"
             button.style = discord.ButtonStyle.primary if diff == self.diff else discord.ButtonStyle.secondary
-            button.disabled = counts[diff] >= MIX_COUNTS[diff] and diff != self.diff
+            button.disabled = counts[diff] >= self.quota[diff] and diff != self.diff
         self.page = min(self.page, self.pages() - 1)
         shown = self.available()[self.page * self.PER_PAGE : (self.page + 1) * self.PER_PAGE]
-        room = MIX_COUNTS[self.diff] - counts[self.diff]
+        room = self.quota[self.diff] - counts[self.diff]
         if shown and room > 0:
             self.picker.options = [discord.SelectOption(label=(c.name + (" (legacy)" if c.is_legacy else ""))[:100], value=str(c.id)) for c in shown]
             self.picker.max_values = min(room, len(shown))
@@ -1832,19 +2163,21 @@ class LeagueBuilderView(discord.ui.View):
             self.picker.options = [discord.SelectOption(label="-", value="-")]
             self.picker.max_values = 1
             self.picker.disabled = True
-            self.picker.placeholder = "League full" if len(self.teams) >= OPPONENTS else ("No clubs match" if not shown else f"{D.DIFF_NAME[self.diff]} is full")
+            self.picker.placeholder = "League full" if len(self.teams) >= self.size - 1 else ("No clubs match" if not shown else f"{D.DIFF_NAME[self.diff]} is full")
         self.prev_button.disabled = self.page <= 0
         self.next_button.disabled = self.page >= self.pages() - 1
         self.clear_search_button.disabled = not self.filter_text
-        self.fill_button.disabled = len(self.teams) >= OPPONENTS
+        self.fill_button.disabled = len(self.teams) >= self.size - 1
         self.undo_button.disabled = not self.teams
         self.reset_button.disabled = not self.teams
 
     def make_embed(self) -> discord.Embed:
         have = len(self.teams)
-        embed = discord.Embed(title=f"League builder - {family_label(self.family)}: {have}/{OPPONENTS}", description="\n".join(league_lines(self.teams)), color=CORE.GOLD)
-        if have >= OPPONENTS:
-            embed.set_footer(text=mix_problem(self.teams) or f"Ready! Press Done, then start with /{GROUP} start.")
+        opponents = self.size - 1
+        head = "Choose the clubs that come up" if self.promo else "League builder"
+        embed = discord.Embed(title=f"{head} - {family_label(self.family)}: {have}/{opponents} ({self.size} teams)", description="\n".join(league_lines(self.teams, self.quota)), color=CORE.GOLD)
+        if have >= opponents:
+            embed.set_footer(text=mix_problem(self.teams, self.size, self.quota) or f"Ready! Press Done, then start with /{GROUP} start.")
         else:
             where = f"Page {self.page + 1}/{self.pages()}" + (f" · search: {self.filter_text}" if self.filter_text else "")
             embed.set_footer(text=f"Choose a difficulty, then tick clubs. {where}")
@@ -1867,6 +2200,11 @@ class LeagueBuilderView(discord.ui.View):
             draft = data["draft"]
             if draft["family"] != family:
                 draft["family"], draft["teams"] = family, []
+            draft["size"] = self.size
+            if self.promo:
+                draft["quota"] = dict(self.quota)
+            else:
+                draft.pop("quota", None)
             message = change(draft["teams"])
             self.teams = [dict(t) for t in draft["teams"]]
             return message or ""
@@ -1915,7 +2253,7 @@ class LeagueBuilderView(discord.ui.View):
                 club = by_id.get(cid)
                 if club is None or cid in self.squad or any(t["club"] == cid for t in teams):
                     continue
-                if len(teams) >= OPPONENTS or counts[diff] >= MIX_COUNTS[diff]:
+                if len(teams) >= self.size - 1 or counts[diff] >= self.quota[diff]:
                     break
                 teams.append(team_entry(club, diff))
                 counts[diff] += 1
@@ -1927,6 +2265,36 @@ class LeagueBuilderView(discord.ui.View):
             await self.started_message(interaction)
             return
         self.note = f"Added as {D.DIFF_NAME[diff]}: " + ", ".join(added) if added else "Nothing was added."
+        await self.refresh(interaction)
+
+    async def size_picked(self, interaction: discord.Interaction):
+        """A different league size: the mix changes, and clubs that no longer fit their difficulty are taken out (the last ones added first)."""
+        try:
+            size = int(self.size_select.values[0])
+        except (ValueError, IndexError):
+            size = self.size
+        if size not in SIZES or size == self.size:
+            await self.refresh(interaction)
+            return
+        self.size = size
+        self.quota = mix_for(size)
+        removed: list = []
+
+        def change(teams):
+            counts = mix_counts(teams)
+            for diff in DIFFICULTIES:
+                while counts[diff] > self.quota[diff]:
+                    index = max(i for i, t in enumerate(teams) if t["diff"] == diff)
+                    removed.append(teams.pop(index)["name"])
+                    counts[diff] -= 1
+            return None
+
+        result = await self.save(change)
+        if result is None:
+            await self.started_message(interaction)
+            return
+        self.note = f"{size} teams: {size - 1} opponents, {matchdays_for(size)} matchdays, {relegation_spots(size)} go down." + (" Taken out because they no longer fit: " + ", ".join(removed) + "." if removed else "")
+        self.page = 0
         await self.refresh(interaction)
 
     async def prev_pressed(self, interaction: discord.Interaction):
@@ -1957,7 +2325,7 @@ class LeagueBuilderView(discord.ui.View):
             spare = [c for c in pool if c.id not in taken and not c.is_legacy]
             rng.shuffle(spare)
             counts = mix_counts(teams)
-            need = {d: MIX_COUNTS[d] - counts[d] for d in DIFFICULTIES}
+            need = {d: self.quota[d] - counts[d] for d in DIFFICULTIES}
             if sum(need.values()) > len(spare):
                 problem.append(f"Only {len(spare)} clubs are left that aren't legacy, but {sum(need.values())} are needed. Add some by hand (legacy clubs can be chosen in the list).")
                 return None
@@ -2008,7 +2376,7 @@ class LeagueBuilderView(discord.ui.View):
         self.stop()
         embed = self.make_embed()
         have = len(self.teams)
-        embed.set_footer(text=(mix_problem(self.teams) or f"Ready! Start the season with /{GROUP} start.") if have >= OPPONENTS else f"{OPPONENTS - have} clubs short. Open /{GROUP} league build again to finish it.")
+        embed.set_footer(text=(mix_problem(self.teams, self.size, self.quota) or f"Ready! Start the season with /{GROUP} start.") if have >= self.size - 1 else f"{self.size - 1 - have} clubs short. Open /{GROUP} league build again to finish it.")
         await interaction.response.edit_message(embed=embed, view=self)
 
 
@@ -2140,14 +2508,16 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         def change(data, p, extra):
             draft = data["draft"]
             if draft["family"] != family:
-                draft["family"], draft["teams"] = family, []
+                draft.clear()
+                draft.update({"family": family, "teams": [], "size": DEFAULT_SIZE})
+            size, quota = draft_size(draft), draft_quota(draft)
             if any(t["club"] == picked.id for t in draft["teams"]):
                 return "That club is already in your league. Remove it first to change its difficulty."
-            if len(draft["teams"]) >= OPPONENTS:
-                return f"Your league is full ({OPPONENTS} opponents)."
+            if len(draft["teams"]) >= size - 1:
+                return f"Your league is full ({size - 1} opponents)."
             counts = mix_counts(draft["teams"])
-            if counts[diff] >= MIX_COUNTS[diff]:
-                return f"A league has only {MIX_COUNTS[diff]} {diff} opponents, and you already have them. The mix is always {mix_text()}."
+            if counts[diff] >= quota[diff]:
+                return f"A {size}-team league has only {quota[diff]} {diff} opponents, and you already have them. The mix is {mix_text(quota)}."
             draft["teams"].append(team_entry(picked, diff))
             return None
 
@@ -2184,8 +2554,16 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         season, owned = checked
         family = squad_family(season, owned)
         draft = season["draft"]
-        teams = draft["teams"] if draft["family"] == family else []
-        view = LeagueBuilderView(interaction.user.id, family, await family_clubs(family), squad_ids(season), teams)
+        same = draft["family"] == family and bool(draft["teams"])
+        promo = await promotion_draft(interaction.user.id, family) if not same else None
+        if promo is not None:
+            season = promo
+            draft = season["draft"]
+            same = True
+        teams = draft["teams"] if same else []
+        size = draft_size(draft) if same else DEFAULT_SIZE
+        quota = draft.get("quota") if same else None
+        view = LeagueBuilderView(interaction.user.id, family, await family_clubs(family), squad_ids(season), teams, size, quota)
         view.origin = interaction
         await interaction.followup.send(embed=view.make_embed(), view=view, ephemeral=True)
 
@@ -2221,20 +2599,23 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
             if all(word in CORE.normalise(t["name"]) for word in words)
         ][:25]
 
-    @league.command(name="random", description="Fill your league with 19 random clubs of your family (no legacy clubs)")
-    async def league_random(self, interaction: discord.Interaction):
+    @league.command(name="random", description="Fill your league with random clubs of your family (no legacy clubs)")
+    @app_commands.describe(teams="How many teams the league has (20 if you don't say)")
+    @app_commands.choices(teams=SIZE_CHOICES)
+    async def league_random(self, interaction: discord.Interaction, teams: app_commands.Choice[int] | None = None):
         checked = await self.league_check(interaction)
         if checked is None:
             return
         season, owned = checked
         family = squad_family(season, owned)
-        teams = random_league(await family_clubs(family), random.Random(), exclude=squad_ids(season))
+        size = teams.value if teams is not None else DEFAULT_SIZE
+        teams = random_league(await family_clubs(family), random.Random(), exclude=squad_ids(season), size=size)
         if teams is None:
-            await interaction.followup.send(f"There aren't enough {family_label(family)} clubs for a random league (it needs {OPPONENTS} that aren't legacy or in your squad).", ephemeral=True)
+            await interaction.followup.send(f"There aren't enough {family_label(family)} clubs for a random {size}-team league (it needs {size - 1} that aren't legacy or in your squad).", ephemeral=True)
             return
 
         def change(data, p, extra):
-            data["draft"] = {"family": family, "teams": teams}
+            data["draft"] = {"family": family, "teams": teams, "size": size}
 
         await season_edit(interaction.user.id, change)
         await self.show_draft(interaction, added="A random league was made. You can still swap clubs with /season league add and remove.")
@@ -2246,7 +2627,7 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         cur = season["current"]
         if cur is not None:
             embed = discord.Embed(title=f"Your {family_label(cur['family'])} league", description="\n".join(league_lines(cur["teams"])), color=CORE.GOLD)
-            embed.set_footer(text=f"Matchday {cur['day']} of {MATCHDAYS}")
+            embed.set_footer(text=f"Matchday {cur['day']} of {matchdays_for(size_of(cur))}")
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
         await self.show_draft(interaction)
@@ -2260,16 +2641,22 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
             family = squad_family(season, owned)
             last = season["last"].get(family) if family else None
             if last:
-                text = f"No custom league. Your next {family_label(family)} season uses the league you played last time (the bottom 3 were replaced).\n\n" + "\n".join(league_lines(last))
+                promoted = len(season["promo"].get(family, []))
+                text = (
+                    f"No custom league. Your next {family_label(family)} season uses the league you played last time (the bottom {promoted or relegation_spots(len(last) + 1)} were replaced).\n"
+                    + (f"Want to choose the {promoted} clubs that came up yourself? Open /{GROUP} league build.\n\n" if promoted else "\n")
+                    + "\n".join(league_lines(last, mix_counts(last)))
+                )
             else:
                 text = f"No custom league. /{GROUP} start makes a random league.\nBuild yours with /{GROUP} league build (the mix is always {mix_text()}), or fill it with /{GROUP} league random."
             await interaction.followup.send((added + "\n\n" if added else "") + text, ephemeral=True)
             return
         have = len(draft["teams"])
-        embed = discord.Embed(title=f"Your {family_label(draft['family'])} league: {have}/{OPPONENTS} opponents", description="\n".join(league_lines(draft["teams"])), color=CORE.GOLD)
-        problem = mix_problem(draft["teams"]) if have == OPPONENTS else None
-        if have < OPPONENTS:
-            embed.set_footer(text=f"Add {OPPONENTS - have} more with /{GROUP} league build. The mix must be {mix_text()}.")
+        size, quota = draft_size(draft), draft_quota(draft)
+        embed = discord.Embed(title=f"Your {family_label(draft['family'])} league: {have}/{size - 1} opponents ({size} teams)", description="\n".join(league_lines(draft["teams"], quota)), color=CORE.GOLD)
+        problem = mix_problem(draft["teams"], size, quota) if have == size - 1 else None
+        if have < size - 1:
+            embed.set_footer(text=f"Add {size - 1 - have} more with /{GROUP} league build. The mix must be {mix_text(quota)}.")
         elif problem:
             embed.set_footer(text=problem)
         else:
@@ -2277,8 +2664,10 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         await interaction.followup.send(content=added or None, embed=embed, ephemeral=True)
 
     # ---- start / abandon ---------------------------------------------------------
-    @app_commands.command(name="start", description="Start a new season: 20 teams, 38 matchdays")
-    async def start(self, interaction: discord.Interaction):
+    @app_commands.command(name="start", description="Start a new season: 18, 20 or 22 teams")
+    @app_commands.describe(teams="How many teams the league has (20 if you don't say). A league you built or played before keeps its size")
+    @app_commands.choices(teams=SIZE_CHOICES)
+    async def start(self, interaction: discord.Interaction, teams: app_commands.Choice[int] | None = None):
         s = await load_settings()
         if await off_message(interaction, s) or await D.busy(interaction):
             return
@@ -2287,7 +2676,7 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         _player, season, _derby, owned = await load_context(uid)
         if season["current"] is not None:
             cur = season["current"]
-            await interaction.followup.send(f"You are already in a {family_label(cur['family'])} season (matchday {cur['day']} of {MATCHDAYS}). Play it with /{GROUP} matchday, or /{GROUP} abandon it first.", ephemeral=True)
+            await interaction.followup.send(f"You are already in a {family_label(cur['family'])} season (matchday {cur['day']} of {matchdays_for(size_of(cur))}). Play it with /{GROUP} matchday, or /{GROUP} abandon it first.", ephemeral=True)
             return
         problem = squad_problem(season, owned)
         if problem:
@@ -2297,26 +2686,46 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         rng = random.Random()
         draft = season["draft"]
         random_made, note = False, ""
+        asked = teams.value if teams is not None else None
         if draft["teams"] and draft["family"] == family:
-            if len(draft["teams"]) < OPPONENTS:
-                await interaction.followup.send(f"Your custom league has {len(draft['teams'])}/{OPPONENTS} clubs. Finish it with /{GROUP} league build, or clear it with /{GROUP} league random.", ephemeral=True)
+            size, quota = draft_size(draft), draft_quota(draft)
+            if asked is not None and asked != size:
+                await interaction.followup.send(f"Your custom league is for {size} teams. Change that in /{GROUP} league build (the size menu), or build a new league with /{GROUP} league random.", ephemeral=True)
                 return
-            bad = mix_problem(draft["teams"])
+            league = list(draft["teams"])
+            note = "Your own league."
+            if len(league) < size - 1:
+                if not draft.get("quota"):
+                    await interaction.followup.send(f"Your custom league has {len(league)}/{size - 1} clubs. Finish it with /{GROUP} league build, or clear it with /{GROUP} league random.", ephemeral=True)
+                    return
+                filled = random_league(await family_clubs(family), rng, exclude=squad_ids(season), size=size, quota=quota, keep=league)
+                if filled is None:
+                    await interaction.followup.send(f"There aren't enough {family_label(family)} clubs left to fill the places you didn't choose.", ephemeral=True)
+                    return
+                league, note = filled, "The clubs you chose came up, and random clubs took the other places."
+            bad = mix_problem(league, size, quota)
             if bad:
                 await interaction.followup.send(bad + f" Fix it with /{GROUP} league remove and add.", ephemeral=True)
                 return
-            teams, note = list(draft["teams"]), "Your own league."
+            teams = league
         elif season["last"].get(family):
             teams = [dict(t) for t in season["last"][family]]
+            if asked is not None and asked != len(teams) + 1:
+                await interaction.followup.send(
+                    f"Your {family_label(family)} league carries over from last season with {len(teams) + 1} teams. For {asked} teams make a new league with /{GROUP} league random teams:{asked}, or use the builder.",
+                    ephemeral=True,
+                )
+                return
             last = next((h for h in reversed(season["history"]) if h["family"] == family), None)
             swaps = last.get("swaps") if last else None
             note = "The same league as last time" + (": " + ", ".join(f"{old} was replaced by {new}" for old, new in swaps) + "." if swaps else ".")
         else:
-            teams = random_league(await family_clubs(family), rng, exclude=squad_ids(season))
+            size = asked or DEFAULT_SIZE
+            teams = random_league(await family_clubs(family), rng, exclude=squad_ids(season), size=size)
             random_made = True
             note = "A random league."
             if teams is None:
-                await interaction.followup.send(f"There aren't enough {family_label(family)} clubs yet for a league (it needs {OPPONENTS} that aren't legacy or in your squad).", ephemeral=True)
+                await interaction.followup.send(f"There aren't enough {family_label(family)} clubs yet for a {size}-team league (it needs {size - 1} that aren't legacy or in your squad).", ephemeral=True)
                 return
         cur = new_season(family, teams, rng, random_made)
 
@@ -2324,7 +2733,8 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
             if data["current"] is not None:
                 return False
             data["current"] = cur
-            data["draft"] = {"family": None, "teams": []}
+            data["draft"] = {"family": None, "teams": [], "size": DEFAULT_SIZE}
+            data["promo"].pop(family, None)
             return True
 
         if not await season_edit(uid, save):
@@ -2334,7 +2744,7 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         embed = discord.Embed(
             title=f"🏟️ A new {family_label(family)} season!",
             description=(
-                f"{note}\n\n**20 teams, {MATCHDAYS} matchdays**: you play everybody twice. Opponents: {mix_text()}.\n"
+                f"{note}\n\n**{size_of(cur)} teams, {matchdays_for(size_of(cur))} matchdays**: you play everybody twice. Opponents: {mix_text(mix_counts(cur['teams']))}. The bottom {relegation_spots(size_of(cur))} are replaced next season.\n"
                 f"Win 3 points, draw 1. Every match costs {s['energy_cost']} {ENERGY_EMOJI} (you have {value}/{s['energy_max']}).\n\n"
                 f"**First match:** {next_fixture_text(cur)}"
             ),
@@ -2348,7 +2758,7 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         if await D.busy(interaction):
             return
         uid = interaction.user.id
-        if uid in D.PENDING:
+        if uid in D.PENDING and uid not in PICKS:  # setting up some other match (a Derby Clash challenge, say)
             await interaction.response.send_message("You are setting up a match. Finish that first.", ephemeral=True)
             return
         _player, season = await load_season(uid)
@@ -2358,6 +2768,9 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
             return
 
         async def yes(inter: discord.Interaction):
+            if uid in PICKS:  # an open pick screen for a matchday of this season: close it, nothing was charged
+                await cancel_pick(uid, "This match was cancelled because you abandoned your season. Nothing was charged.")
+
             def drop(data, p, extra):
                 gone = data["current"] is not None
                 data["current"] = None
@@ -2366,7 +2779,7 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
             await season_edit(uid, drop)
             await inter.response.edit_message(content=f"Season abandoned. No prizes, and your {family_label(cur['family'])} league is unchanged. Start again with /{GROUP} start.", view=None)
 
-        text = f"Abandon your {family_label(cur['family'])} season (matchday {cur['day']} of {MATCHDAYS})? You get **no prizes** and the table is lost."
+        text = f"Abandon your {family_label(cur['family'])} season (matchday {cur['day']} of {matchdays_for(size_of(cur))})? You get **no prizes** and the table is lost."
         await interaction.response.send_message(text, view=ConfirmView(uid, yes, text), ephemeral=True)
 
     # ---- playing -------------------------------------------------------------------
@@ -2404,14 +2817,14 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
             team = cur["teams"][entry["opp"] - 1]
             past.append(f"{dots[entry['res']]} MD{entry['day']}: {team['name']} ({'H' if entry['home'] else 'A'}) - {RESULT_WORD[entry['res']]}")
         coming = []
-        for day in range(cur["day"] + 1, min(MATCHDAYS, cur["day"] + 5) + 1):
-            opponent, home = fixture_of(day)
+        for day in range(cur["day"] + 1, min(matchdays_for(size_of(cur)), cur["day"] + 5) + 1):
+            opponent, home = fixture_of(day, 0, size_of(cur))
             team = cur["teams"][opponent - 1]
             coming.append(f"{D.DIFF_EMOJI[team['diff']]} MD{day}: {team['name']} ({'H' if home else 'A'}) - {D.DIFF_NAME[team['diff']]}")
         embed = discord.Embed(title=f"Fixtures - {family_label(cur['family'])}", color=CORE.GOLD)
         embed.add_field(name="Last results", value="\n".join(past) or "No matches yet.", inline=False)
         embed.add_field(name="Coming up", value="\n".join(coming) or "The season is over.", inline=False)
-        embed.set_footer(text=f"Matchday {cur['day']} of {MATCHDAYS} played. H = home, A = away.")
+        embed.set_footer(text=f"Matchday {cur['day']} of {matchdays_for(size_of(cur))} played. H = home, A = away.")
         await interaction.followup.send(embed=embed, ephemeral=True)
 
     @app_commands.command(name="opponent", description="Your next opponent: difficulty, versions and HP")
@@ -2424,7 +2837,10 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
             await interaction.followup.send(f"You don't have a season going. Start one with /{GROUP} start.", ephemeral=True)
             return
         day = cur["day"] + 1
-        opponent, home = fixture_of(day)
+        if day > matchdays_for(size_of(cur)):
+            await interaction.followup.send("Your season is over.", ephemeral=True)
+            return
+        opponent, home = fixture_of(day, 0, size_of(cur))
         team = cur["teams"][opponent - 1]
         diff = team["diff"]
         percent = max(10, int(s["opponent_hp_percent"]))
@@ -2494,8 +2910,8 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
             inline=False,
         )
         embed.add_field(
-            name="Everyone who finishes the 38 matchdays",
-            value=f"{position_coins(TEAMS, s):,} {coin} for 20th, **{s['place_step_coins']:,}** more for every place higher ({position_coins(2, s):,} for 2nd), **{s['first_place_coins']:,}** for 1st\n"
+            name="Everyone who finishes the season",
+            value=f"{position_coins(TEAMS, s):,} {coin} for last place (and for 20th or lower), **{s['place_step_coins']:,}** more for every place higher from 19th ({position_coins(2, s):,} for 2nd), **{s['first_place_coins']:,}** for 1st. The same coins in every league size.\n"
             f"{s['finish_fragments']} league fragment of the league you played · {s['finish_chests']} Attack Chests\n"
             f"(Own every fragment of that league? You get a random fragment of another one. Own them all? {s['fragment_done_coins']:,} {coin}.)",
             inline=False,
@@ -2507,7 +2923,7 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         )
         if cur is not None:
             position = position_of(cur["table"])
-            prizes = season_prizes(position, s)
+            prizes = season_prizes(position, s, size_of(cur))
             items = ", ".join(item_name(k, v) for k, v in prizes["items"].items())
             embed.add_field(name=f"If it ended now ({ordinal(position)})", value=f"{prizes['coins']:,} {coin}, {items}, {prizes['fragments']} fragment", inline=False)
         await interaction.followup.send(embed=embed, ephemeral=True)
