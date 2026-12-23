@@ -202,6 +202,7 @@ STREAK_REVIVE_PRICE = 1000  # price of the Streak Revive Token in /club shop (yo
 FRAME_GLASS_LOGOS = 2  # whole logos you must finish to unlock the Stained glass frame
 XP_BOOST_KEY = "catchcoins_xp_boost"  # saved per player: when their club pass XP Boost ends
 XP_BOOST_PRICE = 3000  # price of the XP Boost in /club shop (used the moment it is bought)
+ENERGY_REFILL_PRICE = 5000  # price of the Season Energy Refill in /derbyclash shop (fills the Season energy at once, no limit)
 XP_BOOST_HOURS = 1  # how long a boost lasts
 XP_BOOST_FACTOR = 2  # club pass XP is multiplied by this while a boost runs
 PASS_KEY = "catchcoins_pass"  # saved per player: {"xp": {pass id: xp}, "claimed": {pass id: [tier ids]}}
@@ -485,12 +486,12 @@ GOLD_BOXES = 5  # boxes in the gold lottery: every box has a club and one of the
 QUESTS_KEY = "catchcoins_quests"
 QUEST_REWARDS = {"easy": 100, "medium": 250, "hard": 500}  # coins per finished quest
 AUCTION_SELL_QUEST_PRICE = 1000  # the "sell a club for ..." quest
-QUEST_BONUS = 1000  # extra coins for finishing all of a week's quests
-QUEST_BONUS_ITEMS = (("shiny_pack", 1), ("legacy_pack", 1))  # ...plus these stored items
+QUEST_BONUS = 2500  # extra coins for finishing all of a week's quests
+QUEST_BONUS_ITEMS = (("prismatic_pack", 1),)  # ...plus these stored items
 QUEST_COUNTS = (("easy", 4), ("medium", 3), ("hard", 3))  # quests each player gets every week
 DAILY_QUESTS_KEY = "catchcoins_daily_quests"  # saved per player: {"day": UK date, "quests": [...], "bonus": bool}
 DAILY_QUEST_COUNTS = (("easy", 3), ("medium", 2))  # quests each player gets every day (same coins per quest as the weekly ones)
-DAILY_QUEST_BONUS = 250  # extra coins for finishing all of a day's quests
+DAILY_QUEST_BONUS = 1000  # extra coins for finishing all of a day's quests
 DAILY_QUEST_BONUS_ITEMS = (("club_pack", 1),)  # ...plus these stored items
 QUEST_REROLL_PRICE = 500  # price of a reroll token in /club shop
 QUEST_REROLL_LIMIT = 2  # rerolls a player can use per week
@@ -651,6 +652,16 @@ SHOP_ITEMS = {
         "derby_once": True,
         "shop": "derby",
         "group": "ODYSSEY",
+    },
+    "energy_refill": {
+        "name": "Season Energy Refill",
+        "emoji": "🔋",
+        "price": ENERGY_REFILL_PRICE,
+        "info": "Fills your Season energy to the max right away. No limit, and you aren't charged if it's already full",
+        "instant": True,
+        "refill": True,
+        "shop": "derby",
+        "group": "SEASON",
     },
     "arena_skin": {
         "name": "Arena Skin",
@@ -3558,6 +3569,7 @@ def _build_quest_pool():
     _quest("odyssey_play1", "easy", "derby_odyssey", "Play 1 Derby Clash Odyssey with /derbyclash odyssey", 1, _event("odyssey_start"))
     _quest("roulette_play1", "easy", "derby_roulette", "Play 1 Derby Clash game with /derbyclash roulette", 1, _event("derby", lambda e, q: bool(e.get("roulette"))))
     _quest("scout1", "easy", "scout", "Finish a scouting mission with /club scout", 1, _event("scout"))
+    _quest("findclub1", "easy", "findclub", "Find a club with /find club (open a box with a club in it)", 1, _event("find"))
     _quest("redcardplay1", "easy", "redcard", "Play a Red Card Run with /redcard run (a red card counts too)", 1, _event("redcard_play"))
     # The old cash-out quest: no longer handed out (replaced by the play quest), but kept so quests players already have still work.
     _quest("redcard1", "easy", "redcard", "Cash out a Red Card Run with /redcard run", 1, _event("redcard"), hidden=True)
@@ -3657,6 +3669,7 @@ def _build_quest_pool():
     _quest("buyticket5", "medium", "lottery", "Buy {target} lottery tickets", 5, _event("buy_ticket", lambda e, q: not e["gold"], amount=lambda e, q: e["n"]))
 
     # ---- hard
+    _quest("findprism1", "hard", "findprism", "Find a prismatic club with /find club (open the prismatic box and don't lose it to the bomb)", 1, _event("find", lambda e, q: bool(e.get("prismatic"))), luck=True)
     _quest("auctionsell1000", "hard", "auctionsell", f"Sell a club for {AUCTION_SELL_QUEST_PRICE:,}+ coins with /auction sell", 1, _event("auction_sold", lambda e, q: e["price"] >= AUCTION_SELL_QUEST_PRICE))
     _quest("scoutgoldwin1", "hard", "goldscoutwin", "Complete a successful gold scouting mission with /club scout (Gold)", 1, _event("scout", lambda e, q: e["gold"] and e["success"]))
     _quest("rankup_prismatic", "hard", "rankup", "Rank up a club to prismatic", 1, _event("rankup", lambda e, q: e["tier"] == "prismatic"))
@@ -3999,6 +4012,9 @@ def update_stats(stats: dict, ev: dict) -> bool:
         if ev.get("success"):
             stats["scout_wins"] = int(stats.get("scout_wins", 0) or 0) + 1
         return True
+    if kind == "find":
+        stats["finds_clubs"] = int(stats.get("finds_clubs", 0) or 0) + int(ev.get("found", 1) or 1)
+        return True
     if kind == "redcard":
         stats["rc_cashouts"] = int(stats.get("rc_cashouts", 0) or 0) + 1
         if ev.get("extreme"):
@@ -4029,7 +4045,7 @@ TRACKED_FRAMES = (
     "shiny", "legacy", "prismatic", "cosmic", "eclipse", "supernova", "questmaster", "hotstreak", "pitch", "midnight",
     "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass", "goldengloves", "cloud", "tidebound", "champion",
 )  # frames that get a "frame unlocked" pop-up
-OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle", "pack_open", "spotlight", "pass_claim", "xp", "auction_won"}  # events after which you may own new clubs
+OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle", "pack_open", "spotlight", "pass_claim", "xp", "auction_won", "find"}  # events after which you may own new clubs
 POPUP_TIER_COLOR = {"easy": GREEN, "medium": ORANGE, "hard": RED}
 
 
@@ -4501,7 +4517,7 @@ def items_text(items) -> str:
 
 
 def bonus_text(coins: int, items) -> str:
-    """'1,000 coins + 1x 💎 Shiny Pack + 1x ⭐ Legacy Pack'."""
+    """'2,500 coins + 1x 🌈 Prismatic Pack'."""
     return " + ".join([coins_text(coins)] + [f"{amount}x {SHOP_ITEMS[key]['emoji']} {SHOP_ITEMS[key]['name']}" for key, amount in items])
 
 
@@ -6842,6 +6858,9 @@ class ShopView(discord.ui.View):
             if item.get("unavailable"):  # can't be bought (for example the Spotlight Club Token)
                 button.disabled = True
                 button.label = "Club pass only" if qty == 1 else f"Buy x{qty}"
+            elif item.get("refill"):  # the Season Energy Refill: used the moment it is bought, one at a time, as often as you like
+                button.disabled = qty != 1 or self.money < item["price"]
+                button.label = f"Refill ({item['price']})" if qty == 1 else f"Buy x{qty}"
             elif item.get("instant"):  # used the moment it is bought (the XP Boost): one at a time, not while one runs
                 active = self.boost_until is not None and self.boost_until > timezone.now()
                 button.disabled = qty != 1 or active or self.money < item["price"]
@@ -7055,6 +7074,49 @@ class ShopView(discord.ui.View):
         await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename=filename))
         await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost}, interaction)
         await fire_quest(self.user_id, {"kind": "spotlight"}, interaction)
+
+    async def buy_refill(self, interaction: discord.Interaction, qty: int):
+        """The Season Energy Refill: fills the Season energy to the max the moment it is bought. Nothing is stored and nothing is charged if it is already full."""
+        cost = self.items["energy_refill"]["price"]
+        season_file = load_sibling("season")
+        s = await season_file.load_settings()
+        error = None
+        text = None
+        async with user_lock(self.user_id):
+            player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            data = season_file.get_season(player.extra_data)
+            value, _wait = season_file.energy_state(data, s)
+            cap = max(1, int(s["energy_max"]))
+            if qty != 1:
+                error = "You can only buy one Energy Refill at a time."
+            elif value >= cap:
+                error = f"Your Season energy is already full ({value}/{cap}). You weren't charged."
+            else:
+                try:
+                    await player.remove_money(cost)
+                except ValueError:
+                    error = f"That costs {cost} {settings.currency_name}, and you have {player.money}."
+                else:
+                    try:
+                        data["energy"] = {"value": None, "stamp": None}  # None = full
+                        extra = dict(player.extra_data or {})
+                        extra[season_file.SEASON_KEY] = data
+                        player.extra_data = extra
+                        await player.asave(update_fields=["extra_data"])
+                        text = f"🔋 Your Season energy is full: {cap}/{cap} (it was {value}/{cap})."
+                    except Exception:
+                        log.exception("Could not refill the Season energy")
+                        await player.add_money(cost)
+                        error = "Something went wrong, so you were refunded."
+            self.money = player.money
+            self.inventory = get_inventory(player.extra_data)
+        self.sync()
+        await interaction.response.edit_message(**await self.payload())
+        if error:
+            await interaction.followup.send(error, ephemeral=True)
+            return
+        await interaction.followup.send(f"{text}\nSpent {cost} {settings.currency_name}.", ephemeral=True)
+        await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost}, interaction)
 
     async def buy_boost(self, interaction: discord.Interaction, qty: int):
         """The XP Boost: starts the moment it is bought and doubles club pass XP for XP_BOOST_HOURS hours."""
@@ -7300,6 +7362,9 @@ class ShopView(discord.ui.View):
             return
         if item.get("run_mode"):
             await self.buy_run(interaction, qty)
+            return
+        if item.get("refill"):
+            await self.buy_refill(interaction, qty)
             return
         if item.get("instant"):
             await self.buy_boost(interaction, qty)
@@ -9956,6 +10021,7 @@ CLUB_BOARD_PAGES = (
     ("quickmatch", "Quick match wins", "⚔️", "Quick matches won with /club quickmatch, in any mode (draws don't count)"),
     ("auctions", "Auctions won", "💰", "Auctions won as the buyer with /auction, the weekly bot auction included"),
     ("redcard", "Red Card cash-outs", "🟥", "Red Card Runs cashed out with /redcard, in both modes"),
+    ("found", "Clubs found", "📦", "Clubs found with /find club (any rarity, bombs lose them)"),
 )
 CLUB_BOARD_CACHE_SECONDS = 60
 _club_board_cache: dict = {"at": 0.0, "boards": None}
@@ -9980,7 +10046,7 @@ def club_board_values(row: dict) -> dict[str, int]:
     }
 
 
-def build_club_boards(rows: list[dict], fragment_rows=(), scout_rows=(), quickmatch_rows=(), auction_rows=(), redcard_rows=()) -> dict[str, list[tuple[int, int]]]:
+def build_club_boards(rows: list[dict], fragment_rows=(), scout_rows=(), quickmatch_rows=(), auction_rows=(), redcard_rows=(), found_rows=()) -> dict[str, list[tuple[int, int]]]:
     """{page key: [(discord id, number), ...] best first}. Players with 0 are left out. Ties: more different clubs, then who joined first.
 
     `fragment_rows` holds (discord id, fragments owned, player id) for the League fragments page (ties: who joined first).
@@ -9989,7 +10055,7 @@ def build_club_boards(rows: list[dict], fragment_rows=(), scout_rows=(), quickma
     for row in rows:
         values = club_board_values(row)
         for key in boards:
-            if key not in ("fragments", "scouting", "quickmatch", "auctions", "redcard") and values[key] > 0:
+            if key not in ("fragments", "scouting", "quickmatch", "auctions", "redcard", "found") and values[key] > 0:
                 boards[key].append((row["player__discord_id"], values[key], values["kinds"], row["player_id"]))
     for discord_id, amount, player_id in fragment_rows:
         if amount > 0:
@@ -10009,6 +10075,9 @@ def build_club_boards(rows: list[dict], fragment_rows=(), scout_rows=(), quickma
     for discord_id, amount, player_id in redcard_rows:  # (discord id, Red Card Runs cashed out, player id)
         if amount > 0:
             boards["redcard"].append((discord_id, amount, 0, player_id))
+    for discord_id, amount, player_id in found_rows:  # (discord id, clubs found, player id)
+        if amount > 0:
+            boards["found"].append((discord_id, amount, 0, player_id))
     result = {}
     for key, entries in boards.items():
         entries.sort(key=lambda e: (-e[1], -e[2], e[3]))
@@ -10042,6 +10111,20 @@ async def load_quickmatch_rows() -> list[tuple[int, int, int]]:
                 rows.append((player["discord_id"], wins, player["id"]))
     except Exception:
         log.exception("Could not load the quick match leaderboard")
+    return rows
+
+
+async def load_found_rows() -> list[tuple[int, int, int]]:
+    """(discord id, clubs found with /find club, player id) for every player who has found one."""
+    rows: list[tuple[int, int, int]] = []
+    try:
+        async for player in Player.objects.filter(extra_data__has_key=QSTATS_KEY).values("id", "discord_id", "extra_data"):
+            raw = (player["extra_data"] or {}).get(QSTATS_KEY)
+            found = int(raw.get("finds_clubs", 0) or 0) if isinstance(raw, dict) else 0
+            if found > 0:
+                rows.append((player["discord_id"], found, player["id"]))
+    except Exception:
+        log.exception("Could not load the Find leaderboard")
     return rows
 
 
@@ -10095,7 +10178,7 @@ async def load_club_boards() -> dict[str, list[tuple[int, int]]]:
         )
     )
     rows = [row async for row in query]
-    boards = build_club_boards(rows, await load_fragment_rows(), await load_scout_rows(), await load_quickmatch_rows(), await load_auction_rows(), await load_redcard_rows())
+    boards = build_club_boards(rows, await load_fragment_rows(), await load_scout_rows(), await load_quickmatch_rows(), await load_auction_rows(), await load_redcard_rows(), await load_found_rows())
     _club_board_cache["boards"] = boards
     _club_board_cache["at"] = now
     return boards
@@ -10912,13 +10995,13 @@ async def load_scout_rows() -> list[tuple[int, int, int, int]]:
 # /club help: every command of the package, sorted into categories
 # ---------------------------------------------------------------------------
 
-HELP_GROUPS = ("earncoins", GUESS_GROUP, CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "season", "bank", "clubtrade", "adminclub")  # command groups that belong to the package
+HELP_GROUPS = ("earncoins", GUESS_GROUP, CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "season", "bank", "find", "clubtrade", "adminclub")  # command groups that belong to the package
 HELP_TOP: tuple = ()  # single commands (none left: the guess modes are all in /guess now) that belong to the package
 HELP_ADMIN = ("club resetprogress", "adminclub itemgive", "adminclub spawnchannel", "auction channel", "auction pingrole", "derbyclash grant", "bank channel")  # only shown to admins
 HELP_CATEGORIES = (
     ("📚", "Your collection", ("club gallery", "club collection", "club info", "club last", "clubtrade", "club showcase", "club favourite", "club theme", "club frame", "club title", "club rankup", "club leaderboards", "club inventory", "club help")),
     ("🪙", "Economy", ("earncoins daily", "earncoins weekly", "club pack-daily", "club scout", "club shop", "club bounty", "club pass", "club coindrop", "bank")),
-    ("🎮", "Games", tuple(f"{GUESS_GROUP} {mode}" for mode in GUESS_MODES) + ("club lottery", "club puzzle", "club puzzle-hard", "club quickmatch", "penalty", "redcard")),
+    ("🎮", "Games", tuple(f"{GUESS_GROUP} {mode}" for mode in GUESS_MODES) + ("club lottery", "club puzzle", "club puzzle-hard", "club quickmatch", "penalty", "redcard", "find")),
     ("🔨", "Auctions", ("auction",)),
     ("📜", "Quests", ("quests",)),
     ("⚔️", "Derby Clash", ("derbyclash",)),
@@ -15955,6 +16038,10 @@ async def setup(bot):
         await load_sibling("bank").setup(bot)
     except Exception:
         log.exception("Could not add the bank commands")
+    try:
+        await load_sibling("find").setup(bot)
+    except Exception:
+        log.exception("Could not add the find commands")
 
 
 async def teardown(bot):
