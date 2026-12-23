@@ -2,7 +2,7 @@ from django import forms
 from django.contrib import admin
 from django.utils.safestring import mark_safe
 
-from .models import Auction, AuctionSettings, BankSettings, Bounty, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, DerbyReward, DerbySettings, LeagueLogo, Manager, RedCardPrize, RedCardSettings, ShopItem, SpawnSettings, SpotlightClub
+from .models import Auction, AuctionSettings, BankSettings, Bounty, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, DerbyReward, DerbySettings, LeagueLogo, Manager, RedCardPrize, RedCardSettings, SeasonSettings, ShopItem, SpawnSettings, SpotlightClub
 
 
 @admin.register(ClubFamily)
@@ -249,6 +249,17 @@ class DerbySettingsAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return not DerbySettings.objects.exists()  # one row only
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(SeasonSettings)
+class SeasonSettingsAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "enabled", "opponent_hp_percent", "energy_max", "energy_cost", "win_coins", "draw_coins", "loss_coins")
+
+    def has_add_permission(self, request):
+        return not SeasonSettings.objects.exists()  # one row only
 
     def has_delete_permission(self, request, obj=None):
         return False
