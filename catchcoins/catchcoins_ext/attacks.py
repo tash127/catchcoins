@@ -431,6 +431,9 @@ class Battle:
         self.storm_every = 4
         self.round_limit: int | None = None  # a Season match ends in a draw once this many attacks have been made (both sides together)
         self.draw = False  # the match ended with nobody wiped out
+        self.legend_cd = TIER_COOLDOWN["legendary"]  # a legendary attack's cooldown in this match (Season sets 4, frost 5)
+        self.common_mod = 0  # Season weather (rain): starter and common attacks do this much less damage
+        self.multi_mod = 0  # Season weather (wind): attacks that hit several clubs do this much less damage to each
 
     # -- helpers -----------------------------------------------------------
     @property
@@ -445,6 +448,11 @@ class Battle:
             self.last_events = ["🤝 Full time: nobody was wiped out, so it is a draw."]
         return self.finished
 
+    def cd_of(self, key: str) -> int:
+        """The cooldown of an attack in this match: its rarity's, except that a legendary attack can be set per match."""
+        atk = ATTACKS[key]
+        return self.legend_cd if atk.tier == "legendary" else atk.cooldown
+
     def foe(self, side: int) -> int:
         return 1 - side
 
@@ -457,7 +465,7 @@ class Battle:
         self.turn = first
         for s in self.sides:
             for c in s.clubs:
-                c.cd = {k: ATTACKS[k].cooldown - 1 + s.cd_plus for k in c.attacks if k and ATTACKS[k].cooldown > 0}
+                c.cd = {k: self.cd_of(k) - 1 + s.cd_plus for k in c.attacks if k and ATTACKS[k].cooldown > 0}
 
     def remaining(self, side: int, slot: int) -> int:
         club = self.active_club(side)
@@ -647,6 +655,10 @@ class Battle:
                     boost: bool = True, double: bool = False, reflected: bool = False) -> tuple:
         """The damage one hit does to one club. Returns (damage, family multiplier, note)."""
         dmg = max(0, base + ((me.atk_boost + me.hit_mod + (me.home_dmg if base > 0 else 0)) if boost else 0))
+        if dmg > 0 and self.common_mod and atk.tier in ("starter", "common"):  # rain
+            dmg = max(0, dmg - self.common_mod)
+        if dmg > 0 and self.multi_mod and (atk.bench_each or atk.all_each):  # wind
+            dmg = max(0, dmg - self.multi_mod)
         mult = 1.0
         note = ""
         if index == active_index:
@@ -785,7 +797,7 @@ class Battle:
             me.pressure_turns -= 1
         for k in [key] + used:
             if ATTACKS[k].cooldown:
-                club.cd[k] = ATTACKS[k].cooldown - 1
+                club.cd[k] = self.cd_of(k) - 1
         if lock_next:  # Hold Up Play: the attack that was just used can't be used for a while (never shortens a longer cooldown, never locks the last free starter or common of a club)
             only_basic = atk.tier in ("starter", "common") and not [k for k in club.attacks if k and k != key and ATTACKS[k].tier in ("starter", "common") and club.cd.get(k, 0) <= 0]  # another starter or common must stay free
             if not only_basic:
@@ -1048,7 +1060,7 @@ class Battle:
                 for c in hurt.clubs:
                     for k in c.attacks:
                         if k and ATTACKS[k].cooldown:
-                            c.cd[k] = max(c.cd.get(k, 0), ATTACKS[k].cooldown)
+                            c.cd[k] = max(c.cd.get(k, 0), self.cd_of(k))
                 events.append(f"⏳ {hurt.name}'s rare, legendary and ultimate attacks are on cooldown again.")
             if atk.hypno:
                 hurt.hypnotized = True
@@ -1396,15 +1408,20 @@ def validate_season_squad(kits) -> str | None:
     return None
 
 
+SEASON_LEGEND_COOLDOWN = 4  # in a Season match a legendary attack can be used once every 4 turns (3 everywhere else)
+
+
 def season_bot_kit(difficulty: str, rng=None) -> list:
-    """The attacks of one Season opponent club. Easy: 3 common. Medium: 2 common, 1 rare. Hard: 2 common, 1 rare, 1 legendary.
-    Extreme: 1 common, 2 rare, 1 legendary (a normal Extreme bot has 2 legendaries, which is too much for a long league match)."""
+    """The attacks of one Season opponent club. Easy: 2 common, 1 rare. Medium: 1 common, 2 rare. Hard and Extreme: 1 common, 2 rare,
+    1 legendary (a normal Extreme bot has 2 legendaries, which is too much for a long league match). Never an ultimate."""
     rng = rng or random
-    if difficulty != "extreme":
-        return bot_kit(difficulty, rng)
     commons = [a.key for a in ATTACK_LIST if a.tier in ("starter", "common")]
     rares = [a.key for a in ATTACK_LIST if a.tier == "rare"]
     legends = [a.key for a in ATTACK_LIST if a.tier == "legendary" and a.key not in BOT_NEVER]
+    if difficulty == "easy":
+        return rng.sample(commons, 2) + rng.sample(rares, 1) + [None]
+    if difficulty == "medium":
+        return rng.sample(commons, 1) + rng.sample(rares, 2) + [None]
     return rng.sample(commons, 1) + rng.sample(rares, 2) + [rng.choice(legends)]
 
 
