@@ -11,6 +11,7 @@ import asyncio
 import io
 import logging
 import random
+import time
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 
@@ -44,20 +45,14 @@ OPP_VERSIONS = {  # the three copies of an opponent club (one club, three copies
     "hard": ("prismatic", "shiny", "normal"),
     "extreme": ("prismatic", "cosmic", "shiny"),
 }
-# How the other teams do against each other, from real bot-against-bot Season matches (20 turns each, 400 of every pairing):
-# (a, b) -> (chance a wins, chance of a draw). The chance b wins is what is left.
-SIM_ODDS = {
-    ("easy", "easy"): (0.245, 0.51),
-    ("easy", "medium"): (0.025, 0.215),
-    ("easy", "hard"): (0.0, 0.046),
-    ("easy", "extreme"): (0.0, 0.026),
-    ("medium", "medium"): (0.39, 0.22),
-    ("medium", "hard"): (0.1, 0.087),
-    ("medium", "extreme"): (0.009, 0.076),
-    ("hard", "hard"): (0.475, 0.05),
-    ("hard", "extreme"): (0.12, 0.069),
-    ("extreme", "extreme"): (0.415, 0.17),
-}
+# How the other teams do against each other: every team has a strength (its difficulty's base plus a random swing for this season)
+# and a form that drifts match by match, so upsets, surprise teams and slumps happen like in a real league.
+TIER_RATING = {"easy": 1400, "medium": 1540, "hard": 1680, "extreme": 1820}
+RATING_SPREAD = 60  # how far a team's strength for the season can swing from its difficulty's base
+FORM_SWING = 7.0  # how much a team's form moves every matchday
+FORM_KEEP = 0.9  # how much of the form carries over to the next matchday
+SIM_HOME = 60  # the home side's edge in a simulated match
+SIM_DRAWS = 0.30  # the most likely draw chance (two evenly matched teams)
 HISTORY_LIMIT = 30  # finished seasons that are kept for /season history
 FORM_LENGTH = 5
 ZONE_NAMES = {"gold": "Champion", "green": "Top 3", "blue": "Top 6", "purple": "Top 10", "red": "Relegation"}
@@ -85,6 +80,10 @@ DEFAULTS = {
     "top10_shiny_packs": 5,
     "top6_chest_plus": 3,
     "top3_prismatic_packs": 1,
+    "turns_each": 15,
+    "home_damage_bonus": 5,
+    "home_guard_bonus": 5,
+    "home_player_too": False,
 }
 
 
@@ -117,6 +116,7 @@ def blank_season() -> dict:
         "current": None,  # the season being played
         "history": [],
         "stats": {"seasons": 0, "titles": 0, "best": None, "played": 0, "wins": 0, "draws": 0, "losses": 0},
+        "guide": False,  # the first-time explainer of /season setup has been shown
     }
 
 
@@ -151,6 +151,12 @@ def clean_current(raw) -> dict | None:
     for entry in raw.get("log") or []:
         if isinstance(entry, dict) and entry.get("res") in RESULT_POINTS and isinstance(entry.get("day"), int) and isinstance(entry.get("opp"), int):
             entries.append({"day": entry["day"], "opp": entry["opp"], "home": bool(entry.get("home")), "res": entry["res"], "coins": int(entry.get("coins") or 0)})
+    rates, form = raw.get("rates"), raw.get("form")
+    numbers = lambda values, size: isinstance(values, list) and len(values) == size and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values)
+    if numbers(rates, OPPONENTS) and numbers(form, TEAMS):
+        rates, form = [float(v) for v in rates], [float(v) for v in form]
+    else:
+        rates = form = None  # made the first time a matchday is played
     return {
         "id": str(raw.get("id") or ""),
         "family": raw["family"],
@@ -161,6 +167,8 @@ def clean_current(raw) -> dict | None:
         "started": str(raw.get("started") or ""),
         "random": bool(raw.get("random")),
         "played_extra": int(raw.get("played_extra") or 0),
+        "rates": rates,
+        "form": form,
     }
 
 
@@ -198,6 +206,7 @@ def get_season(extra_data) -> dict:
             if family in FAMILIES and len(cleaned) == OPPONENTS:
                 data["last"][family] = cleaned
     data["current"] = clean_current(raw.get("current"))
+    data["guide"] = bool(raw.get("guide"))
     history = raw.get("history")
     if isinstance(history, list):
         data["history"] = [h for h in history if isinstance(h, dict) and isinstance(h.get("pos"), int)][-HISTORY_LIMIT:]
@@ -338,21 +347,29 @@ def fixture_of(day: int, team: int = 0) -> tuple:
     raise ValueError("no fixture")
 
 
-def odds_of(a: str, b: str) -> tuple:
-    """(chance a wins, chance of a draw) when difficulty a plays difficulty b."""
-    if (a, b) in SIM_ODDS:
-        return SIM_ODDS[(a, b)]
-    win, draw = SIM_ODDS[(b, a)]
-    return 1 - win - draw, draw
+def new_ratings(cur: dict, rng):
+    """Give the 19 opponents their strength for this season (and a neutral form). Seasons saved before this existed get it the first time a matchday is played."""
+    cur["rates"] = [round(TIER_RATING[t["diff"]] + rng.gauss(0, RATING_SPREAD), 1) for t in cur["teams"]]
+    cur["form"] = [0.0] * TEAMS
 
 
-def sim_fixture(a: str, b: str, rng) -> str:
-    """"A", "D" or "B" for a fixture nobody plays."""
-    win, draw = odds_of(a, b)
+def strength_of(cur: dict, team: int) -> float:
+    return cur["rates"][team - 1] + cur["form"][team]
+
+
+def sim_result(home_strength: float, away_strength: float, rng) -> str:
+    """"A" (home win), "D" or "B" (away win) for a match nobody plays, from the two teams' strengths."""
+    expected = 1 / (1 + 10 ** (-(home_strength + SIM_HOME - away_strength) / 400))
+    draw = SIM_DRAWS * (1 - abs(2 * expected - 1) ** 1.3)
     roll = rng.random()
-    if roll < win:
+    if roll < expected - draw / 2:
         return "A"
-    return "D" if roll < win + draw else "B"
+    return "D" if roll < expected + draw / 2 else "B"
+
+
+def drift_form(cur: dict, rng):
+    for team in range(1, TEAMS):
+        cur["form"][team] = cur["form"][team] * FORM_KEEP + rng.gauss(0, FORM_SWING)
 
 
 def blank_table() -> list:
@@ -408,6 +425,8 @@ def team_name(cur: dict, team: int, you: str = "Your squad") -> str:
 def play_matchday(cur: dict, result: str, coins: int, rng) -> int:
     """Put your result into the season and simulate every other fixture of that matchday. result is "W", "D" or "L" for you.
     Returns the matchday that was played (changes `cur`)."""
+    if not cur.get("rates"):
+        new_ratings(cur, rng)
     day = cur["day"] + 1
     for home, away in SCHEDULE[day - 1]:
         if home == 0 or away == 0:
@@ -416,7 +435,8 @@ def play_matchday(cur: dict, result: str, coins: int, rng) -> int:
             table_add(cur["table"], home, away, mine)
             cur["log"].append({"day": day, "opp": opponent, "home": home == 0, "res": result, "coins": coins})
         else:
-            table_add(cur["table"], home, away, sim_fixture(team_diff(cur, home), team_diff(cur, away), rng))
+            table_add(cur["table"], home, away, sim_result(strength_of(cur, home), strength_of(cur, away), rng))
+    drift_form(cur, rng)
     cur["day"] = day
     return day
 
@@ -544,6 +564,8 @@ def new_season(family: str, teams: list, rng, random_made: bool) -> dict:
         "started": timezone.now().isoformat(),
         "random": random_made,
         "played_extra": 0,
+        "rates": None,
+        "form": None,
     }
 
 
@@ -566,20 +588,22 @@ def season_tier(season: dict, cid: int, row) -> str:
     return CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count)
 
 
-def repair_loadout(slots, owned: set) -> list:
-    """A saved Season loadout turned into one that follows the rules: attacks you don't own, wrong rarities and doubles are swapped for starters."""
+def repair_loadout(slots, owned: set, avoid=()) -> list:
+    """A saved Season loadout turned into one that follows the rules: attacks you don't own, wrong rarities and doubles are swapped for starters.
+    `avoid`: attacks the other two clubs already use (only the starter attacks may repeat between clubs)."""
+    avoid = set(avoid)
     slots = (list(slots) + [None] * A.SLOTS)[: A.SLOTS]
     out: list = []
     for i in range(3):
         key = slots[i]
-        good = key in A.ATTACKS and key in owned and A.ATTACKS[key].tier in A.SEASON_SLOT_TIERS and key not in out
+        good = key in A.ATTACKS and key in owned and A.ATTACKS[key].tier in A.SEASON_SLOT_TIERS and key not in out and (key in A.STARTERS or key not in avoid)
         out.append(key if good else None)
-    spare = [k for k in A.STARTERS if k not in out] + [a.key for a in A.ATTACK_LIST if a.tier == "common" and a.key in owned and a.key not in out]
+    spare = [k for k in A.STARTERS if k not in out] + [a.key for a in A.ATTACK_LIST if a.tier == "common" and a.key in owned and a.key not in out and a.key not in avoid]
     for i in range(3):
         if out[i] is None and spare:
             out[i] = spare.pop(0)
     last = slots[3]
-    out.append(last if (last in A.ATTACKS and last in owned and A.ATTACKS[last].tier == "legendary" and last not in out) else None)
+    out.append(last if (last in A.ATTACKS and last in owned and A.ATTACKS[last].tier == "legendary" and last not in out and last not in avoid) else None)
     if not any(A.ATTACKS[k].tier in ("starter", "common") for k in out[:3]):
         basics = [k for k in A.STARTERS if k not in out[:3]]
         if basics:
@@ -604,6 +628,38 @@ def season_kits(season: dict, derby: dict, ids: list) -> list:
             if seen > A.SEASON_MAX_LEGENDARY:
                 kit[3] = None
     return kits
+
+
+def shared_attacks(kits: list) -> list:
+    """(attack key, first club number, second club number) for every attack that is on two clubs (the starter attacks may repeat)."""
+    seen: dict = {}
+    found = []
+    for number, kit in enumerate(kits):
+        for key in kit:
+            if key and key not in A.STARTERS:
+                if key in seen and seen[key] != number:
+                    found.append((key, seen[key], number))
+                else:
+                    seen.setdefault(key, number)
+    return found
+
+
+def dedupe_squad(season: dict, derby: dict, ids: list) -> list:
+    """Make the saved loadouts follow the "no attack on two clubs" rule: the first club keeps an attack, the later club gets a starter (or one
+    of its own commons) instead. Changes `season`. Returns [(club id, attack name)] of what was taken off."""
+    owned = D.owned_attacks(derby)
+    taken: set = set()
+    removed = []
+    for cid in ids:
+        before = season_loadout(season, derby, cid)
+        after = repair_loadout(before, owned, avoid=taken)
+        for key in before:
+            if key and key not in after:
+                removed.append((cid, A.ATTACKS[key].name))
+        if after != before or str(cid) in season["loadouts"]:
+            season["loadouts"][str(cid)] = after
+        taken |= {k for k in after if k and k not in A.STARTERS}
+    return removed
 
 
 def squad_ids(season: dict) -> list:
@@ -1006,6 +1062,8 @@ class SeasonMatch(D.Match):
         self.info = info  # sid, day, user_id, opponent name
         self.s = s
         self.finish_started = False
+        self.settled = False  # the result is saved in the season
+        self.last_activity = time.monotonic()
 
     def title(self) -> str:
         return f"Season - Matchday {self.info['day']} of {MATCHDAYS} - vs {self.battle.sides[1].name}"
@@ -1021,9 +1079,97 @@ class SeasonMatch(D.Match):
 
     def reward_footer(self) -> str:
         s = self.s
-        return f"Win {s['win_coins']} · Draw {s['draw_coins']} · Loss {s['loss_coins']} {settings.currency_name or ''}".strip() + f" · {A.SEASON_ROUND_LIMIT // 2} turns each, then it's a draw"
+        turns = (self.battle.round_limit or A.SEASON_ROUND_LIMIT) // 2
+        note = f" · 🏟️ {self.info['home_note']}" if self.info.get("home_note") else ""
+        return f"Win {s['win_coins']} · Draw {s['draw_coins']} · Loss {s['loss_coins']} {settings.currency_name or ''}".strip() + f" · {turns} turns each, then it's a draw{note}"
+
+    async def render(self):
+        self.last_activity = time.monotonic()
+        await super().render()
+
+    def stuck(self) -> bool:
+        """True when nothing has happened for far longer than a turn can take (a turn timer, a missed turn and the bot's pause), so the match is frozen."""
+        return not self.done and time.monotonic() - self.last_activity > max(180, self.seconds * 3 + 60)
+
+    async def cancel(self, stuck: bool = False):
+        """Cancel a match that crashed or froze: free the player, give the energy back (unless the result is already saved) and say so."""
+        if self.done and self.settled:
+            return
+        self.done = True
+        self.cancel_timer()
+        uid = self.info["user_id"]
+        if D.MATCHES.get(uid) is self:
+            D.MATCHES.pop(uid, None)
+        D.PENDING.discard(uid)
+        refunded = False
+        if not self.settled:
+            try:
+                await season_edit(uid, lambda season, player, extra: give_energy(season, self.s, int(self.s["energy_cost"])))
+                refunded = True
+            except Exception:
+                log.exception("Could not hand back the Season energy")
+        text = "Something went wrong, so this match was cancelled." + (" Your energy was given back." if refunded else "")
+        if self.settled:
+            text = "Your result was saved, but showing it failed. Check /season table."
+        if stuck:
+            text = "This match froze, so it was cancelled." + (" Your energy was given back." if refunded else "")
+        if self.message is not None:
+            try:
+                await self.message.edit(content=text, view=None)
+            except discord.HTTPException:
+                pass
+        else:
+            try:
+                await self.channel.send(content=f"<@{uid}> {text}")
+            except (discord.HTTPException, AttributeError):
+                pass
 
     async def advance(self):
+        try:
+            await self._advance()
+        except (discord.HTTPException, asyncio.CancelledError):
+            raise
+        except Exception:
+            log.exception("A Season match crashed")
+            await self.cancel()
+
+    async def on_attack(self, interaction: discord.Interaction, slot: int):
+        try:
+            await super().on_attack(interaction, slot)
+        except (discord.HTTPException, asyncio.CancelledError):
+            raise
+        except Exception:
+            log.exception("A Season match crashed on an attack")
+            await self.cancel()
+
+    async def on_pick(self, interaction: discord.Interaction, club_index: int):
+        try:
+            await super().on_pick(interaction, club_index)
+        except (discord.HTTPException, asyncio.CancelledError):
+            raise
+        except Exception:
+            log.exception("A Season match crashed on a club pick")
+            await self.cancel()
+
+    async def on_resign(self, interaction: discord.Interaction):
+        try:
+            await super().on_resign(interaction)
+        except (discord.HTTPException, asyncio.CancelledError):
+            raise
+        except Exception:
+            log.exception("A Season match crashed on a resign")
+            await self.cancel()
+
+    async def timed_out(self):
+        try:
+            await super().timed_out()
+        except (discord.HTTPException, asyncio.CancelledError):
+            raise
+        except Exception:
+            log.exception("A Season match crashed on a timeout")
+            await self.cancel()
+
+    async def _advance(self):
         """Like a normal match, but it also ends in a draw once the attack limit is reached."""
         b = self.battle
         while True:
@@ -1073,6 +1219,7 @@ class SeasonMatch(D.Match):
             summary = await settle_match(uid, self.info["sid"], self.info["day"], result, coins, s)
         except Exception:
             log.exception("Could not save a Season result")
+        self.settled = summary is not None
         if summary is not None and coins and settings.currency_name:
             await D.pay_reward(uid, coins, [])
         if summary is not None:
@@ -1115,13 +1262,46 @@ class SeasonMatch(D.Match):
             embeds.append(card)
             if summary["final"] is not None:
                 embeds.append(final_embed(summary["final"], final_lines))
+        again = None
+        if summary is not None and summary["final"] is None:
+            again = NextMatchView(uid)
         try:
             if self.message is None:
-                self.message = await self.channel.send(embeds=embeds, files=files)
+                self.message = await self.channel.send(embeds=embeds, files=files, **({"view": again} if again else {}))
             else:
-                await self.message.edit(embeds=embeds, attachments=files, view=None)
+                await self.message.edit(embeds=embeds, attachments=files, view=again)
+            if again is not None:
+                again.message = self.message
         except discord.HTTPException:
             log.exception("Could not show the end of a Season match")
+
+
+class NextMatchView(discord.ui.View):
+    """The button under a finished Season match: start the next matchday without typing the command again."""
+
+    def __init__(self, user_id: int):
+        super().__init__(timeout=900)
+        self.user_id = user_id
+        self.message = None
+        button = discord.ui.Button(label="Next matchday", emoji="▶️", style=discord.ButtonStyle.success)
+        button.callback = self.pressed
+        self.add_item(button)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(f"This isn't your match. Use /{GROUP} matchday to play yours.", ephemeral=True)
+            return False
+        return True
+
+    async def pressed(self, interaction: discord.Interaction):
+        await begin_matchday(interaction)
+
+    async def on_timeout(self):
+        if self.message is not None:
+            try:
+                await self.message.edit(view=None)
+            except discord.HTTPException:
+                pass
 
 
 def final_embed(final: dict, lines: list) -> discord.Embed:
@@ -1155,17 +1335,7 @@ async def start_season_match(inter: discord.Interaction, match: SeasonMatch, s: 
             await match.advance()
         except Exception:
             log.exception("A Season match crashed")
-            match.done = True
-            D.MATCHES.pop(uid, None)
-            try:
-                await season_edit(uid, lambda season, player, extra: give_energy(season, s, int(s["energy_cost"])))
-            except Exception:
-                log.exception("Could not hand back the Season energy")
-            if match.message is not None:
-                try:
-                    await match.message.edit(content="Something went wrong, so this match was cancelled. Your energy was given back.", view=None)
-                except discord.HTTPException:
-                    pass
+            await match.cancel()
 
 
 # ---------------------------------------------------------------------------
@@ -1209,9 +1379,6 @@ class SeasonAttacksView(discord.ui.View):
             button.callback = self.club_callback(i)
             self.club_buttons.append(button)
             self.add_item(button)
-        self.copy_button = discord.ui.Button(label="Copy attacks", emoji="📋", style=discord.ButtonStyle.secondary, row=0)
-        self.copy_button.callback = self.copy_pressed
-        self.add_item(self.copy_button)
         self.slot_selects = []
         for slot in range(A.SLOTS):
             select = discord.ui.Select(placeholder=f"Slot {slot + 1}", options=[discord.SelectOption(label="-", value="-")], row=slot + 1)
@@ -1237,7 +1404,9 @@ class SeasonAttacksView(discord.ui.View):
             cid = self.season["squad"][i]
             button.label = (self.owned[cid].club.name if cid in self.owned else "Empty")[:78]
             button.style = discord.ButtonStyle.primary if i == self.index else discord.ButtonStyle.secondary
-        ordered = [a for a in A.ATTACK_LIST if a.key in have]
+        ids = squad_ids(self.season)
+        used = {k for n, kit in enumerate(self.kits()) if ids[n] != self.club_id for k in kit if k and k not in A.STARTERS}  # on another club: hidden here
+        ordered = [a for a in A.ATTACK_LIST if a.key in have and a.key not in used]
         for slot, select in enumerate(self.slot_selects):
             if slot == A.ULTIMATE_SLOT:
                 options = [
@@ -1272,7 +1441,7 @@ class SeasonAttacksView(discord.ui.View):
         hp = A.base_hp(bool(row.club.is_legacy), tier) + self.coach.hp + D.token_hp(self.derby, self.club_id, tier)
         header = f"{D.TIER_TEXT[tier]} version · **{hp} HP** (with your manager and tokens)\n\n"
         embed = discord.Embed(title=f"Season attacks: {row.club.name}", description=header + kit_text(self.slots()), color=CORE.GOLD)
-        embed.set_footer(text="Slots 1-3: starter, common or rare. Slot 4: one legendary for the whole squad, or empty. No ultimates. At least 1 starter or common per club. Saved automatically.")
+        embed.set_footer(text="Slots 1-3: starter, common or rare. Slot 4: one legendary for the whole squad, or empty. No ultimates. Every club needs different attacks (only the 3 starters can repeat), so attacks on your other clubs are hidden. Saved automatically.")
         return embed
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -1319,6 +1488,17 @@ class SeasonAttacksView(discord.ui.View):
             else:
                 new[slot] = chosen
             problem = A.validate_season_loadout(new, D.owned_attacks(self.derby))
+            if not problem:
+                ids = squad_ids(self.season)
+                for key in new:
+                    if key and key not in A.STARTERS:
+                        for number, kit in enumerate(self.kits()):
+                            if ids[number] != self.club_id and key in kit:
+                                name = self.owned[ids[number]].club.name if ids[number] in self.owned else "another club"
+                                problem = f"{A.ATTACKS[key].name} is already on {name}. Every club needs different attacks (only the starter attacks can repeat). Take it off {name} first."
+                                break
+                    if problem:
+                        break
             if not problem and new[A.ULTIMATE_SLOT] is not None:
                 for cid, kit in zip(squad_ids(self.season), self.kits()):
                     if cid != self.club_id and kit[A.ULTIMATE_SLOT] is not None:
@@ -1341,25 +1521,6 @@ class SeasonAttacksView(discord.ui.View):
             await interaction.response.edit_message(embed=self.make_embed(), view=self)
 
         return callback
-
-    async def copy_pressed(self, interaction: discord.Interaction):
-        """Copy the attacks of this club to the other two (a legendary stays only on this club: a squad can hold 1)."""
-        slots = self.slots()
-        source = self.club_id
-        copied = list(slots)
-        copied[A.ULTIMATE_SLOT] = None
-
-        def save(season, player, extra):
-            for cid in squad_ids(season):
-                season["loadouts"][str(cid)] = list(slots) if cid == source else list(copied)
-
-        await season_edit(self.user_id, save)
-        for cid in squad_ids(self.season):
-            self.season["loadouts"][str(cid)] = list(slots) if cid == source else list(copied)
-        self.sync()
-        note = " A squad can only hold 1 legendary, so it stays on this club and the others have an empty slot 4." if slots[A.ULTIMATE_SLOT] else ""
-        await interaction.response.edit_message(embed=self.make_embed(), view=self)
-        await interaction.followup.send("📋 Copied these attacks to all 3 clubs." + note, ephemeral=True)
 
 
 async def season_club_choices(interaction: discord.Interaction, current: str):
@@ -1447,6 +1608,23 @@ async def off_message(interaction: discord.Interaction, s: dict) -> bool:
     return False
 
 
+def guide_embed(s: dict) -> discord.Embed:
+    """The short explainer a player sees the first time they use /season setup."""
+    embed = discord.Embed(title="🏟️ How Season works", color=CORE.GOLD)
+    embed.description = (
+        f"**Your squad:** 3 clubs from one family. That family is also your league, with 19 opponents and 38 matchdays (everybody twice).\n"
+        f"**Matches:** every matchday is one Derby-style battle against one club. Win {3} points, draw 1, lose 0. "
+        f"{int(s['turns_each'])} attacks each, then it's a draw if nobody is wiped out.\n"
+        f"**Energy {ENERGY_EMOJI}:** a match costs {s['energy_cost']}, you hold up to {s['energy_max']} and get 1 back every {s['energy_minutes']} minutes.\n"
+        "**Attacks:** slots 1-3 take starter, common or rare attacks, slot 4 can hold 1 legendary for the whole squad. No ultimates, and no attack can be on two clubs (only the 3 starters can repeat), so you need plenty of different attacks.\n"
+        f"**Your edge:** your manager, HP and attack tokens and arena skin all count. Opponents have none of them, but league bots get +{s['home_damage_bonus']} damage and -{s['home_guard_bonus']} damage taken when they play at home.\n"
+        "**The league:** easy, medium, hard and extreme opponents, always 6, 6, 4 and 3. Build your own with /season league build, or start with a random one.\n"
+        f"**Prizes:** coins for every match you play, then coins for your final place, a league fragment and attack chests for finishing, and bonus packs for the top 10, 6 and 3 (see /{GROUP} prizes).\n\n"
+        f"**Next:** choose your attacks below, then /{GROUP} start and /{GROUP} matchday."
+    )
+    return embed
+
+
 def league_lines(teams: list) -> list:
     lines = []
     for diff in DIFFICULTIES:
@@ -1454,6 +1632,384 @@ def league_lines(teams: list) -> list:
         have = len(names)
         lines.append(f"{D.DIFF_EMOJI[diff]} **{D.DIFF_NAME[diff]}** ({have}/{MIX_COUNTS[diff]}): " + (", ".join(names) if names else "-"))
     return lines
+
+
+async def begin_matchday(interaction: discord.Interaction):
+    """/season matchday, and the Next matchday button: check everything, let the player pick a starter, take the energy and start the match."""
+    s = await load_settings()
+    uid = interaction.user.id
+    stuck_note = ""
+    running = D.MATCHES.get(uid)
+    if isinstance(running, SeasonMatch) and running.stuck():
+        await running.cancel(stuck=True)
+        stuck_note = "Your last match looked stuck, so it was cancelled and your energy was given back.\n\n"
+    if await off_message(interaction, s) or await D.busy(interaction):
+        return
+    if uid in D.PENDING:
+        await interaction.response.send_message("You are already setting up a match.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    await D.ensure_started(uid)
+    player, season, derby, owned = await load_context(uid)
+    cur = season["current"]
+    if cur is None:
+        await interaction.followup.send(stuck_note + f"You don't have a season going. Start one with /{GROUP} start.", ephemeral=True)
+        return
+    problem = squad_problem(season, owned, cur["family"])
+    if problem:
+        await interaction.followup.send(stuck_note + problem, ephemeral=True)
+        return
+    ids = squad_ids(season)
+    if shared_attacks(season_kits(season, derby, ids)):
+        removed = await season_edit(uid, lambda data, p, extra: dedupe_squad(data, derby, ids))
+        names = {cid: owned[cid].club.name for cid in ids}
+        lines = "\n".join(f"• {names[cid]} lost **{attack}**" for cid, attack in removed) or "• (nothing to remove)"
+        await interaction.followup.send(
+            stuck_note + "Your clubs shared some attacks, which isn't allowed any more: every club needs different attacks (only the 3 starters can repeat). "
+            f"The first club kept them and the others were changed:\n{lines}\n\nCheck your clubs with /{GROUP} setup, then play again. Nothing was charged.",
+            ephemeral=True,
+        )
+        return
+    value, wait = energy_state(season, s)
+    if value < s["energy_cost"]:
+        await interaction.followup.send(stuck_note + f"Not enough energy: a match costs {s['energy_cost']} {ENERGY_EMOJI} and you have {value}/{s['energy_max']}. You get 1 back every {s['energy_minutes']} minutes (next in {wait // 60}:{wait % 60:02d}).", ephemeral=True)
+        return
+    coaches = await D.load_coaches()
+    coach = D.equipped_coach(derby, coaches)
+    rng = random.Random()
+    day = cur["day"] + 1
+    opponent, home = fixture_of(day)
+    team = cur["teams"][opponent - 1]
+    side0 = build_player_side(interaction.user, season, derby, owned, coach)
+    side1, pictures = await make_opponent_side(team, s, rng)
+    bonus = (int(s["home_damage_bonus"]), int(s["home_guard_bonus"]))
+    home_note = ""
+    if not home:  # the bot's ground
+        side1.home_dmg, side1.home_guard = bonus
+        home_note = f"{team['name']} has home advantage"
+    elif s["home_player_too"]:
+        side0.home_dmg, side0.home_guard = bonus
+        home_note = "you have home advantage"
+    mine = await D.club_pictures(owned, squad_ids(season))
+    images = {(0, cid): data for cid, data in mine.items()}
+    images.update({(1, cid): data for cid, data in pictures.items()})
+    infos = [{"boost": coach.boost_text(), "coach_img": await asyncio.to_thread(D.coach_picture, coach, 124)}, {"boost": "", "coach_img": None}]
+    battle = A.Battle([side0, side1], rng=rng)
+    battle.round_limit = max(2, int(s["turns_each"]) * 2)
+    info = {"sid": cur["id"], "day": day, "user_id": uid, "opponent": team["name"], "home_note": home_note}
+    _enabled, _cooldown, seconds, _rewards = await D.load_settings()
+    match = SeasonMatch(battle, interaction.user, images, infos, seconds, interaction.channel, info, s)
+    match.fallback = interaction.followup
+    match.skin = derby["skin"]
+    D.PENDING.add(uid)
+    holder: dict = {}
+
+    async def picked(inter: discord.Interaction, index: int):
+        side0.active = index
+        D.PENDING.discard(uid)
+        cost = int(s["energy_cost"])
+
+        def pay(data, p, extra):
+            now_cur = data["current"]
+            if now_cur is None or now_cur["id"] != cur["id"] or now_cur["day"] != cur["day"]:
+                return "season"
+            return "ok" if spend_energy(data, s, cost) else "energy"
+
+        outcome = await season_edit(uid, pay)
+        if outcome != "ok":
+            text = "Your season changed while you were choosing, so the match was cancelled." if outcome == "season" else "You don't have enough energy any more."
+            await inter.response.edit_message(content=text, embed=None, view=None)
+            return
+        await inter.response.edit_message(content="The match starts in the channel!", embed=None, view=None)
+        await start_season_match(inter, match, s)
+
+    async def expired():
+        D.PENDING.discard(uid)
+        try:
+            await holder["message"].edit(content="You took too long to pick a club, so the match was cancelled. Nothing was charged.", embed=None, view=None)
+        except (discord.HTTPException, KeyError):
+            pass
+
+    opp_text = f"{D.DIFF_EMOJI[team['diff']]} **{team['name']}** ({D.DIFF_NAME[team['diff']]}), {'home' if home else 'away'}"
+    home_line = f"\n🏟️ Home advantage: {home_note} (+{bonus[0]} damage dealt, -{bonus[1]} damage taken)" if home_note else ""
+    embed = discord.Embed(
+        title=f"Season - Matchday {day} of {MATCHDAYS}",
+        description=f"Against {opp_text}{home_line}\nCosts {s['energy_cost']} {ENERGY_EMOJI} ({value}/{s['energy_max']} now)\n\nPick the club you start with. Only you can see this.\n\n" + "\n".join(D.squad_lines({"squad": season["squad"], "versions": season["versions"], "hp_boost": derby["hp_boost"]}, owned, coach)),
+        color=CORE.GOLD,
+    )
+    holder["message"] = await interaction.followup.send(content=stuck_note or None, embed=embed, view=D.StarterPick(uid, side0, picked, expired), ephemeral=True, wait=True)
+
+
+class SearchModal(discord.ui.Modal):
+    def __init__(self, view):
+        super().__init__(title="Search clubs", timeout=300)
+        self.panel = view
+        self.box = discord.ui.TextInput(label="Part of a club name (empty shows all)", required=False, max_length=40, default=view.filter_text or None)
+        self.add_item(self.box)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        self.panel.filter_text = str(self.box.value or "").strip()
+        self.panel.page = 0
+        self.panel.sync()
+        await interaction.response.edit_message(embed=self.panel.make_embed(), view=self.panel)
+
+
+class LeagueBuilderView(discord.ui.View):
+    """/season league build: pick the difficulty, tick several clubs at once, or fill the rest randomly."""
+
+    PER_PAGE = 25
+
+    def __init__(self, user_id: int, family: str, pool: list, squad: list, draft_teams: list):
+        super().__init__(timeout=900)
+        self.user_id = user_id
+        self.family = family
+        self.pool = sorted(pool, key=lambda c: c.name.lower())
+        self.squad = list(squad)
+        self.teams = [dict(t) for t in draft_teams]
+        self.diff = "easy"
+        self.page = 0
+        self.filter_text = ""
+        self.origin = None
+        self.note = ""
+        self.diff_buttons = []
+        for i, diff in enumerate(DIFFICULTIES):
+            button = discord.ui.Button(label=diff, emoji=D.DIFF_EMOJI[diff], row=0)
+            button.callback = self.diff_callback(diff)
+            self.diff_buttons.append(button)
+            self.add_item(button)
+        self.picker = discord.ui.Select(placeholder="Pick clubs", options=[discord.SelectOption(label="-", value="-")], min_values=1, max_values=1, row=1)
+        self.picker.callback = self.picked
+        self.add_item(self.picker)
+        self.prev_button = discord.ui.Button(label="Previous", emoji="◀️", row=2)
+        self.prev_button.callback = self.prev_pressed
+        self.next_button = discord.ui.Button(label="Next", emoji="▶️", row=2)
+        self.next_button.callback = self.next_pressed
+        self.search_button = discord.ui.Button(label="Search", emoji="🔍", row=2)
+        self.search_button.callback = self.search_pressed
+        self.clear_search_button = discord.ui.Button(label="Show all", emoji="✖️", row=2)
+        self.clear_search_button.callback = self.clear_search_pressed
+        self.fill_button = discord.ui.Button(label="Fill the rest randomly", emoji="🎲", style=discord.ButtonStyle.primary, row=3)
+        self.fill_button.callback = self.fill_pressed
+        self.undo_button = discord.ui.Button(label="Undo last", emoji="↩️", row=3)
+        self.undo_button.callback = self.undo_pressed
+        self.reset_button = discord.ui.Button(label="Clear all", emoji="🗑️", style=discord.ButtonStyle.danger, row=3)
+        self.reset_button.callback = self.reset_pressed
+        self.done_button = discord.ui.Button(label="Done", emoji="✅", style=discord.ButtonStyle.success, row=3)
+        self.done_button.callback = self.done_pressed
+        for button in (self.prev_button, self.next_button, self.search_button, self.clear_search_button, self.fill_button, self.undo_button, self.reset_button, self.done_button):
+            self.add_item(button)
+        self.sync()
+
+    # ---- what is shown -----------------------------------------------------
+    def counts(self) -> dict:
+        return mix_counts(self.teams)
+
+    def available(self) -> list:
+        taken = {t["club"] for t in self.teams} | set(self.squad)
+        words = [w for w in (CORE.normalise(part) for part in self.filter_text.split()) if w]
+        return [c for c in self.pool if c.id not in taken and all(w in CORE.normalise(c.name) for w in words)]
+
+    def pages(self) -> int:
+        return max(1, -(-len(self.available()) // self.PER_PAGE))
+
+    def sync(self):
+        counts = self.counts()
+        if counts[self.diff] >= MIX_COUNTS[self.diff]:  # the chosen difficulty is full: move to one that isn't
+            self.diff = next((d for d in DIFFICULTIES if counts[d] < MIX_COUNTS[d]), self.diff)
+        for button, diff in zip(self.diff_buttons, DIFFICULTIES):
+            button.label = f"{D.DIFF_NAME[diff]} {counts[diff]}/{MIX_COUNTS[diff]}"
+            button.style = discord.ButtonStyle.primary if diff == self.diff else discord.ButtonStyle.secondary
+            button.disabled = counts[diff] >= MIX_COUNTS[diff] and diff != self.diff
+        self.page = min(self.page, self.pages() - 1)
+        shown = self.available()[self.page * self.PER_PAGE : (self.page + 1) * self.PER_PAGE]
+        room = MIX_COUNTS[self.diff] - counts[self.diff]
+        if shown and room > 0:
+            self.picker.options = [discord.SelectOption(label=(c.name + (" (legacy)" if c.is_legacy else ""))[:100], value=str(c.id)) for c in shown]
+            self.picker.max_values = min(room, len(shown))
+            self.picker.disabled = False
+            self.picker.placeholder = f"Tick clubs to add as {D.DIFF_NAME[self.diff]} ({room} left)"
+        else:
+            self.picker.options = [discord.SelectOption(label="-", value="-")]
+            self.picker.max_values = 1
+            self.picker.disabled = True
+            self.picker.placeholder = "League full" if len(self.teams) >= OPPONENTS else ("No clubs match" if not shown else f"{D.DIFF_NAME[self.diff]} is full")
+        self.prev_button.disabled = self.page <= 0
+        self.next_button.disabled = self.page >= self.pages() - 1
+        self.clear_search_button.disabled = not self.filter_text
+        self.fill_button.disabled = len(self.teams) >= OPPONENTS
+        self.undo_button.disabled = not self.teams
+        self.reset_button.disabled = not self.teams
+
+    def make_embed(self) -> discord.Embed:
+        have = len(self.teams)
+        embed = discord.Embed(title=f"League builder - {family_label(self.family)}: {have}/{OPPONENTS}", description="\n".join(league_lines(self.teams)), color=CORE.GOLD)
+        if have >= OPPONENTS:
+            embed.set_footer(text=mix_problem(self.teams) or f"Ready! Press Done, then start with /{GROUP} start.")
+        else:
+            where = f"Page {self.page + 1}/{self.pages()}" + (f" · search: {self.filter_text}" if self.filter_text else "")
+            embed.set_footer(text=f"Choose a difficulty, then tick clubs. {where}")
+        if self.note:
+            embed.add_field(name="Last change", value=self.note[:1000], inline=False)
+        return embed
+
+    async def refresh(self, interaction: discord.Interaction):
+        self.sync()
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+    # ---- saving ---------------------------------------------------------------
+    async def save(self, change):
+        """Run change(teams) on the saved draft (so it matches the database even with two menus open), then take the result."""
+        family = self.family
+
+        def edit(data, p, extra):
+            if data["current"] is not None:
+                return None
+            draft = data["draft"]
+            if draft["family"] != family:
+                draft["family"], draft["teams"] = family, []
+            message = change(draft["teams"])
+            self.teams = [dict(t) for t in draft["teams"]]
+            return message or ""
+
+        message = await season_edit(self.user_id, edit)
+        return message
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(f"This isn't your menu. Use /{GROUP} league build yourself!", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        for child in self.children:
+            child.disabled = True
+        if self.origin is not None:
+            try:
+                await self.origin.edit_original_response(view=self)
+            except discord.HTTPException:
+                pass
+
+    async def started_message(self, interaction: discord.Interaction):
+        await interaction.response.edit_message(content="You already have a season going, so the league can't be changed.", embed=None, view=None)
+        self.stop()
+
+    # ---- buttons --------------------------------------------------------------
+    def diff_callback(self, diff: str):
+        async def callback(interaction: discord.Interaction):
+            self.diff = diff
+            self.page = 0
+            self.note = ""
+            await self.refresh(interaction)
+
+        return callback
+
+    async def picked(self, interaction: discord.Interaction):
+        ids = [int(v) for v in self.picker.values if v.isdigit()]
+        diff = self.diff
+        by_id = {c.id: c for c in self.pool}
+        added: list = []
+
+        def change(teams):
+            counts = mix_counts(teams)
+            for cid in ids:
+                club = by_id.get(cid)
+                if club is None or cid in self.squad or any(t["club"] == cid for t in teams):
+                    continue
+                if len(teams) >= OPPONENTS or counts[diff] >= MIX_COUNTS[diff]:
+                    break
+                teams.append(team_entry(club, diff))
+                counts[diff] += 1
+                added.append(club.name)
+            return None
+
+        result = await self.save(change)
+        if result is None:
+            await self.started_message(interaction)
+            return
+        self.note = f"Added as {D.DIFF_NAME[diff]}: " + ", ".join(added) if added else "Nothing was added."
+        await self.refresh(interaction)
+
+    async def prev_pressed(self, interaction: discord.Interaction):
+        self.page = max(0, self.page - 1)
+        await self.refresh(interaction)
+
+    async def next_pressed(self, interaction: discord.Interaction):
+        self.page += 1
+        await self.refresh(interaction)
+
+    async def search_pressed(self, interaction: discord.Interaction):
+        await interaction.response.send_modal(SearchModal(self))
+
+    async def clear_search_pressed(self, interaction: discord.Interaction):
+        self.filter_text = ""
+        self.page = 0
+        await self.refresh(interaction)
+
+    async def fill_pressed(self, interaction: discord.Interaction):
+        rng = random.Random()
+        pool = self.pool
+        squad = self.squad
+        problem: list = []
+        added = [0]
+
+        def change(teams):
+            taken = {t["club"] for t in teams} | set(squad)
+            spare = [c for c in pool if c.id not in taken and not c.is_legacy]
+            rng.shuffle(spare)
+            counts = mix_counts(teams)
+            need = {d: MIX_COUNTS[d] - counts[d] for d in DIFFICULTIES}
+            if sum(need.values()) > len(spare):
+                problem.append(f"Only {len(spare)} clubs are left that aren't legacy, but {sum(need.values())} are needed. Add some by hand (legacy clubs can be chosen in the list).")
+                return None
+            for diff in DIFFICULTIES:
+                for _ in range(need[diff]):
+                    teams.append(team_entry(spare.pop(), diff))
+                    added[0] += 1
+            return None
+
+        result = await self.save(change)
+        if result is None:
+            await self.started_message(interaction)
+            return
+        self.note = problem[0] if problem else f"Filled the rest with {added[0]} random clubs (no legacy clubs)."
+        await self.refresh(interaction)
+
+    async def undo_pressed(self, interaction: discord.Interaction):
+        removed: list = []
+
+        def change(teams):
+            if teams:
+                removed.append(teams.pop()["name"])
+            return None
+
+        result = await self.save(change)
+        if result is None:
+            await self.started_message(interaction)
+            return
+        self.note = f"Removed {removed[0]}." if removed else ""
+        await self.refresh(interaction)
+
+    async def reset_pressed(self, interaction: discord.Interaction):
+        def change(teams):
+            teams.clear()
+            return None
+
+        result = await self.save(change)
+        if result is None:
+            await self.started_message(interaction)
+            return
+        self.note = "The league was cleared."
+        self.diff = "easy"
+        await self.refresh(interaction)
+
+    async def done_pressed(self, interaction: discord.Interaction):
+        for child in self.children:
+            child.disabled = True
+        self.stop()
+        embed = self.make_embed()
+        have = len(self.teams)
+        embed.set_footer(text=(mix_problem(self.teams) or f"Ready! Start the season with /{GROUP} start.") if have >= OPPONENTS else f"{OPPONENTS - have} clubs short. Open /{GROUP} league build again to finish it.")
+        await interaction.response.edit_message(embed=embed, view=self)
 
 
 class SeasonGroup(commands.GroupCog, name=GROUP):
@@ -1472,6 +2028,7 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         uid = interaction.user.id
         await D.ensure_started(uid)
         player, season, derby, owned = await load_context(uid)
+        removed: list = []
         given = [c for c in (club1, club2, club3) if c]
         if given:
             if len(given) != 3:
@@ -1505,6 +2062,7 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
                         data["versions"][str(cid)] = tier
                 if data["draft"]["family"] not in (None, family):
                     data["draft"] = {"family": None, "teams": []}  # a league of another family can't be used
+                removed.extend(dedupe_squad(data, derby, list(ids)))  # clubs can't share attacks
 
             await season_edit(uid, save)
             player, season, derby, owned = await load_context(uid)
@@ -1512,6 +2070,12 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         if problem:
             await interaction.followup.send(f"{problem}\nUse the 3 boxes of this command to pick your clubs.", ephemeral=True)
             return
+        if not season["guide"]:
+            await interaction.followup.send(embed=guide_embed(await load_settings()), ephemeral=True)
+            await season_edit(uid, lambda data, p, extra: data.update(guide=True))
+        if removed:
+            names = {cid: owned[cid].club.name for cid in squad_ids(season) if cid in owned}
+            await interaction.followup.send("Some of your clubs shared attacks, which isn't allowed (every club needs different attacks, only the 3 starters can repeat):\n" + "\n".join(f"• {names.get(cid, 'A club')} lost **{attack}**" for cid, attack in removed), ephemeral=True)
         coach = D.equipped_coach(derby, await D.load_coaches())
         view = SeasonAttacksView(uid, season, derby, owned, coach)
         view.origin = interaction
@@ -1612,6 +2176,19 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
                 break
         return out
 
+    @league.command(name="build", description="Open the league builder: pick many opponents and difficulties from a menu")
+    async def league_build(self, interaction: discord.Interaction):
+        checked = await self.league_check(interaction)
+        if checked is None:
+            return
+        season, owned = checked
+        family = squad_family(season, owned)
+        draft = season["draft"]
+        teams = draft["teams"] if draft["family"] == family else []
+        view = LeagueBuilderView(interaction.user.id, family, await family_clubs(family), squad_ids(season), teams)
+        view.origin = interaction
+        await interaction.followup.send(embed=view.make_embed(), view=view, ephemeral=True)
+
     @league.command(name="remove", description="Take a club out of your league")
     @app_commands.describe(club="The club to remove")
     async def league_remove(self, interaction: discord.Interaction, club: str):
@@ -1685,14 +2262,14 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
             if last:
                 text = f"No custom league. Your next {family_label(family)} season uses the league you played last time (the bottom 3 were replaced).\n\n" + "\n".join(league_lines(last))
             else:
-                text = f"No custom league. /{GROUP} start makes a random league.\nBuild yours with /{GROUP} league add (the mix is always {mix_text()}), or fill it with /{GROUP} league random."
+                text = f"No custom league. /{GROUP} start makes a random league.\nBuild yours with /{GROUP} league build (the mix is always {mix_text()}), or fill it with /{GROUP} league random."
             await interaction.followup.send((added + "\n\n" if added else "") + text, ephemeral=True)
             return
         have = len(draft["teams"])
         embed = discord.Embed(title=f"Your {family_label(draft['family'])} league: {have}/{OPPONENTS} opponents", description="\n".join(league_lines(draft["teams"])), color=CORE.GOLD)
         problem = mix_problem(draft["teams"]) if have == OPPONENTS else None
         if have < OPPONENTS:
-            embed.set_footer(text=f"Add {OPPONENTS - have} more with /{GROUP} league add. The mix must be {mix_text()}.")
+            embed.set_footer(text=f"Add {OPPONENTS - have} more with /{GROUP} league build. The mix must be {mix_text()}.")
         elif problem:
             embed.set_footer(text=problem)
         else:
@@ -1722,7 +2299,7 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         random_made, note = False, ""
         if draft["teams"] and draft["family"] == family:
             if len(draft["teams"]) < OPPONENTS:
-                await interaction.followup.send(f"Your custom league has {len(draft['teams'])}/{OPPONENTS} clubs. Finish it with /{GROUP} league add, or clear it with /{GROUP} league random.", ephemeral=True)
+                await interaction.followup.send(f"Your custom league has {len(draft['teams'])}/{OPPONENTS} clubs. Finish it with /{GROUP} league build, or clear it with /{GROUP} league random.", ephemeral=True)
                 return
             bad = mix_problem(draft["teams"])
             if bad:
@@ -1795,82 +2372,7 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
     # ---- playing -------------------------------------------------------------------
     @app_commands.command(name="matchday", description="Play your next league match (costs Season energy)")
     async def matchday(self, interaction: discord.Interaction):
-        s = await load_settings()
-        if await off_message(interaction, s) or await D.busy(interaction):
-            return
-        uid = interaction.user.id
-        if uid in D.PENDING:
-            await interaction.response.send_message("You are already setting up a match.", ephemeral=True)
-            return
-        await interaction.response.defer(ephemeral=True)
-        await D.ensure_started(uid)
-        player, season, derby, owned = await load_context(uid)
-        cur = season["current"]
-        if cur is None:
-            await interaction.followup.send(f"You don't have a season going. Start one with /{GROUP} start.", ephemeral=True)
-            return
-        problem = squad_problem(season, owned, cur["family"])
-        if problem:
-            await interaction.followup.send(problem, ephemeral=True)
-            return
-        value, wait = energy_state(season, s)
-        if value < s["energy_cost"]:
-            await interaction.followup.send(f"Not enough energy: a match costs {s['energy_cost']} {ENERGY_EMOJI} and you have {value}/{s['energy_max']}. You get 1 back every {s['energy_minutes']} minutes (next in {wait // 60}:{wait % 60:02d}).", ephemeral=True)
-            return
-        coaches = await D.load_coaches()
-        coach = D.equipped_coach(derby, coaches)
-        rng = random.Random()
-        day = cur["day"] + 1
-        opponent, home = fixture_of(day)
-        team = cur["teams"][opponent - 1]
-        side0 = build_player_side(interaction.user, season, derby, owned, coach)
-        side1, pictures = await make_opponent_side(team, s, rng)
-        mine = await D.club_pictures(owned, squad_ids(season))
-        images = {(0, cid): data for cid, data in mine.items()}
-        images.update({(1, cid): data for cid, data in pictures.items()})
-        infos = [{"boost": coach.boost_text(), "coach_img": await asyncio.to_thread(D.coach_picture, coach, 124)}, {"boost": "", "coach_img": None}]
-        battle = A.Battle([side0, side1], rng=rng)
-        battle.round_limit = A.SEASON_ROUND_LIMIT
-        info = {"sid": cur["id"], "day": day, "user_id": uid, "opponent": team["name"]}
-        _enabled, _cooldown, seconds, _rewards = await D.load_settings()
-        match = SeasonMatch(battle, interaction.user, images, infos, seconds, interaction.channel, info, s)
-        match.fallback = interaction.followup
-        match.skin = derby["skin"]
-        D.PENDING.add(uid)
-
-        async def picked(inter: discord.Interaction, index: int):
-            side0.active = index
-            D.PENDING.discard(uid)
-            cost = int(s["energy_cost"])
-
-            def pay(data, p, extra):
-                now_cur = data["current"]
-                if now_cur is None or now_cur["id"] != cur["id"] or now_cur["day"] != cur["day"]:
-                    return "season"
-                return "ok" if spend_energy(data, s, cost) else "energy"
-
-            outcome = await season_edit(uid, pay)
-            if outcome != "ok":
-                text = "Your season changed while you were choosing, so the match was cancelled." if outcome == "season" else "You don't have enough energy any more."
-                await inter.response.edit_message(content=text, embed=None, view=None)
-                return
-            await inter.response.edit_message(content="The match starts in the channel!", embed=None, view=None)
-            await start_season_match(inter, match, s)
-
-        async def expired():
-            D.PENDING.discard(uid)
-            try:
-                await interaction.edit_original_response(content="You took too long to pick a club, so the match was cancelled. Nothing was charged.", embed=None, view=None)
-            except discord.HTTPException:
-                pass
-
-        opp_text = f"{D.DIFF_EMOJI[team['diff']]} **{team['name']}** ({D.DIFF_NAME[team['diff']]}), {'home' if home else 'away'}"
-        embed = discord.Embed(
-            title=f"Season - Matchday {day} of {MATCHDAYS}",
-            description=f"Against {opp_text}\nCosts {s['energy_cost']} {ENERGY_EMOJI} ({value}/{s['energy_max']} now)\n\nPick the club you start with. Only you can see this.\n\n" + "\n".join(D.squad_lines({"squad": season["squad"], "versions": season["versions"], "hp_boost": derby["hp_boost"]}, owned, coach)),
-            color=CORE.GOLD,
-        )
-        await interaction.followup.send(embed=embed, view=D.StarterPick(uid, side0, picked, expired), ephemeral=True)
+        await begin_matchday(interaction)
 
     # ---- looking -----------------------------------------------------------------
     @app_commands.command(name="table", description="The league table")
