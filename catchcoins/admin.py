@@ -256,7 +256,7 @@ class DerbySettingsAdmin(admin.ModelAdmin):
 
 @admin.register(SeasonSettings)
 class SeasonSettingsAdmin(admin.ModelAdmin):
-    list_display = ("__str__", "enabled", "opponent_hp_percent", "energy_max", "energy_cost", "win_coins", "draw_coins", "loss_coins")
+    list_display = ("__str__", "enabled", "opponent_hp_percent", "turns_each", "energy_max", "energy_cost", "win_coins", "draw_coins", "loss_coins")
 
     def has_add_permission(self, request):
         return not SeasonSettings.objects.exists()  # one row only
