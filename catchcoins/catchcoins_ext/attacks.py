@@ -427,11 +427,21 @@ class Battle:
         self.odyssey = False  # some attacks are stronger in an Odyssey
         self.storm = 0  # Storm Surge: this much damage to every club every `storm_every` attacks
         self.storm_every = 4
+        self.round_limit: int | None = None  # a Season match ends in a draw once this many attacks have been made (both sides together)
+        self.draw = False  # the match ended with nobody wiped out
 
     # -- helpers -----------------------------------------------------------
     @property
     def finished(self) -> bool:
-        return self.winner is not None
+        return self.winner is not None or self.draw
+
+    def check_limit(self) -> bool:
+        """Ends the match as a draw if the attack limit is reached and nobody has won. True when the match is over (either way)."""
+        if self.winner is None and not self.draw and self.round_limit is not None and self.rounds >= self.round_limit:
+            self.draw = True
+            self.result = "draw"
+            self.last_events = ["🤝 Full time: nobody was wiped out, so it is a draw."]
+        return self.finished
 
     def foe(self, side: int) -> int:
         return 1 - side
@@ -1330,6 +1340,60 @@ def roll_squad(count: int, rng=None, bot: bool = False, have_ultimate: bool = Fa
         have_ultimate = have_ultimate or has_ultimate(kit)
         kits.append(kit)
     return kits
+
+
+# ---------------------------------------------------------------------------
+# Season mode: its own attack rules and its own bot kits
+# ---------------------------------------------------------------------------
+
+SEASON_ROUND_LIMIT = 40  # attacks in a Season match: 20 for each side
+SEASON_MAX_LEGENDARY = 1  # in the whole squad
+SEASON_SLOT_TIERS = ("starter", "common", "rare")  # slots 1 to 3 (slot 4 takes a legendary, or stays empty)
+
+
+def validate_season_loadout(slots, owned=None) -> str | None:
+    """None when a Season club's four slots are fine, else the reason they aren't. No ultimates; slots 1-3 are starter, common or rare;
+    slot 4 is empty or a legendary; the same attack can't be on one club twice (but it can be on different clubs)."""
+    slots = list(slots) + [None] * (SLOTS - len(slots))
+    if len(slots) != SLOTS:
+        return "A club has 4 attack slots."
+    if any(s is None for s in slots[:3]):
+        return "Slots 1 to 3 can't be empty."
+    chosen = [s for s in slots if s is not None]
+    if any(s not in ATTACKS for s in chosen):
+        return "That attack doesn't exist."
+    if len(set(chosen)) != len(chosen):
+        return "A club can't have the same attack twice."
+    if any(ATTACKS[s].tier not in SEASON_SLOT_TIERS for s in slots[:3]):
+        return "Slots 1 to 3 take starter, common or rare attacks. Legendaries go in slot 4."
+    if slots[ULTIMATE_SLOT] is not None and ATTACKS[slots[ULTIMATE_SLOT]].tier != "legendary":
+        return "Slot 4 only takes a legendary attack in Season (no ultimates)."
+    if not any(ATTACKS[s].tier in ("starter", "common") for s in slots[:3]):
+        return "Every club needs at least 1 starter or common attack, so it always has one to use."
+    if owned is not None:
+        owned = set(owned) | set(STARTERS)
+        if any(s not in owned for s in chosen):
+            return "You don't own that attack."
+    return None
+
+
+def validate_season_squad(kits) -> str | None:
+    """None when the three kits together hold at most 1 legendary attack."""
+    if sum(1 for kit in kits for k in kit if k and ATTACKS[k].tier == "legendary") > SEASON_MAX_LEGENDARY:
+        return "Your whole Season squad can only have 1 legendary attack."
+    return None
+
+
+def season_bot_kit(difficulty: str, rng=None) -> list:
+    """The attacks of one Season opponent club. Easy: 3 common. Medium: 2 common, 1 rare. Hard: 2 common, 1 rare, 1 legendary.
+    Extreme: 1 common, 2 rare, 1 legendary (a normal Extreme bot has 2 legendaries, which is too much for a long league match)."""
+    rng = rng or random
+    if difficulty != "extreme":
+        return bot_kit(difficulty, rng)
+    commons = [a.key for a in ATTACK_LIST if a.tier in ("starter", "common")]
+    rares = [a.key for a in ATTACK_LIST if a.tier == "rare"]
+    legends = [a.key for a in ATTACK_LIST if a.tier == "legendary" and a.key not in BOT_NEVER]
+    return rng.sample(commons, 1) + rng.sample(rares, 2) + [rng.choice(legends)]
 
 
 def bot_kit(difficulty: str, rng=None, boss: bool = False) -> list:
