@@ -377,6 +377,8 @@ class BSide:
     attack_tokens: tuple = ()  # attack keys that carry an Attack Token: +TOKEN_ACTIVE to the active club and +TOKEN_BENCH to each bench club
     hit_mod: int = 0  # flat damage added to (or taken off) every hit this side makes (Odyssey Tide modifiers)
     take_mod: int = 0  # flat damage taken off every hit this side receives
+    home_dmg: int = 0  # Season home advantage: extra damage on every hit this side makes
+    home_guard: int = 0  # Season home advantage: damage taken off every hit this side receives
     first_bonus: int = 0  # extra damage on this side's first attack of the match
     no_heal: bool = False  # attack heals do nothing for this side
     cd_plus: int = 0  # this side's rare, legendary and ultimate attacks start this many turns higher
@@ -644,7 +646,7 @@ class Battle:
     def _target_hit(self, me: BSide, hurt: BSide, target: BClub, base: int, attacker: BClub, atk: Attack, active_index: int, index: int,
                     boost: bool = True, double: bool = False, reflected: bool = False) -> tuple:
         """The damage one hit does to one club. Returns (damage, family multiplier, note)."""
-        dmg = max(0, base + ((me.atk_boost + me.hit_mod) if boost else 0))
+        dmg = max(0, base + ((me.atk_boost + me.hit_mod + (me.home_dmg if base > 0 else 0)) if boost else 0))
         mult = 1.0
         note = ""
         if index == active_index:
@@ -683,6 +685,8 @@ class Battle:
                     dmg = 0
         if hurt.take_mod and dmg > 0:
             dmg = max(0, dmg - hurt.take_mod)
+        if hurt.home_guard and dmg > 0:
+            dmg = max(0, dmg - hurt.home_guard)
         target.hp = max(0, target.hp - dmg)
         return dmg, mult, note
 
@@ -1346,14 +1350,14 @@ def roll_squad(count: int, rng=None, bot: bool = False, have_ultimate: bool = Fa
 # Season mode: its own attack rules and its own bot kits
 # ---------------------------------------------------------------------------
 
-SEASON_ROUND_LIMIT = 40  # attacks in a Season match: 20 for each side
+SEASON_ROUND_LIMIT = 30  # attacks in a Season match when the admin setting is missing: 15 for each side
 SEASON_MAX_LEGENDARY = 1  # in the whole squad
 SEASON_SLOT_TIERS = ("starter", "common", "rare")  # slots 1 to 3 (slot 4 takes a legendary, or stays empty)
 
 
 def validate_season_loadout(slots, owned=None) -> str | None:
     """None when a Season club's four slots are fine, else the reason they aren't. No ultimates; slots 1-3 are starter, common or rare;
-    slot 4 is empty or a legendary; the same attack can't be on one club twice (but it can be on different clubs)."""
+    slot 4 is empty or a legendary; the same attack can't be on one club twice."""
     slots = list(slots) + [None] * (SLOTS - len(slots))
     if len(slots) != SLOTS:
         return "A club has 4 attack slots."
@@ -1378,9 +1382,17 @@ def validate_season_loadout(slots, owned=None) -> str | None:
 
 
 def validate_season_squad(kits) -> str | None:
-    """None when the three kits together hold at most 1 legendary attack."""
+    """None when the three kits together hold at most 1 legendary attack and no attack is on two clubs
+    (the three starter attacks are the exception: every player has them, so they may repeat)."""
     if sum(1 for kit in kits for k in kit if k and ATTACKS[k].tier == "legendary") > SEASON_MAX_LEGENDARY:
         return "Your whole Season squad can only have 1 legendary attack."
+    seen = {}
+    for number, kit in enumerate(kits, 1):
+        for k in kit:
+            if k and k not in STARTERS:
+                if k in seen and seen[k] != number:
+                    return f"{ATTACKS[k].name} is already on another club. Every club needs different attacks (only the starter attacks can repeat)."
+                seen[k] = number
     return None
 
 
