@@ -1,0 +1,2036 @@
+"""Season: /season (a football league: 20 teams, 38 matchdays, points, a table and prizes at the end).
+
+This file sits next to __init__.py and derby.py and is loaded by it. It reaches the rest of the Clubs Dex through CORE (the main file),
+Derby Clash through D, and the battle rules through A.
+
+The pure parts (rules, schedule, simulated fixtures, table, prizes, league building, energy) come first, then the pictures,
+then the match, then the commands.
+"""
+
+import asyncio
+import io
+import logging
+import random
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+from django.utils import timezone
+from PIL import Image, ImageDraw
+
+from bd_models.models import Player
+from catchcoins.models import Club, ClubOwnership, SeasonSettings
+from settings.models import settings
+
+CORE = globals()["CORE"]  # put in by the main file before this file runs
+D = CORE.load_sibling("derby")
+A = D.A
+log = logging.getLogger("catchcoins")
+
+GROUP = "season"
+SEASON_KEY = "catchcoins_season"
+TEAMS = 20  # you and 19 opponents
+OPPONENTS = TEAMS - 1
+MATCHDAYS = 2 * (TEAMS - 1)  # everybody plays everybody twice: 38
+MIX = (("easy", 6), ("medium", 6), ("hard", 4), ("extreme", 3))  # the 19 opponents, always (so nobody can farm only easy teams)
+MIX_COUNTS = dict(MIX)
+DIFFICULTIES = tuple(d for d, _ in MIX)
+FAMILIES = A.FAMILY_RING  # the 7 families: a league is made of one family
+OPP_VERSIONS = {  # the three copies of an opponent club (one club, three copies), by difficulty
+    "easy": ("normal", "normal", "normal"),
+    "medium": ("shiny", "shiny", "shiny"),
+    "hard": ("prismatic", "shiny", "normal"),
+    "extreme": ("prismatic", "cosmic", "shiny"),
+}
+# How the other teams do against each other, from real bot-against-bot Season matches (20 turns each, 400 of every pairing):
+# (a, b) -> (chance a wins, chance of a draw). The chance b wins is what is left.
+SIM_ODDS = {
+    ("easy", "easy"): (0.245, 0.51),
+    ("easy", "medium"): (0.025, 0.215),
+    ("easy", "hard"): (0.0, 0.046),
+    ("easy", "extreme"): (0.0, 0.026),
+    ("medium", "medium"): (0.39, 0.22),
+    ("medium", "hard"): (0.1, 0.087),
+    ("medium", "extreme"): (0.009, 0.076),
+    ("hard", "hard"): (0.475, 0.05),
+    ("hard", "extreme"): (0.12, 0.069),
+    ("extreme", "extreme"): (0.415, 0.17),
+}
+HISTORY_LIMIT = 30  # finished seasons that are kept for /season history
+FORM_LENGTH = 5
+ZONE_NAMES = {"gold": "Champion", "green": "Top 3", "blue": "Top 6", "purple": "Top 10", "red": "Relegation"}
+ZONE_RGB = {"gold": (247, 199, 64), "green": (77, 191, 115), "blue": (77, 140, 242), "purple": (153, 102, 217), "red": (217, 77, 77)}
+DIFF_RGB = {"easy": (80, 190, 100), "medium": (240, 200, 60), "hard": (240, 140, 50), "extreme": (225, 70, 70)}
+ENERGY_EMOJI = "⚡"
+RESULT_WORD = {"W": "WIN", "D": "DRAW", "L": "LOSS"}
+RESULT_POINTS = {"W": 3, "D": 1, "L": 0}
+
+DEFAULTS = {
+    "enabled": True,
+    "opponent_hp_percent": 100,
+    "energy_max": 25,
+    "energy_cost": 5,
+    "energy_minutes": 5,
+    "win_coins": 50,
+    "draw_coins": 25,
+    "loss_coins": 10,
+    "last_place_coins": 500,
+    "place_step_coins": 500,
+    "first_place_coins": 25000,
+    "finish_chests": 3,
+    "finish_fragments": 1,
+    "fragment_done_coins": 5000,
+    "top10_shiny_packs": 5,
+    "top6_chest_plus": 3,
+    "top3_prismatic_packs": 1,
+}
+
+
+async def load_settings() -> dict:
+    """The admin panel's Season settings (the defaults for anything missing)."""
+    values = dict(DEFAULTS)
+    try:
+        row = await SeasonSettings.objects.afirst()
+        if row is not None:
+            for key in DEFAULTS:
+                values[key] = getattr(row, key)
+    except Exception:
+        log.exception("Could not load the Season settings")
+    return values
+
+
+# ---------------------------------------------------------------------------
+# What is stored for a player
+# ---------------------------------------------------------------------------
+
+
+def blank_season() -> dict:
+    return {
+        "squad": [None, None, None],  # the Season squad (separate from the Derby Clash one)
+        "versions": {},  # club id (text) -> the version to use; missing = your best
+        "loadouts": {},  # club id (text) -> 4 slots
+        "energy": {"value": None, "stamp": None},  # None = full
+        "draft": {"family": None, "teams": []},  # a league being built with /season league
+        "last": {},  # family -> the 19 teams of the league played last (a new season in the same family reuses it)
+        "current": None,  # the season being played
+        "history": [],
+        "stats": {"seasons": 0, "titles": 0, "best": None, "played": 0, "wins": 0, "draws": 0, "losses": 0},
+    }
+
+
+def clean_team(raw) -> dict | None:
+    if not isinstance(raw, dict) or not isinstance(raw.get("club"), int) or raw.get("diff") not in DIFFICULTIES:
+        return None
+    return {"club": raw["club"], "diff": raw["diff"], "name": str(raw.get("name") or "?")[:100], "legacy": bool(raw.get("legacy"))}
+
+
+def clean_teams(raw) -> list:
+    teams = [clean_team(t) for t in raw] if isinstance(raw, list) else []
+    return [t for t in teams if t is not None]
+
+
+def clean_current(raw) -> dict | None:
+    """A saved season, or None when it isn't a complete one (it can't be played from a broken save)."""
+    if not isinstance(raw, dict) or raw.get("family") not in FAMILIES:
+        return None
+    teams = clean_teams(raw.get("teams"))
+    table = raw.get("table")
+    if len(teams) != OPPONENTS or not isinstance(table, list) or len(table) != TEAMS:
+        return None
+    clean_table = []
+    for row in table:
+        if not isinstance(row, list) or len(row) != 5 or not all(isinstance(v, int) for v in row):
+            return None
+        clean_table.append(list(row))
+    day = raw.get("day")
+    if not isinstance(day, int) or not 0 <= day <= MATCHDAYS:
+        return None
+    entries = []
+    for entry in raw.get("log") or []:
+        if isinstance(entry, dict) and entry.get("res") in RESULT_POINTS and isinstance(entry.get("day"), int) and isinstance(entry.get("opp"), int):
+            entries.append({"day": entry["day"], "opp": entry["opp"], "home": bool(entry.get("home")), "res": entry["res"], "coins": int(entry.get("coins") or 0)})
+    return {
+        "id": str(raw.get("id") or ""),
+        "family": raw["family"],
+        "teams": teams,
+        "table": clean_table,
+        "day": day,
+        "log": entries,
+        "started": str(raw.get("started") or ""),
+        "random": bool(raw.get("random")),
+        "played_extra": int(raw.get("played_extra") or 0),
+    }
+
+
+def get_season(extra_data) -> dict:
+    """The player's Season data, cleaned up so the rest of the code can rely on its shape."""
+    raw = (extra_data or {}).get(SEASON_KEY)
+    raw = raw if isinstance(raw, dict) else {}
+    data = blank_season()
+    squad = raw.get("squad")
+    if isinstance(squad, list):
+        for i in range(3):
+            value = squad[i] if i < len(squad) else None
+            data["squad"][i] = value if isinstance(value, int) else None
+    versions = raw.get("versions")
+    if isinstance(versions, dict):
+        data["versions"] = {str(k): v for k, v in versions.items() if v in D.TIER_ORDER}
+    loadouts = raw.get("loadouts")
+    if isinstance(loadouts, dict):
+        for key, slots in loadouts.items():
+            if isinstance(slots, list):
+                padded = ([s if s in A.ATTACKS else None for s in slots] + [None] * A.SLOTS)[: A.SLOTS]
+                data["loadouts"][str(key)] = padded
+    energy = raw.get("energy")
+    if isinstance(energy, dict):
+        value, stamp = energy.get("value"), energy.get("stamp")
+        if isinstance(value, int) and value >= 0 and isinstance(stamp, str):
+            data["energy"] = {"value": value, "stamp": stamp}
+    draft = raw.get("draft")
+    if isinstance(draft, dict) and draft.get("family") in FAMILIES:
+        data["draft"] = {"family": draft["family"], "teams": clean_teams(draft.get("teams"))[:OPPONENTS]}
+    last = raw.get("last")
+    if isinstance(last, dict):
+        for family, teams in last.items():
+            cleaned = clean_teams(teams)
+            if family in FAMILIES and len(cleaned) == OPPONENTS:
+                data["last"][family] = cleaned
+    data["current"] = clean_current(raw.get("current"))
+    history = raw.get("history")
+    if isinstance(history, list):
+        data["history"] = [h for h in history if isinstance(h, dict) and isinstance(h.get("pos"), int)][-HISTORY_LIMIT:]
+    stats = raw.get("stats")
+    if isinstance(stats, dict):
+        for key in data["stats"]:
+            value = stats.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                data["stats"][key] = value
+    return data
+
+
+async def season_edit(user_id: int, change):
+    """Run change(season, player, extra) with the player locked, then save. change returns whatever you want back."""
+    async with CORE.user_lock(user_id):
+        player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        extra = dict(player.extra_data or {})
+        season = get_season(extra)
+        result = change(season, player, extra)
+        extra[SEASON_KEY] = season
+        player.extra_data = extra
+        await player.asave(update_fields=["extra_data"])
+        return result
+
+
+async def load_season(user_id: int):
+    player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+    return player, get_season(player.extra_data)
+
+
+# ---------------------------------------------------------------------------
+# Season energy
+# ---------------------------------------------------------------------------
+
+
+def parse_time(stamp) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except (TypeError, ValueError):
+        return None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=dt_timezone.utc)
+
+
+def energy_state(season: dict, s: dict, now: datetime | None = None) -> tuple:
+    """(energy now, seconds until the next +1 or None when full). Worked out from a time stamp, so it also fills up while the bot is off."""
+    now = now or timezone.now()
+    cap = max(1, int(s["energy_max"]))
+    saved = season["energy"]
+    value = saved["value"]
+    moment = parse_time(saved["stamp"])
+    if value is None or moment is None:
+        return cap, None
+    step = timedelta(minutes=max(1, int(s["energy_minutes"])))
+    gained = max(0, int((now - moment) // step))
+    value = min(cap, value + gained)
+    if value >= cap:
+        return cap, None
+    moment = moment + gained * step
+    return value, max(0, int((moment + step - now).total_seconds()))
+
+
+def spend_energy(season: dict, s: dict, amount: int, now: datetime | None = None) -> bool:
+    """Take energy off (changes `season`). False, and nothing is taken, when there isn't enough."""
+    now = now or timezone.now()
+    cap = max(1, int(s["energy_max"]))
+    saved = season["energy"]
+    value = saved["value"]
+    moment = parse_time(saved["stamp"])
+    step = timedelta(minutes=max(1, int(s["energy_minutes"])))
+    if value is None or moment is None:
+        value, moment = cap, now
+    else:
+        gained = max(0, int((now - moment) // step))
+        if value + gained >= cap:
+            value, moment = cap, now
+        else:
+            value, moment = value + gained, moment + gained * step
+    if value < amount:
+        return False
+    if value >= cap:  # the clock starts when the energy first drops below full
+        moment = now
+    season["energy"] = {"value": value - amount, "stamp": moment.isoformat()}
+    return True
+
+
+def give_energy(season: dict, s: dict, amount: int, now: datetime | None = None):
+    """Hand energy back (a match that crashed)."""
+    now = now or timezone.now()
+    value, _ = energy_state(season, s, now)
+    value = min(int(s["energy_max"]), value + amount)
+    if value >= int(s["energy_max"]):
+        season["energy"] = {"value": None, "stamp": None}
+    else:
+        saved = season["energy"]
+        moment = parse_time(saved["stamp"]) or now
+        season["energy"] = {"value": value, "stamp": moment.isoformat()}
+
+
+def energy_text(season: dict, s: dict, now: datetime | None = None) -> str:
+    value, wait = energy_state(season, s, now)
+    text = f"{ENERGY_EMOJI} {value}/{s['energy_max']}"
+    if wait is not None:
+        text += f" (next +1 in {wait // 60}:{wait % 60:02d})"
+    return text
+
+
+# ---------------------------------------------------------------------------
+# The schedule, the simulated fixtures and the table
+# ---------------------------------------------------------------------------
+
+
+def make_schedule(n: int = TEAMS) -> list:
+    """Double round robin: a list of matchdays, each a list of (home, away) team numbers. Everybody plays once a day, meets everybody
+    once at home and once away (the second half repeats the first with home and away swapped)."""
+    ids = list(range(n))
+    first = []
+    for r in range(n - 1):
+        pairs = []
+        for i in range(n // 2):
+            a, b = ids[i], ids[n - 1 - i]
+            pairs.append((a, b) if (r + i) % 2 == 0 else (b, a))
+        first.append(pairs)
+        ids = [ids[0]] + [ids[-1]] + ids[1:-1]
+    second = [[(b, a) for a, b in day] for day in first]
+    return first + second
+
+
+SCHEDULE = make_schedule()
+
+
+def fixture_of(day: int, team: int = 0) -> tuple:
+    """(opponent team number, True if the team plays at home) on a matchday (1 to 38)."""
+    for home, away in SCHEDULE[day - 1]:
+        if home == team:
+            return away, True
+        if away == team:
+            return home, False
+    raise ValueError("no fixture")
+
+
+def odds_of(a: str, b: str) -> tuple:
+    """(chance a wins, chance of a draw) when difficulty a plays difficulty b."""
+    if (a, b) in SIM_ODDS:
+        return SIM_ODDS[(a, b)]
+    win, draw = SIM_ODDS[(b, a)]
+    return 1 - win - draw, draw
+
+
+def sim_fixture(a: str, b: str, rng) -> str:
+    """"A", "D" or "B" for a fixture nobody plays."""
+    win, draw = odds_of(a, b)
+    roll = rng.random()
+    if roll < win:
+        return "A"
+    return "D" if roll < win + draw else "B"
+
+
+def blank_table() -> list:
+    return [[0, 0, 0, 0, 0] for _ in range(TEAMS)]  # per team: played, won, drawn, lost, points
+
+
+def table_add(table: list, a: int, b: int, result: str):
+    """Put a result into the table. result: "A" team a won, "D" draw, "B" team b won."""
+    for team in (a, b):
+        table[team][0] += 1
+    if result == "D":
+        for team in (a, b):
+            table[team][2] += 1
+            table[team][4] += 1
+        return
+    winner, loser = (a, b) if result == "A" else (b, a)
+    table[winner][1] += 1
+    table[winner][4] += 3
+    table[loser][3] += 1
+
+
+def standings(table: list) -> list:
+    """Team numbers, best first: points, then wins, then fewer losses, then the lower team number (you come first if everything is level)."""
+    return sorted(range(len(table)), key=lambda t: (-table[t][4], -table[t][1], table[t][3], t))
+
+
+def position_of(table: list, team: int = 0) -> int:
+    return standings(table).index(team) + 1
+
+
+def zone_of(position: int) -> str | None:
+    if position == 1:
+        return "gold"
+    if position <= 3:
+        return "green"
+    if position <= 6:
+        return "blue"
+    if position <= 10:
+        return "purple"
+    if position >= TEAMS - 2:
+        return "red"
+    return None
+
+
+def team_diff(cur: dict, team: int) -> str | None:
+    return None if team == 0 else cur["teams"][team - 1]["diff"]
+
+
+def team_name(cur: dict, team: int, you: str = "Your squad") -> str:
+    return you if team == 0 else cur["teams"][team - 1]["name"]
+
+
+def play_matchday(cur: dict, result: str, coins: int, rng) -> int:
+    """Put your result into the season and simulate every other fixture of that matchday. result is "W", "D" or "L" for you.
+    Returns the matchday that was played (changes `cur`)."""
+    day = cur["day"] + 1
+    for home, away in SCHEDULE[day - 1]:
+        if home == 0 or away == 0:
+            opponent = away if home == 0 else home
+            mine = {"W": "A", "D": "D", "L": "B"}[result] if home == 0 else {"W": "B", "D": "D", "L": "A"}[result]
+            table_add(cur["table"], home, away, mine)
+            cur["log"].append({"day": day, "opp": opponent, "home": home == 0, "res": result, "coins": coins})
+        else:
+            table_add(cur["table"], home, away, sim_fixture(team_diff(cur, home), team_diff(cur, away), rng))
+    cur["day"] = day
+    return day
+
+
+def form_of(cur: dict, count: int = FORM_LENGTH) -> list:
+    return [entry["res"] for entry in cur["log"]][-count:]
+
+
+# ---------------------------------------------------------------------------
+# Prizes
+# ---------------------------------------------------------------------------
+
+
+def position_coins(position: int, s: dict) -> int:
+    """End of season coins: last place pays the base, every place higher pays one step more, the champion gets its own amount."""
+    if position == 1:
+        return int(s["first_place_coins"])
+    return int(s["last_place_coins"]) + (TEAMS - position) * int(s["place_step_coins"])
+
+
+def season_prizes(position: int, s: dict) -> dict:
+    """Everything a final position wins. The bonuses stack: top 3 also gets the top 6 and top 10 prizes. The league fragment is handled by the caller."""
+    items: dict = {}
+
+    def add(key: str, amount: int):
+        if amount > 0:
+            items[key] = items.get(key, 0) + int(amount)
+
+    add("attack_chest", s["finish_chests"])
+    if position <= 10:
+        add("shiny_pack", s["top10_shiny_packs"])
+    if position <= 6:
+        add("attack_chest_plus", s["top6_chest_plus"])
+    if position <= 3:
+        add("prismatic_pack", s["top3_prismatic_packs"])
+    return {"coins": position_coins(position, s), "items": items, "fragments": int(s["finish_fragments"])}
+
+
+def item_name(key: str, amount: int) -> str:
+    spec = CORE.SHOP_ITEMS.get(key)
+    name = spec["name"] if spec else key
+    return f"{amount} {name}{'s' if amount != 1 and not name.endswith('s') else ''}"
+
+
+# ---------------------------------------------------------------------------
+# Building a league
+# ---------------------------------------------------------------------------
+
+
+def team_entry(club, diff: str) -> dict:
+    return {"club": club.id, "diff": diff, "name": club.name, "legacy": bool(club.is_legacy)}
+
+
+def mix_counts(teams: list) -> dict:
+    counts = {d: 0 for d in DIFFICULTIES}
+    for t in teams:
+        counts[t["diff"]] += 1
+    return counts
+
+
+def mix_text(counts: dict | None = None) -> str:
+    counts = counts or MIX_COUNTS
+    return ", ".join(f"{counts[d]} {d}" for d in DIFFICULTIES)
+
+
+def mix_problem(teams: list) -> str | None:
+    """Why a full set of opponents can't be used (None when it is right)."""
+    if len(teams) != OPPONENTS:
+        return f"A league needs {OPPONENTS} opponents and yours has {len(teams)}."
+    counts = mix_counts(teams)
+    if counts != MIX_COUNTS:
+        return f"The league must have {mix_text()}. Yours has {mix_text(counts)}."
+    if len({t["club"] for t in teams}) != OPPONENTS:
+        return "The same club is in the league twice."
+    return None
+
+
+def difficulty_slots(rng) -> list:
+    slots = [d for d, n in MIX for _ in range(n)]
+    rng.shuffle(slots)
+    return slots
+
+
+def random_league(pool: list, rng, exclude=()) -> list | None:
+    """19 teams from the clubs in `pool` (no legacy clubs, none of `exclude`), with the fixed difficulty mix. None if there aren't enough clubs."""
+    skip = set(exclude)
+    clubs = [c for c in pool if not c.is_legacy and c.id not in skip]
+    if len(clubs) < OPPONENTS:
+        return None
+    rng.shuffle(clubs)
+    return [team_entry(club, diff) for club, diff in zip(clubs, difficulty_slots(rng))]
+
+
+def relegate(teams: list, table: list, pool: list, rng, exclude=()) -> tuple:
+    """The league for the next season of the same family: the bottom 3 clubs are replaced by new clubs (no legacy ones) that take the
+    difficulty of the club they replace. If you are in the bottom 3 yourself, only the other 2 are replaced. Returns (new teams, [(old name, new name)])."""
+    order = standings(table)
+    bottom = [t for t in order[-3:] if t != 0]
+    used = {t["club"] for t in teams} | set(exclude)
+    fresh = [c for c in pool if not c.is_legacy and c.id not in used]
+    rng.shuffle(fresh)
+    new_teams = [dict(t) for t in teams]
+    swaps = []
+    for team in bottom:
+        if not fresh:
+            break
+        club = fresh.pop()
+        old = new_teams[team - 1]
+        new_teams[team - 1] = team_entry(club, old["diff"])
+        swaps.append((old["name"], club.name))
+    return new_teams, swaps
+
+
+def new_season(family: str, teams: list, rng, random_made: bool) -> dict:
+    """A season about to start. The opponents are put in a random order, so the fixtures aren't in the order the clubs were added."""
+    shuffled = [dict(t) for t in teams]
+    rng.shuffle(shuffled)
+    return {
+        "id": f"{int(timezone.now().timestamp())}-{rng.randrange(1000, 9999)}",
+        "family": family,
+        "teams": shuffled,
+        "table": blank_table(),
+        "day": 0,
+        "log": [],
+        "started": timezone.now().isoformat(),
+        "random": random_made,
+        "played_extra": 0,
+    }
+
+
+async def family_clubs(family: str) -> list:
+    """Every enabled club of a family that isn't secret."""
+    clubs = [c async for c in Club.objects.filter(enabled=True, is_secret=False).select_related("family")]
+    return [c for c in clubs if D.family_of(c) == family]
+
+
+# ---------------------------------------------------------------------------
+# Your squad and the sides of a match
+# ---------------------------------------------------------------------------
+
+
+def season_tier(season: dict, cid: int, row) -> str:
+    """The version used in Season: the one you picked in /season setup if you still hold it, else your best."""
+    chosen = season["versions"].get(str(cid))
+    if chosen and chosen in D.owned_tiers(row):
+        return chosen
+    return CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count)
+
+
+def repair_loadout(slots, owned: set) -> list:
+    """A saved Season loadout turned into one that follows the rules: attacks you don't own, wrong rarities and doubles are swapped for starters."""
+    slots = (list(slots) + [None] * A.SLOTS)[: A.SLOTS]
+    out: list = []
+    for i in range(3):
+        key = slots[i]
+        good = key in A.ATTACKS and key in owned and A.ATTACKS[key].tier in A.SEASON_SLOT_TIERS and key not in out
+        out.append(key if good else None)
+    spare = [k for k in A.STARTERS if k not in out] + [a.key for a in A.ATTACK_LIST if a.tier == "common" and a.key in owned and a.key not in out]
+    for i in range(3):
+        if out[i] is None and spare:
+            out[i] = spare.pop(0)
+    last = slots[3]
+    out.append(last if (last in A.ATTACKS and last in owned and A.ATTACKS[last].tier == "legendary" and last not in out) else None)
+    if not any(A.ATTACKS[k].tier in ("starter", "common") for k in out[:3]):
+        basics = [k for k in A.STARTERS if k not in out[:3]]
+        if basics:
+            out[2] = basics[0]
+    if A.validate_season_loadout(out, owned) is not None:
+        return list(A.DEFAULT_LOADOUT)
+    return out
+
+
+def season_loadout(season: dict, derby: dict, cid: int) -> list:
+    saved = season["loadouts"].get(str(cid))
+    return repair_loadout(saved if saved else A.DEFAULT_LOADOUT, D.owned_attacks(derby))
+
+
+def season_kits(season: dict, derby: dict, ids: list) -> list:
+    """The kits the squad really uses: the saved loadouts, but only the first legendary in the squad is kept."""
+    kits = [season_loadout(season, derby, cid) for cid in ids]
+    seen = 0
+    for kit in kits:
+        if kit[3] is not None:
+            seen += 1
+            if seen > A.SEASON_MAX_LEGENDARY:
+                kit[3] = None
+    return kits
+
+
+def squad_ids(season: dict) -> list:
+    return [i for i in season["squad"] if i is not None]
+
+
+def squad_problem(season: dict, owned: dict, family: str | None = None) -> str | None:
+    """Why you can't play yet (None when the Season squad is ready). `family`: the league being played, if there is one."""
+    ids = season["squad"]
+    if any(i is None for i in ids):
+        return f"Pick your 3 clubs first with /{GROUP} setup."
+    if len(set(ids)) != 3:
+        return f"Your Season squad has the same club twice. Fix it with /{GROUP} setup."
+    if any(i not in owned for i in ids):
+        return f"One of your Season clubs isn't in your collection any more. Pick new ones with /{GROUP} setup."
+    families = {D.family_of(owned[i].club) for i in ids}
+    if len(families) != 1:
+        return f"Your 3 Season clubs must all be from the same family. Fix it with /{GROUP} setup."
+    if family is not None and families != {family}:
+        return f"Your league is {family}, but your squad is from {next(iter(families))}. Change your clubs with /{GROUP} setup, or /{GROUP} abandon the season."
+    return None
+
+
+def squad_family(season: dict, owned: dict) -> str | None:
+    ids = squad_ids(season)
+    if len(ids) != 3 or any(i not in owned for i in ids):
+        return None
+    families = {D.family_of(owned[i].club) for i in ids}
+    return next(iter(families)) if len(families) == 1 else None
+
+
+def family_label(family: str) -> str:
+    return CORE.NO_FAMILY_TITLE if family == "Other" else family
+
+
+def build_player_side(user, season: dict, derby: dict, owned: dict, coach) -> A.BSide:
+    ids = squad_ids(season)
+    kits = season_kits(season, derby, ids)
+    clubs = []
+    for cid, kit in zip(ids, kits):
+        row = owned[cid]
+        tier = season_tier(season, cid, row)
+        clubs.append(
+            A.BClub(
+                club_id=cid,
+                name=row.club.name,
+                family=D.family_of(row.club),
+                max_hp=A.base_hp(bool(row.club.is_legacy), tier) + coach.hp + D.token_hp(derby, cid, tier),
+                attacks=kit,
+                tier=tier,
+                legacy=bool(row.club.is_legacy),
+                kind=CORE.club_kind(row.club, tier),
+            )
+        )
+    have = D.owned_attacks(derby)
+    return A.BSide(name=user.display_name, clubs=clubs, user_id=user.id, atk_boost=coach.atk, manager_name=coach.name, attack_tokens=tuple(k for k in derby["atk_tokens"] if k in have))
+
+
+def opponent_hp(base: int, percent: int) -> int:
+    """Base HP scaled by the admin percent, halves rounded up (no surprises from banker's rounding)."""
+    return max(1, (int(base) * int(percent) * 2 + 100) // 200)
+
+
+async def make_opponent_side(team: dict, s: dict, rng) -> tuple:
+    """(side, {club id: picture}) for a league opponent: one club in three copies, flat HP (no manager, no tokens)."""
+    club = await Club.objects.select_related("family").filter(pk=team["club"]).afirst()
+    diff = team["diff"]
+    percent = max(10, int(s["opponent_hp_percent"]))
+    clubs = []
+    for tier in OPP_VERSIONS[diff]:
+        legacy = bool(club.is_legacy) if club is not None else bool(team.get("legacy"))
+        hp = opponent_hp(A.base_hp(legacy, tier), percent)
+        clubs.append(
+            A.BClub(
+                club_id=team["club"],
+                name=club.name if club is not None else team["name"],
+                family=D.family_of(club) if club is not None else "Other",
+                max_hp=hp,
+                attacks=A.season_bot_kit(diff, rng),
+                tier=tier,
+                legacy=legacy,
+                kind=CORE.club_kind(club, tier) if club is not None else tier,
+            )
+        )
+    picture = b""
+    if club is not None:
+        try:
+            picture = await asyncio.to_thread(CORE.read_image, club)
+        except Exception:
+            log.exception("Could not read a Season opponent picture")
+    side = A.BSide(name=f"{team['name']} ({D.DIFF_NAME[diff]})", clubs=clubs, user_id=None, difficulty=diff)
+    return side, {team["club"]: picture}
+
+
+async def load_context(user_id: int) -> tuple:
+    """(player, season data, derby data, owned clubs) for the commands."""
+    player, season = await load_season(user_id)
+    derby = D.get_derby(player.extra_data)
+    owned = await D.load_owned(user_id)
+    return player, season, derby, owned
+
+
+# ---------------------------------------------------------------------------
+# Pictures: the table and the match recap
+# ---------------------------------------------------------------------------
+
+BG = (32, 33, 41)
+CARD = (43, 46, 56)
+TEXT = (242, 242, 247)
+SOFT = (158, 164, 184)
+ROW_YOU = (61, 66, 87)
+
+
+def _fonts():
+    return {size: CORE.get_font(size) for size in (15, 16, 17, 18, 20, 26, 28, 52)}
+
+
+def _pill(d: ImageDraw.ImageDraw, x: int, y: int, w: int, h: int, rgb, label: str, font, text=(255, 255, 255)):
+    d.rounded_rectangle([x, y, x + w, y + h], radius=h // 2, fill=rgb)
+    d.text((x + w / 2, y + h / 2), label, font=font, fill=text, anchor="mm")
+
+
+def render_table(cur: dict, s: dict, you: str = "Your squad") -> bytes:
+    """The league table: a coloured stripe for every prize zone, your row highlighted, the club difficulty as a dot."""
+    f = _fonts()
+    order = standings(cur["table"])
+    row_h = 42
+    width = 1000
+    height = 150 + row_h * TEAMS + 130
+    img = Image.new("RGB", (width, height), BG)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([30, 24, width - 30, height - 24], radius=14, fill=CARD)
+    d.text((66, 72), f"Season table - {family_label(cur['family'])} - Matchday {cur['day']}", font=f[26], fill=TEXT, anchor="ls")
+    heads = ((66, "#"), (120, "Club"), (560, "P"), (620, "W"), (680, "D"), (740, "L"), (810, "Pts"))
+    for x, label in heads:
+        d.text((x, 118), label, font=f[15], fill=SOFT, anchor="ls")
+    y0 = 134
+    for i, team in enumerate(order):
+        pos = i + 1
+        y = y0 + i * row_h
+        you_row = team == 0
+        if you_row:
+            d.rounded_rectangle([52, y, width - 52, y + row_h - 4], radius=8, fill=ROW_YOU)
+        zone = zone_of(pos)
+        if zone:
+            d.rounded_rectangle([56, y + 4, 63, y + row_h - 8], radius=3, fill=ZONE_RGB[zone])
+        colour = (250, 250, 255) if you_row else (216, 220, 232)
+        p, w, dr, lo, pts = cur["table"][team]
+        name = CORE.fit_text(d, team_name(cur, team, you), f[18], 380)
+        mid = y + (row_h - 4) / 2
+        d.text((76, mid), str(pos), font=f[17], fill=colour, anchor="lm")
+        d.text((120, mid), name, font=f[18], fill=colour, anchor="lm")
+        diff = team_diff(cur, team)
+        if diff:
+            width_name = d.textlength(name, font=f[18])
+            d.ellipse([128 + width_name, mid - 5, 138 + width_name, mid + 5], fill=DIFF_RGB[diff])
+        for x, value in ((560, p), (620, w), (680, dr), (740, lo)):
+            d.text((x, mid), str(value), font=f[17], fill=colour, anchor="lm")
+        d.text((810, mid), str(pts), font=f[18], fill=colour, anchor="lm")
+    ly = y0 + TEAMS * row_h + 30
+    prizes = season_prizes(1, s)
+    legend = (
+        ("gold", f"1st: {s['first_place_coins']:,} coins"),
+        ("green", f"Top 3: {s['top3_prismatic_packs']} prismatic pack{'s' if s['top3_prismatic_packs'] != 1 else ''}"),
+        ("blue", f"Top 6: {s['top6_chest_plus']} Attack Chest Plus"),
+        ("purple", f"Top 10: {s['top10_shiny_packs']} shiny packs"),
+        ("red", "Bottom 3: replaced next season"),
+    )
+    del prizes
+    for k, (zone, label) in enumerate(legend):
+        x = 66 + (k % 3) * 300
+        yy = ly + (k // 3) * 32
+        d.rounded_rectangle([x, yy - 12, x + 10, yy + 6], radius=3, fill=ZONE_RGB[zone])
+        d.text((x + 18, yy - 3), label, font=f[15], fill=(190, 196, 212), anchor="lm")
+    d.text((66, ly + 70), "Dots: opponent difficulty (green easy, yellow medium, orange hard, red extreme)", font=f[15], fill=SOFT, anchor="lm")
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
+
+
+def next_fixture_text(cur: dict) -> str:
+    """The next opponent as a line, e.g. 'Matchday 13: Napoli (Extreme), away'."""
+    if cur["day"] >= MATCHDAYS:
+        return "The season is over"
+    day = cur["day"] + 1
+    opponent, home = fixture_of(day)
+    team = cur["teams"][opponent - 1]
+    return f"Matchday {day}: {team['name']} ({D.DIFF_NAME[team['diff']]}), {'home' if home else 'away'}"
+
+
+def render_recap(info: dict, s: dict, season: dict | None) -> bytes:
+    """The card after a match: result, points and coins, table position, form, energy and the next opponent."""
+    f = _fonts()
+    width, height = 1000, 640
+    img = Image.new("RGB", (width, height), BG)
+    d = ImageDraw.Draw(img)
+    result = info["result"]
+    colour = {"W": (64, 184, 102), "D": (217, 179, 64), "L": (204, 77, 77)}[result]
+    d.rounded_rectangle([30, 24, width - 30, height - 24], radius=14, fill=CARD)
+    d.rounded_rectangle([30, 24, 38, height - 24], radius=4, fill=colour)
+    d.text((66, 74), f"Season - Matchday {info['day']} of {MATCHDAYS}", font=f[28], fill=TEXT, anchor="ls")
+    d.text((66, 112), "FULL TIME", font=f[17], fill=SOFT, anchor="ls")
+    d.rounded_rectangle([66, 134, width - 66, 254], radius=12, fill=(30, 33, 41))
+    d.text((260, 186), CORE.fit_text(d, "Your squad", f[26], 300), font=f[26], fill=TEXT, anchor="ms")
+    d.text((740, 186), CORE.fit_text(d, info["opponent"], f[26], 340), font=f[26], fill=TEXT, anchor="ms")
+    d.text((500, 200), RESULT_WORD[result], font=f[52], fill=tuple(min(255, c + 40) for c in colour), anchor="ms")
+    mine, theirs = info["clubs_left"]
+    d.text((260, 226), f"{mine} club{'s' if mine != 1 else ''} left", font=f[18], fill=SOFT, anchor="ms")
+    d.text((740, 226), f"{theirs} club{'s' if theirs != 1 else ''} left", font=f[18], fill=SOFT, anchor="ms")
+    y = 290
+
+    def row(label: str, value: str, sub: str | None = None, sub_rgb=SOFT):
+        nonlocal y
+        d.text((66, y), label, font=f[18], fill=SOFT, anchor="ls")
+        d.text((260, y), value, font=f[20], fill=TEXT, anchor="ls")
+        if sub:
+            d.text((260, y + 26), sub, font=f[16], fill=sub_rgb, anchor="ls")
+            y += 70
+        else:
+            y += 48
+
+    coins = f"{info['coins']} {settings.currency_name}" if settings.currency_name else "no coins"
+    row("Reward", f"+{RESULT_POINTS[result]} point{'s' if RESULT_POINTS[result] != 1 else ''}   |   +{coins}" if info["coins"] else f"+{RESULT_POINTS[result]} point{'s' if RESULT_POINTS[result] != 1 else ''}   |   no coins")
+    before, after = info["before"], info["after"]
+    d.text((66, y), "Table", font=f[18], fill=SOFT, anchor="ls")
+    arrow = f"{ordinal(before)}  ->  {ordinal(after)}"
+    d.text((260, y), arrow, font=f[20], fill=TEXT, anchor="ls")
+    width_arrow = d.textlength(arrow, font=f[20])
+    if after < before:
+        _pill(d, int(260 + width_arrow + 22), y - 22, 96, 30, (51, 158, 92), f"up {before - after}", f[15])
+    elif after > before:
+        _pill(d, int(260 + width_arrow + 22), y - 22, 110, 30, (200, 80, 80), f"down {after - before}", f[15])
+    else:
+        _pill(d, int(260 + width_arrow + 22), y - 22, 120, 30, (110, 115, 135), "no change", f[15])
+    row_data = info["row"]
+    d.text((int(260 + width_arrow + 170), y), f"{row_data[4]} pts   |   W{row_data[1]} D{row_data[2]} L{row_data[3]}", font=f[18], fill=(204, 209, 224), anchor="ls")
+    y += 26
+    zone = zone_of(after)
+    zone_note = {
+        "gold": "You are top of the league!",
+        "green": f"You are in the Top 3 zone ({s['top3_prismatic_packs']} prismatic pack + the Top 6 and Top 10 prizes)",
+        "blue": f"You are in the Top 6 zone ({s['top6_chest_plus']} Attack Chest Plus + the Top 10 prize)",
+        "purple": f"You are in the Top 10 zone ({s['top10_shiny_packs']} shiny packs)",
+        "red": "You are in the relegation zone (bottom 3)",
+        None: "Outside the prize zones. The Top 10 starts one place up.",
+    }[zone]
+    d.text((260, y), zone_note, font=f[16], fill=ZONE_RGB[zone] if zone else SOFT, anchor="ls")
+    y += 48
+    d.text((66, y), "Form", font=f[18], fill=SOFT, anchor="ls")
+    for i, r in enumerate(info["form"]):
+        rgb = {"W": (64, 184, 102), "D": (217, 179, 64), "L": (204, 77, 77)}[r]
+        _pill(d, 260 + i * 44, y - 22, 34, 30, rgb, r, f[15])
+    y += 48
+    row("Energy", str(info["energy"]).replace(ENERGY_EMOJI, "").strip())
+    row("Next match", info["next"])
+    d.text((66, height - 50), f"/{GROUP} matchday to play again   |   /{GROUP} table to see the league", font=f[15], fill=(140, 148, 166), anchor="ls")
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
+
+
+def ordinal(n: int) -> str:
+    if 10 <= n % 100 <= 20:
+        return f"{n}th"
+    return f"{n}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th') }"
+
+
+# ---------------------------------------------------------------------------
+# Saving a result and finishing a season
+# ---------------------------------------------------------------------------
+
+
+def apply_result(season: dict, sid: str, day: int, result: str, coins: int, s: dict, pool: list, rng) -> dict | None:
+    """Put a finished match into the season (and finish the season after matchday 38). Runs inside season_edit.
+    None when this season isn't the one the match was for (it was abandoned), or the match was already saved."""
+    cur = season["current"]
+    if cur is None or cur["id"] != sid or cur["day"] != day - 1:
+        return None
+    before = position_of(cur["table"])
+    play_matchday(cur, result, coins, rng)
+    stats = season["stats"]
+    stats["played"] += 1
+    stats[{"W": "wins", "D": "draws", "L": "losses"}[result]] += 1
+    after = position_of(cur["table"])
+    summary = {
+        "day": day,
+        "before": before,
+        "after": after,
+        "row": list(cur["table"][0]),
+        "form": form_of(cur),
+        "next": next_fixture_text(cur),
+        "family": cur["family"],
+        "final": None,
+    }
+    if cur["day"] >= MATCHDAYS:
+        row = cur["table"][0]
+        new_teams, swaps = relegate(cur["teams"], cur["table"], pool, rng, exclude=squad_ids(season))
+        season["last"][cur["family"]] = new_teams
+        entry = {"family": cur["family"], "pos": after, "pts": row[4], "w": row[1], "d": row[2], "l": row[3], "date": timezone.now().date().isoformat(), "swaps": swaps}
+        season["history"] = (season["history"] + [entry])[-HISTORY_LIMIT:]
+        stats["seasons"] += 1
+        if after == 1:
+            stats["titles"] += 1
+        stats["best"] = after if stats["best"] is None else min(stats["best"], after)
+        season["current"] = None
+        summary["final"] = {"position": after, "points": row[4], "swaps": swaps, "family": cur["family"], "prizes": season_prizes(after, s)}
+        summary["next"] = "The season is over!"
+    return summary
+
+
+async def settle_match(user_id: int, sid: str, day: int, result: str, coins: int, s: dict, rng=None) -> dict | None:
+    """Saves a finished match. Returns the summary (see apply_result), or None if there was nothing to save it to."""
+    rng = rng or random.Random()
+    pool: list = []
+    _player, season = await load_season(user_id)
+    cur = season["current"]
+    if cur is not None and cur["id"] == sid and cur["day"] == day - 1 and day == MATCHDAYS:
+        pool = await family_clubs(cur["family"])  # the clubs that can replace the relegated ones
+
+    def change(season_data, player, extra):
+        summary = apply_result(season_data, sid, day, result, coins, s, pool, rng)
+        if summary is not None:
+            summary["energy"] = energy_text(season_data, s)
+        return summary
+
+    return await season_edit(user_id, change)
+
+
+def logo_for(family: str, logos: list):
+    for logo in logos:
+        if CORE.family_group(logo) == family:
+            return logo
+    return None
+
+
+async def pay_season_prizes(user_id: int, final: dict, s: dict, channel=None) -> list:
+    """Pay the end of season prizes. Returns the lines to show. A failure is logged and skipped so a finished season is never lost."""
+    prizes = final["prizes"]
+    lines = []
+    coins = prizes["coins"]
+    try:
+        async with CORE.user_lock(user_id):
+            player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+            if coins:
+                await player.add_money(coins)
+    except Exception:
+        log.exception("Could not pay the Season position coins")
+    if coins:
+        lines.append(f"🪙 {CORE.coins_text(coins)} for finishing {ordinal(final['position'])}")
+    for key, amount in prizes["items"].items():
+        try:
+            await CORE.give_item(user_id, key, amount)
+            lines.append(f"🎁 {item_name(key, amount)}")
+        except Exception:
+            log.exception("Could not give a Season prize item")
+    announce = []
+    extra_coins = 0
+    try:
+        logos = await CORE.load_logos()
+        logo = logo_for(final["family"], logos)
+        async with CORE.user_lock(user_id):
+            player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+            raw = (player.extra_data or {}).get(CORE.QSTATS_KEY)
+            stats = dict(raw) if isinstance(raw, dict) else {}
+            for _ in range(prizes["fragments"]):
+                have = CORE.get_fragments(player.extra_data).get(logo.id, []) if logo is not None else []
+                wanted = logo if (logo is not None and len(have) < CORE.FRAGMENT_COUNT) else None
+                found = await CORE.grant_fragment(player, stats, only_logo=wanted)
+                if found is None:
+                    extra_coins += int(s["fragment_done_coins"])
+                    lines.append(f"🧩 You have every league fragment already: {CORE.coins_text(int(s['fragment_done_coins']))} instead")
+                    continue
+                extra_coins += found["coins"]
+                announce.append(found)
+                title = CORE.logo_title(found["logo"])
+                lines.append(f"🧩 A **{title}** fragment ({len(found['have'])}/{CORE.FRAGMENT_COUNT})" + (" - logo complete!" if found["complete"] else ""))
+            data = dict(player.extra_data or {})
+            data[CORE.QSTATS_KEY] = stats
+            player.extra_data = data
+            await player.asave(update_fields=["extra_data"])
+            if extra_coins:
+                await player.add_money(extra_coins)
+    except Exception:
+        log.exception("Could not give the Season league fragment")
+    for found in announce:
+        await CORE.announce_fragment(found, user_id, None, channel)
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# The match
+# ---------------------------------------------------------------------------
+
+
+class SeasonMatch(D.Match):
+    """A Derby Clash match against a league opponent: 20 turns each, a draw if nobody is wiped out, saved into the season at the end."""
+
+    def __init__(self, battle, user, images: dict, infos: list, seconds: int, channel, info: dict, s: dict):
+        super().__init__("bot", battle, [user, None], images, infos, battle.sides[1].difficulty, 0, seconds, {}, channel)
+        self.info = info  # sid, day, user_id, opponent name
+        self.s = s
+        self.finish_started = False
+
+    def title(self) -> str:
+        return f"Season - Matchday {self.info['day']} of {MATCHDAYS} - vs {self.battle.sides[1].name}"
+
+    def snapshot(self) -> dict:
+        snap = super().snapshot()
+        snap["heading"] = "SEASON"
+        b = self.battle
+        if not b.finished:
+            left = max(0, (b.round_limit or 0) - b.rounds)
+            snap["title"] = snap["title"] + f"  ·  {(left + 1) // 2} turns each left"
+        return snap
+
+    def reward_footer(self) -> str:
+        s = self.s
+        return f"Win {s['win_coins']} · Draw {s['draw_coins']} · Loss {s['loss_coins']} {settings.currency_name or ''}".strip() + f" · {A.SEASON_ROUND_LIMIT // 2} turns each, then it's a draw"
+
+    async def advance(self):
+        """Like a normal match, but it also ends in a draw once the attack limit is reached."""
+        b = self.battle
+        while True:
+            if b.check_limit() or b.finished:
+                await self.finish()
+                return
+            if b.need_pick:
+                for i in list(b.need_pick):
+                    if b.sides[i].is_bot:
+                        self.log.extend(b.pick(i, A.bot_pick_club(b, i, b.rng)))
+                if b.need_pick:
+                    await self.render()
+                    self.start_timer()
+                    return
+                continue
+            if not self.turn_started:
+                self.log.extend(b.begin_turn())
+                self.turn_started = True
+                continue
+            side = b.sides[b.turn]
+            if side.is_bot:
+                await self.render()
+                await asyncio.sleep(D.BOT_PAUSE)
+                self.log.extend(b.act(A.bot_choose(b, b.turn, b.rng)))
+                self.turn_started = False
+                continue
+            await self.render()
+            self.start_timer()
+            return
+
+    async def finish(self):
+        if self.finish_started:
+            return
+        self.finish_started = True
+        b = self.battle
+        self.done = True
+        self.cancel_timer()
+        uid = self.info["user_id"]
+        if D.MATCHES.get(uid) is self:
+            D.MATCHES.pop(uid, None)
+        quick = b.result in ("resign", "timeout")
+        result = "D" if b.draw else ("W" if b.winner == 0 else "L")
+        s = self.s
+        coins = 0 if (quick and result == "L") else {"W": s["win_coins"], "D": s["draw_coins"], "L": s["loss_coins"]}[result]
+        summary = None
+        try:
+            summary = await settle_match(uid, self.info["sid"], self.info["day"], result, coins, s)
+        except Exception:
+            log.exception("Could not save a Season result")
+        if summary is not None and coins and settings.currency_name:
+            await D.pay_reward(uid, coins, [])
+        if summary is not None:
+            try:
+                await CORE.fire_quest(uid, {"kind": "season", "result": result, "day": self.info["day"]}, channel=self.channel)
+            except Exception:
+                log.exception("Could not tell the quests about a Season game")
+        lines = []
+        final_lines: list = []
+        if summary is not None and summary["final"] is not None:
+            try:
+                final_lines = await pay_season_prizes(uid, summary["final"], s, self.channel)
+            except Exception:
+                log.exception("Could not pay the Season prizes")
+        if summary is None:
+            lines.append("This season doesn't exist any more, so the result was not saved.")
+        headline = {"W": "🏆 You win", "D": "🤝 It's a draw", "L": f"😔 {b.sides[1].name} wins"}[result]
+        pitch = await asyncio.to_thread(D.render_pitch, self.snapshot(), self.cache)
+        embeds = [discord.Embed(title=self.title(), description="\n".join([f"**{headline}!**", "", *self.log[-2:]] + lines)[:4000], color=CORE.GOLD)]
+        embeds[0].set_image(url="attachment://pitch.png")
+        files = [discord.File(io.BytesIO(pitch), filename="pitch.png")]
+        if summary is not None:
+            info = {
+                "result": result,
+                "day": summary["day"],
+                "opponent": b.sides[1].name,
+                "clubs_left": (len(b.sides[0].alive_clubs()), len(b.sides[1].alive_clubs())),
+                "coins": coins,
+                "before": summary["before"],
+                "after": summary["after"],
+                "row": summary["row"],
+                "form": summary["form"],
+                "energy": summary["energy"],
+                "next": summary["next"],
+            }
+            recap = await asyncio.to_thread(render_recap, info, s, None)
+            files.append(discord.File(io.BytesIO(recap), filename="recap.png"))
+            card = discord.Embed(color={"W": discord.Color.green(), "D": discord.Color.gold(), "L": discord.Color.red()}[result])
+            card.set_image(url="attachment://recap.png")
+            embeds.append(card)
+            if summary["final"] is not None:
+                embeds.append(final_embed(summary["final"], final_lines))
+        try:
+            if self.message is None:
+                self.message = await self.channel.send(embeds=embeds, files=files)
+            else:
+                await self.message.edit(embeds=embeds, attachments=files, view=None)
+        except discord.HTTPException:
+            log.exception("Could not show the end of a Season match")
+
+
+def final_embed(final: dict, lines: list) -> discord.Embed:
+    position = final["position"]
+    place = {1: "🏆 CHAMPIONS! ", 2: "🥈 ", 3: "🥉 "}.get(position, "")
+    embed = discord.Embed(
+        title=f"{place}Season complete: you finished {ordinal(position)} in {family_label(final['family'])}",
+        description=f"**{final['points']} points** after {MATCHDAYS} matchdays.\n\n**Your prizes**\n" + ("\n".join(lines) if lines else "None"),
+        color=CORE.GOLD,
+    )
+    if final["swaps"]:
+        embed.add_field(
+            name="Next season in this league",
+            value="The bottom of the table goes down, new clubs come in:\n" + "\n".join(f"• {old} ➜ {new}" for old, new in final["swaps"]),
+            inline=False,
+        )
+    embed.set_footer(text=f"Start a new one with /{GROUP} start")
+    return embed
+
+
+async def start_season_match(inter: discord.Interaction, match: SeasonMatch, s: dict):
+    """The sides are ready and the energy is paid: flip the coin, post the match and play on. A crash hands the energy back."""
+    b = match.battle
+    uid = match.info["user_id"]
+    D.MATCHES[uid] = match
+    b.sides[1].active = A.bot_pick_club(b, 1, b.rng)
+    first = D.coin_flip(match, b.rng)
+    b.start(first)
+    async with match.lock:
+        try:
+            await match.advance()
+        except Exception:
+            log.exception("A Season match crashed")
+            match.done = True
+            D.MATCHES.pop(uid, None)
+            try:
+                await season_edit(uid, lambda season, player, extra: give_energy(season, s, int(s["energy_cost"])))
+            except Exception:
+                log.exception("Could not hand back the Season energy")
+            if match.message is not None:
+                try:
+                    await match.message.edit(content="Something went wrong, so this match was cancelled. Your energy was given back.", view=None)
+                except discord.HTTPException:
+                    pass
+
+
+# ---------------------------------------------------------------------------
+# /season setup: the 3 clubs and their attacks
+# ---------------------------------------------------------------------------
+
+SLOT_PAGES = (  # slots 1 to 3 show their attacks a page at a time (a menu holds 25 options): (key, name, emoji, tiers)
+    ("starter", "starter", "⚪", ("starter",)),
+    ("common", "common", "🟢", ("common",)),
+    ("rare", "rare", "🔵", ("rare",)),
+)
+
+
+def kit_text(kit: list) -> str:
+    lines = []
+    for i, key in enumerate(kit):
+        if key is None:
+            lines.append(f"**{i + 1}.** 🔒 Empty (legendary only, optional)")
+        else:
+            a = A.ATTACKS[key]
+            lines.append(f"**{i + 1}.** {a.dot} **{a.name}**: {a.info}")
+    return "\n".join(lines)
+
+
+class SeasonAttacksView(discord.ui.View):
+    """Pick a club, then its 4 attacks. Every change is saved at once. Slots 1-3: starter, common or rare. Slot 4: a legendary, or empty."""
+
+    def __init__(self, user_id: int, season: dict, derby: dict, owned: dict, coach):
+        super().__init__(timeout=600)
+        self.user_id = user_id
+        self.season = season
+        self.derby = derby
+        self.owned = owned
+        self.coach = coach
+        self.index = 0
+        self.pages: list = [None] * A.SLOTS
+        self.origin: discord.Interaction | None = None
+        self.club_buttons = []
+        for i in range(3):
+            button = discord.ui.Button(label="-", row=0)
+            button.callback = self.club_callback(i)
+            self.club_buttons.append(button)
+            self.add_item(button)
+        self.copy_button = discord.ui.Button(label="Copy attacks", emoji="📋", style=discord.ButtonStyle.secondary, row=0)
+        self.copy_button.callback = self.copy_pressed
+        self.add_item(self.copy_button)
+        self.slot_selects = []
+        for slot in range(A.SLOTS):
+            select = discord.ui.Select(placeholder=f"Slot {slot + 1}", options=[discord.SelectOption(label="-", value="-")], row=slot + 1)
+            select.callback = self.slot_callback(slot)
+            self.slot_selects.append(select)
+            self.add_item(select)
+        self.sync()
+
+    @property
+    def club_id(self) -> int:
+        return self.season["squad"][self.index]
+
+    def kits(self) -> list:
+        return season_kits(self.season, self.derby, squad_ids(self.season))
+
+    def slots(self) -> list:
+        return self.kits()[squad_ids(self.season).index(self.club_id)]
+
+    def sync(self):
+        have = D.owned_attacks(self.derby)
+        slots = self.slots()
+        for i, button in enumerate(self.club_buttons):
+            cid = self.season["squad"][i]
+            button.label = (self.owned[cid].club.name if cid in self.owned else "Empty")[:78]
+            button.style = discord.ButtonStyle.primary if i == self.index else discord.ButtonStyle.secondary
+        ordered = [a for a in A.ATTACK_LIST if a.key in have]
+        for slot, select in enumerate(self.slot_selects):
+            if slot == A.ULTIMATE_SLOT:
+                options = [
+                    discord.SelectOption(label=a.name, value=a.key, emoji=a.dot, description=a.info[:100], default=slots[slot] == a.key)
+                    for a in ordered
+                    if a.tier == "legendary"
+                ]
+                options.append(discord.SelectOption(label="Empty (no legendary)", value="none", emoji="🔒", description="Only 1 legendary in the whole squad", default=slots[slot] is None))
+                select.options = options[:25]
+                select.placeholder = f"Slot {slot + 1} (a legendary, or empty)"
+                continue
+            pages = [p for p in SLOT_PAGES if any(a.tier in p[3] for a in ordered)]
+            current = A.ATTACKS[slots[slot]].tier if slots[slot] else "starter"
+            auto = next((p[0] for p in SLOT_PAGES if current in p[3]), pages[0][0])
+            shown = self.pages[slot] if self.pages[slot] in [p[0] for p in pages] else auto
+            page = next(p for p in SLOT_PAGES if p[0] == shown)
+            options = [
+                discord.SelectOption(label=a.name, value=a.key, emoji=a.dot, description=a.info[:100], default=slots[slot] == a.key)
+                for a in ordered
+                if a.tier in page[3]
+            ]
+            for other in pages:
+                if other[0] != shown:
+                    count = sum(1 for a in ordered if a.tier in other[3])
+                    options.append(discord.SelectOption(label=f"Show {other[1]} attacks", value=f"page:{other[0]}", emoji=other[2], description=f"You own {count}"))
+            select.options = options[:25]
+            select.placeholder = f"Slot {slot + 1} - {page[1]} attacks"
+
+    def make_embed(self) -> discord.Embed:
+        row = self.owned[self.club_id]
+        tier = season_tier(self.season, self.club_id, row)
+        hp = A.base_hp(bool(row.club.is_legacy), tier) + self.coach.hp + D.token_hp(self.derby, self.club_id, tier)
+        header = f"{D.TIER_TEXT[tier]} version · **{hp} HP** (with your manager and tokens)\n\n"
+        embed = discord.Embed(title=f"Season attacks: {row.club.name}", description=header + kit_text(self.slots()), color=CORE.GOLD)
+        embed.set_footer(text="Slots 1-3: starter, common or rare. Slot 4: one legendary for the whole squad, or empty. No ultimates. At least 1 starter or common per club. Saved automatically.")
+        return embed
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(f"This isn't your menu. Run /{GROUP} setup yourself!", ephemeral=True)
+            return False
+        if self.user_id in D.MATCHES:
+            await interaction.response.send_message("You can't change attacks during a match.", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        for child in self.children:
+            child.disabled = True
+        if self.origin is not None:
+            try:
+                await self.origin.edit_original_response(view=self)
+            except discord.HTTPException:
+                pass
+
+    def club_callback(self, i: int):
+        async def callback(interaction: discord.Interaction):
+            self.index = i
+            self.pages = [None] * A.SLOTS
+            self.sync()
+            await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+        return callback
+
+    def slot_callback(self, slot: int):
+        async def callback(interaction: discord.Interaction):
+            value = self.slot_selects[slot].values[0]
+            if value.startswith("page:"):
+                self.pages[slot] = value[5:]
+                self.sync()
+                await interaction.response.edit_message(embed=self.make_embed(), view=self)
+                return
+            self.pages[slot] = None
+            new = list(self.slots())
+            chosen = None if value == "none" else value
+            if chosen is not None and chosen in new and new.index(chosen) != slot:
+                other = new.index(chosen)
+                new[other], new[slot] = new[slot], chosen
+            else:
+                new[slot] = chosen
+            problem = A.validate_season_loadout(new, D.owned_attacks(self.derby))
+            if not problem and new[A.ULTIMATE_SLOT] is not None:
+                for cid, kit in zip(squad_ids(self.season), self.kits()):
+                    if cid != self.club_id and kit[A.ULTIMATE_SLOT] is not None:
+                        name = self.owned[cid].club.name if cid in self.owned else "another club"
+                        problem = f"Your whole Season squad can only have 1 legendary, and {name} already has one. Take it off {name} first."
+                        break
+            if problem:
+                self.sync()
+                await interaction.response.edit_message(embed=self.make_embed(), view=self)
+                await interaction.followup.send(problem, ephemeral=True)
+                return
+            cid = self.club_id
+
+            def save(season, player, extra):
+                season["loadouts"][str(cid)] = new
+
+            await season_edit(self.user_id, save)
+            self.season["loadouts"][str(cid)] = new
+            self.sync()
+            await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+        return callback
+
+    async def copy_pressed(self, interaction: discord.Interaction):
+        """Copy the attacks of this club to the other two (a legendary stays only on this club: a squad can hold 1)."""
+        slots = self.slots()
+        source = self.club_id
+        copied = list(slots)
+        copied[A.ULTIMATE_SLOT] = None
+
+        def save(season, player, extra):
+            for cid in squad_ids(season):
+                season["loadouts"][str(cid)] = list(slots) if cid == source else list(copied)
+
+        await season_edit(self.user_id, save)
+        for cid in squad_ids(self.season):
+            self.season["loadouts"][str(cid)] = list(slots) if cid == source else list(copied)
+        self.sync()
+        note = " A squad can only hold 1 legendary, so it stays on this club and the others have an empty slot 4." if slots[A.ULTIMATE_SLOT] else ""
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+        await interaction.followup.send("📋 Copied these attacks to all 3 clubs." + note, ephemeral=True)
+
+
+async def season_club_choices(interaction: discord.Interaction, current: str):
+    """Your clubs for the Season squad: all from one family (the one you already picked, or the league you are in)."""
+    player = await Player.objects.filter(discord_id=interaction.user.id).afirst()
+    if player is None:
+        return []
+    season = get_season(player.extra_data)
+    taken = [getattr(interaction.namespace, field, None) for field in ("club1", "club2", "club3")]
+    rows = ClubOwnership.objects.filter(player=player, club__enabled=True, club__is_secret=False).select_related("club", "club__family")
+    everything = {row.club_id: row async for row in rows}
+    picked = [cid for cid in (D.resolve_club(everything, value) for value in taken if value) if cid is not None]
+    families = {D.family_of(everything[cid].club) for cid in picked}
+    if not families and season["current"] is not None:
+        families = {season["current"]["family"]}
+    words = [w for w in (CORE.normalise(part) for part in (current or "").split()) if w]
+    entries = []
+    for row in everything.values():
+        if row.club_id in picked or (families and D.family_of(row.club) not in families):
+            continue
+        tiers = D.owned_tiers(row)
+        for tier in tiers:
+            entries.append((row, tier, len(tiers) > 1))
+    matching = [entry for entry in entries if all(D.word_matches(word, *entry[:2]) for word in words)]
+    matching.sort(key=lambda e: (-D.TIER_ORDER.index(e[1]), not e[0].club.is_legacy, e[0].club.name.lower()))
+    out = []
+    for row, tier, multi in matching[:25]:
+        legacy = " (legacy)" if row.club.is_legacy else ""
+        if multi:
+            best = CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count)
+            label = f"{row.club.name} - {D.TIER_TEXT[tier]}" + (" (best)" if tier == best else "") + legacy
+            out.append(app_commands.Choice(name=label[:100], value=f"{row.club_id}:{tier}"))
+        else:
+            label = row.club.name if tier == "normal" else f"{row.club.name} - {D.TIER_TEXT[tier]}"
+            out.append(app_commands.Choice(name=(label + legacy)[:100], value=str(row.club_id)))
+    return out
+
+
+class ConfirmView(discord.ui.View):
+    def __init__(self, user_id: int, on_yes, text: str):
+        super().__init__(timeout=60)
+        self.user_id = user_id
+        self.on_yes = on_yes
+        self.text = text
+        self.done = False
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your menu.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Yes", style=discord.ButtonStyle.danger)
+    async def yes(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.done:
+            return
+        self.done = True
+        self.stop()
+        await self.on_yes(interaction)
+
+    @discord.ui.button(label="No", style=discord.ButtonStyle.secondary)
+    async def no(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.done = True
+        self.stop()
+        await interaction.response.edit_message(content="Nothing changed.", embed=None, view=None)
+
+
+# ---------------------------------------------------------------------------
+# The commands
+# ---------------------------------------------------------------------------
+
+DIFF_CHOICES = [app_commands.Choice(name=f"{D.DIFF_EMOJI[d]} {D.DIFF_NAME[d]}", value=d) for d in DIFFICULTIES]
+DIFF_STYLE = {
+    "easy": "3 common attacks, normal clubs",
+    "medium": "2 common and 1 rare attack, shiny clubs",
+    "hard": "2 common, 1 rare and 1 legendary attack, a prismatic, a shiny and a normal club",
+    "extreme": "1 common, 2 rare and 1 legendary attack, a prismatic, a cosmic and a shiny club",
+}
+
+
+async def off_message(interaction: discord.Interaction, s: dict) -> bool:
+    if not s["enabled"]:
+        await interaction.response.send_message("Season is switched off right now.", ephemeral=True)
+        return True
+    return False
+
+
+def league_lines(teams: list) -> list:
+    lines = []
+    for diff in DIFFICULTIES:
+        names = sorted(t["name"] + (" (legacy)" if t.get("legacy") else "") for t in teams if t["diff"] == diff)
+        have = len(names)
+        lines.append(f"{D.DIFF_EMOJI[diff]} **{D.DIFF_NAME[diff]}** ({have}/{MIX_COUNTS[diff]}): " + (", ".join(names) if names else "-"))
+    return lines
+
+
+class SeasonGroup(commands.GroupCog, name=GROUP):
+    """Season: a football league with 19 opponents."""
+
+    def __init__(self, bot):
+        self.bot = bot
+
+    # ---- setup ---------------------------------------------------------------
+    @app_commands.command(name="setup", description="Pick your 3 Season clubs (one family) and their attacks")
+    @app_commands.describe(club1="Your first club", club2="Your second club", club3="Your third club")
+    async def setup_squad(self, interaction: discord.Interaction, club1: str | None = None, club2: str | None = None, club3: str | None = None):
+        if await D.busy(interaction):
+            return
+        await interaction.response.defer(ephemeral=True)
+        uid = interaction.user.id
+        await D.ensure_started(uid)
+        player, season, derby, owned = await load_context(uid)
+        given = [c for c in (club1, club2, club3) if c]
+        if given:
+            if len(given) != 3:
+                await interaction.followup.send("Pick all 3 clubs, or none to only change your attacks.", ephemeral=True)
+                return
+            picks = [D.resolve_pick(owned, value) for value in given]
+            ids = [cid for cid, _ in picks]
+            if any(i is None for i in ids):
+                await interaction.followup.send("Pick your clubs from the list that appears as you type. You can only use clubs you own (not secret ones).", ephemeral=True)
+                return
+            if len(set(ids)) != 3:
+                await interaction.followup.send("Pick 3 different clubs.", ephemeral=True)
+                return
+            families = {D.family_of(owned[i].club) for i in ids}
+            if len(families) != 1:
+                await interaction.followup.send("All 3 Season clubs must be from the same family. That family is also the league you play in.", ephemeral=True)
+                return
+            family = next(iter(families))
+            cur = season["current"]
+            if cur is not None and cur["family"] != family:
+                await interaction.followup.send(f"You are playing a {family_label(cur['family'])} season right now, so your clubs must be from that family. Use /{GROUP} abandon first to change family.", ephemeral=True)
+                return
+
+            def save(data, p, extra):
+                data["squad"] = list(ids)
+                for cid, tier in picks:
+                    row = owned[cid]
+                    if tier is None or tier == CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count):
+                        data["versions"].pop(str(cid), None)
+                    else:
+                        data["versions"][str(cid)] = tier
+                if data["draft"]["family"] not in (None, family):
+                    data["draft"] = {"family": None, "teams": []}  # a league of another family can't be used
+
+            await season_edit(uid, save)
+            player, season, derby, owned = await load_context(uid)
+        problem = squad_problem(season, owned)
+        if problem:
+            await interaction.followup.send(f"{problem}\nUse the 3 boxes of this command to pick your clubs.", ephemeral=True)
+            return
+        coach = D.equipped_coach(derby, await D.load_coaches())
+        view = SeasonAttacksView(uid, season, derby, owned, coach)
+        view.origin = interaction
+        family = squad_family(season, owned)
+        embed = view.make_embed()
+        embed.set_author(name=f"Your {family_label(family)} squad. Your league will be {family_label(family)}.")
+        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
+
+    @setup_squad.autocomplete("club1")
+    async def setup_ac1(self, interaction: discord.Interaction, current: str):
+        return await season_club_choices(interaction, current)
+
+    @setup_squad.autocomplete("club2")
+    async def setup_ac2(self, interaction: discord.Interaction, current: str):
+        return await season_club_choices(interaction, current)
+
+    @setup_squad.autocomplete("club3")
+    async def setup_ac3(self, interaction: discord.Interaction, current: str):
+        return await season_club_choices(interaction, current)
+
+    # ---- the league builder ----------------------------------------------------
+    league = app_commands.Group(name="league", description="Build your own league before a season starts")
+
+    async def league_check(self, interaction: discord.Interaction):
+        """(season data, owned) when you may change the league draft, else None (already answered)."""
+        if await D.busy(interaction):
+            return None
+        await interaction.response.defer(ephemeral=True)
+        _player, season, _derby, owned = await load_context(interaction.user.id)
+        if season["current"] is not None:
+            await interaction.followup.send(f"You already have a season going. A league can only be built before it starts (/{GROUP} abandon to start again).", ephemeral=True)
+            return None
+        problem = squad_problem(season, owned)
+        if problem:
+            await interaction.followup.send(problem, ephemeral=True)
+            return None
+        return season, owned
+
+    @league.command(name="add", description="Add an opponent club and its difficulty to your league")
+    @app_commands.describe(club="A club of your league's family", difficulty="How tough this opponent is")
+    @app_commands.choices(difficulty=DIFF_CHOICES)
+    async def league_add(self, interaction: discord.Interaction, club: str, difficulty: app_commands.Choice[str]):
+        checked = await self.league_check(interaction)
+        if checked is None:
+            return
+        season, owned = checked
+        family = squad_family(season, owned)
+        pool = await family_clubs(family)
+        by_id = {c.id: c for c in pool}
+        try:
+            picked = by_id.get(int(club))
+        except ValueError:
+            picked = next((c for c in pool if CORE.normalise(c.name) == CORE.normalise(club)), None)
+        if picked is None:
+            await interaction.followup.send(f"Pick a {family_label(family)} club from the list that appears as you type.", ephemeral=True)
+            return
+        if picked.id in squad_ids(season):
+            await interaction.followup.send("That club is in your own squad, pick another one.", ephemeral=True)
+            return
+        diff = difficulty.value
+
+        def change(data, p, extra):
+            draft = data["draft"]
+            if draft["family"] != family:
+                draft["family"], draft["teams"] = family, []
+            if any(t["club"] == picked.id for t in draft["teams"]):
+                return "That club is already in your league. Remove it first to change its difficulty."
+            if len(draft["teams"]) >= OPPONENTS:
+                return f"Your league is full ({OPPONENTS} opponents)."
+            counts = mix_counts(draft["teams"])
+            if counts[diff] >= MIX_COUNTS[diff]:
+                return f"A league has only {MIX_COUNTS[diff]} {diff} opponents, and you already have them. The mix is always {mix_text()}."
+            draft["teams"].append(team_entry(picked, diff))
+            return None
+
+        error = await season_edit(interaction.user.id, change)
+        if error:
+            await interaction.followup.send(error, ephemeral=True)
+            return
+        await self.show_draft(interaction, added=f"Added **{picked.name}** as {D.DIFF_NAME[diff]}.")
+
+    @league_add.autocomplete("club")
+    async def league_add_ac(self, interaction: discord.Interaction, current: str):
+        _player, season, _derby, owned = await load_context(interaction.user.id)
+        family = squad_family(season, owned)
+        if family is None:
+            return []
+        taken = {t["club"] for t in season["draft"]["teams"]} | set(squad_ids(season))
+        words = [w for w in (CORE.normalise(part) for part in (current or "").split()) if w]
+        out = []
+        for club in sorted(await family_clubs(family), key=lambda c: c.name.lower()):
+            if club.id in taken:
+                continue
+            if words and not all(word in CORE.normalise(club.name) for word in words):
+                continue
+            out.append(app_commands.Choice(name=(club.name + (" (legacy)" if club.is_legacy else ""))[:100], value=str(club.id)))
+            if len(out) >= 25:
+                break
+        return out
+
+    @league.command(name="remove", description="Take a club out of your league")
+    @app_commands.describe(club="The club to remove")
+    async def league_remove(self, interaction: discord.Interaction, club: str):
+        checked = await self.league_check(interaction)
+        if checked is None:
+            return
+
+        def change(data, p, extra):
+            teams = data["draft"]["teams"]
+            for i, t in enumerate(teams):
+                if str(t["club"]) == club or CORE.normalise(t["name"]) == CORE.normalise(club):
+                    return teams.pop(i)["name"]
+            return None
+
+        name = await season_edit(interaction.user.id, change)
+        if name is None:
+            await interaction.followup.send("That club isn't in your league. Pick it from the list.", ephemeral=True)
+            return
+        await self.show_draft(interaction, added=f"Removed **{name}**.")
+
+    @league_remove.autocomplete("club")
+    async def league_remove_ac(self, interaction: discord.Interaction, current: str):
+        player = await Player.objects.filter(discord_id=interaction.user.id).afirst()
+        if player is None:
+            return []
+        words = [w for w in (CORE.normalise(part) for part in (current or "").split()) if w]
+        return [
+            app_commands.Choice(name=f"{t['name']} ({D.DIFF_NAME[t['diff']]})"[:100], value=str(t["club"]))
+            for t in get_season(player.extra_data)["draft"]["teams"]
+            if all(word in CORE.normalise(t["name"]) for word in words)
+        ][:25]
+
+    @league.command(name="random", description="Fill your league with 19 random clubs of your family (no legacy clubs)")
+    async def league_random(self, interaction: discord.Interaction):
+        checked = await self.league_check(interaction)
+        if checked is None:
+            return
+        season, owned = checked
+        family = squad_family(season, owned)
+        teams = random_league(await family_clubs(family), random.Random(), exclude=squad_ids(season))
+        if teams is None:
+            await interaction.followup.send(f"There aren't enough {family_label(family)} clubs for a random league (it needs {OPPONENTS} that aren't legacy or in your squad).", ephemeral=True)
+            return
+
+        def change(data, p, extra):
+            data["draft"] = {"family": family, "teams": teams}
+
+        await season_edit(interaction.user.id, change)
+        await self.show_draft(interaction, added="A random league was made. You can still swap clubs with /season league add and remove.")
+
+    @league.command(name="view", description="See the league you are building, or the one you are playing")
+    async def league_view(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        player, season = await load_season(interaction.user.id)
+        cur = season["current"]
+        if cur is not None:
+            embed = discord.Embed(title=f"Your {family_label(cur['family'])} league", description="\n".join(league_lines(cur["teams"])), color=CORE.GOLD)
+            embed.set_footer(text=f"Matchday {cur['day']} of {MATCHDAYS}")
+            await interaction.followup.send(embed=embed, ephemeral=True)
+            return
+        await self.show_draft(interaction)
+
+    async def show_draft(self, interaction: discord.Interaction, added: str = ""):
+        _player, season = await load_season(interaction.user.id)
+        draft = season["draft"]
+        if not draft["teams"]:
+            family = None
+            owned = await D.load_owned(interaction.user.id)
+            family = squad_family(season, owned)
+            last = season["last"].get(family) if family else None
+            if last:
+                text = f"No custom league. Your next {family_label(family)} season uses the league you played last time (the bottom 3 were replaced).\n\n" + "\n".join(league_lines(last))
+            else:
+                text = f"No custom league. /{GROUP} start makes a random league.\nBuild yours with /{GROUP} league add (the mix is always {mix_text()}), or fill it with /{GROUP} league random."
+            await interaction.followup.send((added + "\n\n" if added else "") + text, ephemeral=True)
+            return
+        have = len(draft["teams"])
+        embed = discord.Embed(title=f"Your {family_label(draft['family'])} league: {have}/{OPPONENTS} opponents", description="\n".join(league_lines(draft["teams"])), color=CORE.GOLD)
+        problem = mix_problem(draft["teams"]) if have == OPPONENTS else None
+        if have < OPPONENTS:
+            embed.set_footer(text=f"Add {OPPONENTS - have} more with /{GROUP} league add. The mix must be {mix_text()}.")
+        elif problem:
+            embed.set_footer(text=problem)
+        else:
+            embed.set_footer(text=f"Ready! Start the season with /{GROUP} start.")
+        await interaction.followup.send(content=added or None, embed=embed, ephemeral=True)
+
+    # ---- start / abandon ---------------------------------------------------------
+    @app_commands.command(name="start", description="Start a new season: 20 teams, 38 matchdays")
+    async def start(self, interaction: discord.Interaction):
+        s = await load_settings()
+        if await off_message(interaction, s) or await D.busy(interaction):
+            return
+        await interaction.response.defer(ephemeral=True)
+        uid = interaction.user.id
+        _player, season, _derby, owned = await load_context(uid)
+        if season["current"] is not None:
+            cur = season["current"]
+            await interaction.followup.send(f"You are already in a {family_label(cur['family'])} season (matchday {cur['day']} of {MATCHDAYS}). Play it with /{GROUP} matchday, or /{GROUP} abandon it first.", ephemeral=True)
+            return
+        problem = squad_problem(season, owned)
+        if problem:
+            await interaction.followup.send(problem, ephemeral=True)
+            return
+        family = squad_family(season, owned)
+        rng = random.Random()
+        draft = season["draft"]
+        random_made, note = False, ""
+        if draft["teams"] and draft["family"] == family:
+            if len(draft["teams"]) < OPPONENTS:
+                await interaction.followup.send(f"Your custom league has {len(draft['teams'])}/{OPPONENTS} clubs. Finish it with /{GROUP} league add, or clear it with /{GROUP} league random.", ephemeral=True)
+                return
+            bad = mix_problem(draft["teams"])
+            if bad:
+                await interaction.followup.send(bad + f" Fix it with /{GROUP} league remove and add.", ephemeral=True)
+                return
+            teams, note = list(draft["teams"]), "Your own league."
+        elif season["last"].get(family):
+            teams = [dict(t) for t in season["last"][family]]
+            last = next((h for h in reversed(season["history"]) if h["family"] == family), None)
+            swaps = last.get("swaps") if last else None
+            note = "The same league as last time" + (": " + ", ".join(f"{old} was replaced by {new}" for old, new in swaps) + "." if swaps else ".")
+        else:
+            teams = random_league(await family_clubs(family), rng, exclude=squad_ids(season))
+            random_made = True
+            note = "A random league."
+            if teams is None:
+                await interaction.followup.send(f"There aren't enough {family_label(family)} clubs yet for a league (it needs {OPPONENTS} that aren't legacy or in your squad).", ephemeral=True)
+                return
+        cur = new_season(family, teams, rng, random_made)
+
+        def save(data, p, extra):
+            if data["current"] is not None:
+                return False
+            data["current"] = cur
+            data["draft"] = {"family": None, "teams": []}
+            return True
+
+        if not await season_edit(uid, save):
+            await interaction.followup.send("You already have a season going.", ephemeral=True)
+            return
+        value, _wait = energy_state(season, s)
+        embed = discord.Embed(
+            title=f"🏟️ A new {family_label(family)} season!",
+            description=(
+                f"{note}\n\n**20 teams, {MATCHDAYS} matchdays**: you play everybody twice. Opponents: {mix_text()}.\n"
+                f"Win 3 points, draw 1. Every match costs {s['energy_cost']} {ENERGY_EMOJI} (you have {value}/{s['energy_max']}).\n\n"
+                f"**First match:** {next_fixture_text(cur)}"
+            ),
+            color=CORE.GOLD,
+        )
+        embed.set_footer(text=f"/{GROUP} matchday plays your next game. /{GROUP} table, /{GROUP} fixtures and /{GROUP} opponent show the rest.")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    @app_commands.command(name="abandon", description="Give up your current season (no prizes)")
+    async def abandon(self, interaction: discord.Interaction):
+        if await D.busy(interaction):
+            return
+        uid = interaction.user.id
+        if uid in D.PENDING:
+            await interaction.response.send_message("You are setting up a match. Finish that first.", ephemeral=True)
+            return
+        _player, season = await load_season(uid)
+        cur = season["current"]
+        if cur is None:
+            await interaction.response.send_message("You don't have a season going.", ephemeral=True)
+            return
+
+        async def yes(inter: discord.Interaction):
+            def drop(data, p, extra):
+                gone = data["current"] is not None
+                data["current"] = None
+                return gone
+
+            await season_edit(uid, drop)
+            await inter.response.edit_message(content=f"Season abandoned. No prizes, and your {family_label(cur['family'])} league is unchanged. Start again with /{GROUP} start.", view=None)
+
+        text = f"Abandon your {family_label(cur['family'])} season (matchday {cur['day']} of {MATCHDAYS})? You get **no prizes** and the table is lost."
+        await interaction.response.send_message(text, view=ConfirmView(uid, yes, text), ephemeral=True)
+
+    # ---- playing -------------------------------------------------------------------
+    @app_commands.command(name="matchday", description="Play your next league match (costs Season energy)")
+    async def matchday(self, interaction: discord.Interaction):
+        s = await load_settings()
+        if await off_message(interaction, s) or await D.busy(interaction):
+            return
+        uid = interaction.user.id
+        if uid in D.PENDING:
+            await interaction.response.send_message("You are already setting up a match.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        await D.ensure_started(uid)
+        player, season, derby, owned = await load_context(uid)
+        cur = season["current"]
+        if cur is None:
+            await interaction.followup.send(f"You don't have a season going. Start one with /{GROUP} start.", ephemeral=True)
+            return
+        problem = squad_problem(season, owned, cur["family"])
+        if problem:
+            await interaction.followup.send(problem, ephemeral=True)
+            return
+        value, wait = energy_state(season, s)
+        if value < s["energy_cost"]:
+            await interaction.followup.send(f"Not enough energy: a match costs {s['energy_cost']} {ENERGY_EMOJI} and you have {value}/{s['energy_max']}. You get 1 back every {s['energy_minutes']} minutes (next in {wait // 60}:{wait % 60:02d}).", ephemeral=True)
+            return
+        coaches = await D.load_coaches()
+        coach = D.equipped_coach(derby, coaches)
+        rng = random.Random()
+        day = cur["day"] + 1
+        opponent, home = fixture_of(day)
+        team = cur["teams"][opponent - 1]
+        side0 = build_player_side(interaction.user, season, derby, owned, coach)
+        side1, pictures = await make_opponent_side(team, s, rng)
+        mine = await D.club_pictures(owned, squad_ids(season))
+        images = {(0, cid): data for cid, data in mine.items()}
+        images.update({(1, cid): data for cid, data in pictures.items()})
+        infos = [{"boost": coach.boost_text(), "coach_img": await asyncio.to_thread(D.coach_picture, coach, 124)}, {"boost": "", "coach_img": None}]
+        battle = A.Battle([side0, side1], rng=rng)
+        battle.round_limit = A.SEASON_ROUND_LIMIT
+        info = {"sid": cur["id"], "day": day, "user_id": uid, "opponent": team["name"]}
+        _enabled, _cooldown, seconds, _rewards = await D.load_settings()
+        match = SeasonMatch(battle, interaction.user, images, infos, seconds, interaction.channel, info, s)
+        match.fallback = interaction.followup
+        match.skin = derby["skin"]
+        D.PENDING.add(uid)
+
+        async def picked(inter: discord.Interaction, index: int):
+            side0.active = index
+            D.PENDING.discard(uid)
+            cost = int(s["energy_cost"])
+
+            def pay(data, p, extra):
+                now_cur = data["current"]
+                if now_cur is None or now_cur["id"] != cur["id"] or now_cur["day"] != cur["day"]:
+                    return "season"
+                return "ok" if spend_energy(data, s, cost) else "energy"
+
+            outcome = await season_edit(uid, pay)
+            if outcome != "ok":
+                text = "Your season changed while you were choosing, so the match was cancelled." if outcome == "season" else "You don't have enough energy any more."
+                await inter.response.edit_message(content=text, embed=None, view=None)
+                return
+            await inter.response.edit_message(content="The match starts in the channel!", embed=None, view=None)
+            await start_season_match(inter, match, s)
+
+        async def expired():
+            D.PENDING.discard(uid)
+            try:
+                await interaction.edit_original_response(content="You took too long to pick a club, so the match was cancelled. Nothing was charged.", embed=None, view=None)
+            except discord.HTTPException:
+                pass
+
+        opp_text = f"{D.DIFF_EMOJI[team['diff']]} **{team['name']}** ({D.DIFF_NAME[team['diff']]}), {'home' if home else 'away'}"
+        embed = discord.Embed(
+            title=f"Season - Matchday {day} of {MATCHDAYS}",
+            description=f"Against {opp_text}\nCosts {s['energy_cost']} {ENERGY_EMOJI} ({value}/{s['energy_max']} now)\n\nPick the club you start with. Only you can see this.\n\n" + "\n".join(D.squad_lines({"squad": season["squad"], "versions": season["versions"], "hp_boost": derby["hp_boost"]}, owned, coach)),
+            color=CORE.GOLD,
+        )
+        await interaction.followup.send(embed=embed, view=D.StarterPick(uid, side0, picked, expired), ephemeral=True)
+
+    # ---- looking -----------------------------------------------------------------
+    @app_commands.command(name="table", description="The league table")
+    async def table(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        s = await load_settings()
+        _player, season = await load_season(interaction.user.id)
+        cur = season["current"]
+        if cur is None:
+            await interaction.followup.send(f"You don't have a season going. Start one with /{GROUP} start.", ephemeral=True)
+            return
+        data = await asyncio.to_thread(render_table, cur, s, interaction.user.display_name)
+        position = position_of(cur["table"])
+        row = cur["table"][0]
+        text = f"**{interaction.user.display_name}** is {ordinal(position)} with {row[4]} points (W{row[1]} D{row[2]} L{row[3]}). Next: {next_fixture_text(cur)}."
+        await interaction.followup.send(content=text, file=discord.File(io.BytesIO(data), filename="table.png"), allowed_mentions=discord.AllowedMentions.none())
+
+    @app_commands.command(name="fixtures", description="Your last results and your next matches")
+    async def fixtures(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        _player, season = await load_season(interaction.user.id)
+        cur = season["current"]
+        if cur is None:
+            await interaction.followup.send(f"You don't have a season going. Start one with /{GROUP} start.", ephemeral=True)
+            return
+        dots = {"W": "🟢", "D": "🟡", "L": "🔴"}
+        past = []
+        for entry in cur["log"][-5:]:
+            team = cur["teams"][entry["opp"] - 1]
+            past.append(f"{dots[entry['res']]} MD{entry['day']}: {team['name']} ({'H' if entry['home'] else 'A'}) - {RESULT_WORD[entry['res']]}")
+        coming = []
+        for day in range(cur["day"] + 1, min(MATCHDAYS, cur["day"] + 5) + 1):
+            opponent, home = fixture_of(day)
+            team = cur["teams"][opponent - 1]
+            coming.append(f"{D.DIFF_EMOJI[team['diff']]} MD{day}: {team['name']} ({'H' if home else 'A'}) - {D.DIFF_NAME[team['diff']]}")
+        embed = discord.Embed(title=f"Fixtures - {family_label(cur['family'])}", color=CORE.GOLD)
+        embed.add_field(name="Last results", value="\n".join(past) or "No matches yet.", inline=False)
+        embed.add_field(name="Coming up", value="\n".join(coming) or "The season is over.", inline=False)
+        embed.set_footer(text=f"Matchday {cur['day']} of {MATCHDAYS} played. H = home, A = away.")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    @app_commands.command(name="opponent", description="Your next opponent: difficulty, versions and HP")
+    async def opponent(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        s = await load_settings()
+        _player, season = await load_season(interaction.user.id)
+        cur = season["current"]
+        if cur is None:
+            await interaction.followup.send(f"You don't have a season going. Start one with /{GROUP} start.", ephemeral=True)
+            return
+        day = cur["day"] + 1
+        opponent, home = fixture_of(day)
+        team = cur["teams"][opponent - 1]
+        diff = team["diff"]
+        percent = max(10, int(s["opponent_hp_percent"]))
+        copies = []
+        for tier in OPP_VERSIONS[diff]:
+            hp = opponent_hp(A.base_hp(bool(team.get("legacy")), tier), percent)
+            copies.append(f"{D.TIER_TEXT[tier]}: **{hp} HP**")
+        row = cur["table"][opponent]
+        embed = discord.Embed(
+            title=f"Matchday {day}: {team['name']}" + (" (legacy)" if team.get("legacy") else ""),
+            description=f"{D.DIFF_EMOJI[diff]} **{D.DIFF_NAME[diff]}** · {'home' if home else 'away'}\n{DIFF_STYLE[diff]}",
+            color=CORE.GOLD,
+        )
+        embed.add_field(name="Their three copies", value="\n".join(copies), inline=False)
+        embed.add_field(name="In the table", value=f"{ordinal(position_of(cur['table'], opponent))} · {row[4]} pts · W{row[1]} D{row[2]} L{row[3]}", inline=False)
+        embed.set_footer(text="Opponents have no manager and no tokens. Their attacks are picked at random for each match.")
+        club = await Club.objects.filter(pk=team["club"]).afirst()
+        file = None
+        if club is not None:
+            try:
+                data = await asyncio.to_thread(CORE.read_image, club)
+                file = discord.File(io.BytesIO(data), filename="opponent.png")
+                embed.set_thumbnail(url="attachment://opponent.png")
+            except Exception:
+                log.exception("Could not read the opponent picture")
+        if file is not None:
+            await interaction.followup.send(embed=embed, file=file, ephemeral=True)
+        else:
+            await interaction.followup.send(embed=embed, ephemeral=True)
+
+    @app_commands.command(name="team", description="Your Season squad, attacks, manager and energy")
+    async def team(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        s = await load_settings()
+        _player, season, derby, owned = await load_context(interaction.user.id)
+        coach = D.equipped_coach(derby, await D.load_coaches())
+        problem = squad_problem(season, owned)
+        if problem:
+            await interaction.followup.send(problem, ephemeral=True)
+            return
+        ids = squad_ids(season)
+        kits = season_kits(season, derby, ids)
+        embed = discord.Embed(title=f"Your Season squad - {family_label(squad_family(season, owned))}", color=CORE.GOLD)
+        for cid, kit in zip(ids, kits):
+            row = owned[cid]
+            tier = season_tier(season, cid, row)
+            hp = A.base_hp(bool(row.club.is_legacy), tier) + coach.hp + D.token_hp(derby, cid, tier)
+            embed.add_field(name=f"{row.club.name}{D.tier_label(tier)} · {hp} HP", value="\n".join(f"{A.ATTACKS[k].dot} {A.ATTACKS[k].name}" for k in kit if k), inline=False)
+        tokens = [A.ATTACKS[k].name for k in derby["atk_tokens"] if k in D.owned_attacks(derby)]
+        embed.add_field(name="Manager", value=f"{coach.name} ({coach.boost_text()})", inline=True)
+        embed.add_field(name="Energy", value=energy_text(season, s), inline=True)
+        embed.add_field(name="Tokens", value=("Attack tokens: " + ", ".join(tokens)) if tokens else "No attack tokens", inline=True)
+        embed.set_footer(text=f"Your manager, HP tokens, attack tokens and arena skin come from Derby Clash. Change clubs and attacks with /{GROUP} setup.")
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    @app_commands.command(name="prizes", description="What the league pays: per match and at the end of the season")
+    async def prizes(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        s = await load_settings()
+        _player, season = await load_season(interaction.user.id)
+        cur = season["current"]
+        coin = settings.currency_name or "coins"
+        embed = discord.Embed(title="Season prizes", color=CORE.GOLD)
+        embed.add_field(
+            name="Every match you play",
+            value=f"Win: **{s['win_coins']}** {coin} · Draw: **{s['draw_coins']}** · Loss: **{s['loss_coins']}** (nothing if you resign or run out of time)\nMatches between the other teams pay nothing.",
+            inline=False,
+        )
+        embed.add_field(
+            name="Everyone who finishes the 38 matchdays",
+            value=f"{position_coins(TEAMS, s):,} {coin} for 20th, **{s['place_step_coins']:,}** more for every place higher ({position_coins(2, s):,} for 2nd), **{s['first_place_coins']:,}** for 1st\n"
+            f"{s['finish_fragments']} league fragment of the league you played · {s['finish_chests']} Attack Chests\n"
+            f"(Own every fragment of that league? You get a random fragment of another one. Own them all? {s['fragment_done_coins']:,} {coin}.)",
+            inline=False,
+        )
+        embed.add_field(
+            name="Bonus prizes (they stack)",
+            value=f"🥉 Top 10: **{s['top10_shiny_packs']}** shiny packs\n🔵 Top 6: **{s['top6_chest_plus']}** Attack Chest Plus\n🟢 Top 3: **{s['top3_prismatic_packs']}** prismatic pack",
+            inline=False,
+        )
+        if cur is not None:
+            position = position_of(cur["table"])
+            prizes = season_prizes(position, s)
+            items = ", ".join(item_name(k, v) for k, v in prizes["items"].items())
+            embed.add_field(name=f"If it ended now ({ordinal(position)})", value=f"{prizes['coins']:,} {coin}, {items}, {prizes['fragments']} fragment", inline=False)
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    @app_commands.command(name="history", description="Your finished seasons")
+    async def history(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        _player, season = await load_season(interaction.user.id)
+        stats = season["stats"]
+        if not season["history"] and stats["played"] == 0:
+            await interaction.followup.send(f"You haven't played a season yet. Start one with /{GROUP} start.", ephemeral=True)
+            return
+        lines = []
+        for entry in reversed(season["history"][-10:]):
+            medal = {1: "🏆", 2: "🥈", 3: "🥉"}.get(entry["pos"], "▫️")
+            lines.append(f"{medal} {entry['date']} · {family_label(entry['family'])} · **{ordinal(entry['pos'])}** · {entry['pts']} pts (W{entry['w']} D{entry['d']} L{entry['l']})")
+        embed = discord.Embed(title="Your Season history", description="\n".join(lines) or "No finished seasons yet.", color=CORE.GOLD)
+        best = ordinal(stats["best"]) if stats["best"] else "-"
+        embed.add_field(
+            name="Totals",
+            value=f"Seasons finished: **{stats['seasons']}** · Titles: **{stats['titles']}** · Best finish: **{best}**\nMatches: **{stats['played']}** (W{stats['wins']} D{stats['draws']} L{stats['losses']})",
+            inline=False,
+        )
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+
+async def setup(bot):
+    await bot.add_cog(SeasonGroup(bot))
