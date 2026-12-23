@@ -528,6 +528,39 @@ class BankSettings(models.Model):
         verbose_name_plural = "bank settings"
 
 
+class SeasonSettings(models.Model):
+    """The settings of /season (the football league mode). There is only one row. Every number here can be changed at any time."""
+
+    enabled = models.BooleanField(default=True, help_text="Untick to switch /season off.")
+    opponent_hp_percent = models.PositiveIntegerField(
+        default=100,
+        validators=[MinValueValidator(10)],
+        help_text="The HP of every opponent club as a percent of normal (100 = no change, 110 = +10%). Opponents never get managers or tokens.",
+    )
+    energy_max = models.PositiveIntegerField(default=25, validators=[MinValueValidator(1)], help_text="The most Season energy a player can hold.")
+    energy_cost = models.PositiveIntegerField(default=5, help_text="Season energy a match costs (taken when it starts).")
+    energy_minutes = models.PositiveIntegerField(default=5, validators=[MinValueValidator(1)], help_text="Minutes it takes to get 1 energy back.")
+    win_coins = models.PositiveIntegerField(default=50, help_text="Coins for winning a match you play.")
+    draw_coins = models.PositiveIntegerField(default=25, help_text="Coins for a draw.")
+    loss_coins = models.PositiveIntegerField(default=10, help_text="Coins for a loss (none if you resign or run out of time).")
+    last_place_coins = models.PositiveIntegerField(default=500, help_text="End of season coins for finishing 20th.")
+    place_step_coins = models.PositiveIntegerField(default=500, help_text="Every place higher than 20th pays this much more (2nd place = last place coins + 18 steps).")
+    first_place_coins = models.PositiveIntegerField(default=25000, help_text="End of season coins for winning the league (instead of the step amount).")
+    finish_chests = models.PositiveIntegerField(default=3, help_text="Attack Chests everyone who finishes a season gets.")
+    finish_fragments = models.PositiveIntegerField(default=1, help_text="League fragments (of the league played) everyone who finishes gets.")
+    fragment_done_coins = models.PositiveIntegerField(default=5000, help_text="Coins instead of a fragment if the player owns every fragment of every league.")
+    top10_shiny_packs = models.PositiveIntegerField(default=5, help_text="Shiny packs for finishing in the top 10 (the prizes stack).")
+    top6_chest_plus = models.PositiveIntegerField(default=3, help_text="Attack Chest Plus for finishing in the top 6 (the prizes stack).")
+    top3_prismatic_packs = models.PositiveIntegerField(default=1, help_text="Prismatic packs for finishing in the top 3 (the prizes stack).")
+
+    class Meta:
+        verbose_name = "season settings"
+        verbose_name_plural = "season settings"
+
+    def __str__(self):
+        return "Season settings"
+
+
 class SpawnSettings(models.Model):
     """The settings of the natural club spawns (/adminclub spawnchannel). There is only one row."""
 
