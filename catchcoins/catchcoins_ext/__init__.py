@@ -396,6 +396,7 @@ FRAMES = {
     "goldengloves": "Golden gloves",
     "cloud": "Cloud Nine",
     "tidebound": "Tidebound",
+    "champion": "Champion",
     "aurora": "Aurora",
     "lava": "Lava",
     "artdeco": "Art deco",
@@ -2769,6 +2770,28 @@ def net_image(size, line=(235, 240, 250), base=(18, 52, 40), step: int = 14) -> 
     return image
 
 
+def draw_champion(canvas, box, radius: int = 28):
+    """Champion frame (finish 1st in a /season league): a gold ring wrapped in shiny gold laurel leaves that run evenly round all four sides."""
+    x0, y0, x1, y1 = box
+    gold = ImageOps.colorize(diagonal(canvas.size), black=(150, 100, 14), white=(255, 236, 150))
+    pen = ImageDraw.Draw(canvas)
+    points = _frame_edge_points(x0 - 20, y0 - 20, x1 + 20, y1 + 20, radius + 20, 15)
+    for px, py, nx, ny in points:
+        base = math.atan2(nx, -ny)  # the way round the frame (clockwise)
+        for off, fill in ((0.62, (232, 176, 40)), (-0.62, (255, 226, 120))):
+            ang = base + off
+            side = 3 if off > 0 else -3
+            cx, cy = px + math.cos(ang) * 8 + nx * side, py + math.sin(ang) * 8 + ny * side
+            draw_leaf(pen, cx, cy, ang, 12, fill, (110, 72, 8))
+            pen.line([cx - math.cos(ang) * 7, cy - math.sin(ang) * 7, cx + math.cos(ang) * 7, cy + math.sin(ang) * 7], fill=(255, 248, 200), width=1)
+    frame_ring(canvas, box, 14, 6, (255, 205, 70), radius, blur=4)
+    frame_ring(canvas, box, 14, 14, gold, radius)
+    frame_ring(canvas, box, 11, 2, (255, 250, 215), radius)
+    frame_ring(canvas, box, 6, 2, (120, 80, 10), radius)
+    frame_ring(canvas, box, 1, 2, (88, 58, 6), radius)
+    frame_ring(canvas, box, 14, 2, (88, 58, 6), radius)
+
+
 def draw_special_frame(canvas, box, style: str, radius: int = 28):
     """The unlockable frames: Quest Master, Hot streak, Pitch, Midnight, Rose gold, Hat-trick, Puzzle master, Stained glass, Golden gloves and Collector."""
     x0, y0, x1, y1 = box
@@ -2956,6 +2979,8 @@ def draw_special_frame(canvas, box, style: str, radius: int = 28):
             draw_star(pen, cx, cy, 6, (255, 226, 120))
     elif style == "tidebound":
         draw_tidebound(canvas, box, radius)
+    elif style == "champion":
+        draw_champion(canvas, box, radius)
     elif style == "goldengloves":
         gold = ImageOps.colorize(diagonal(canvas.size), black=(150, 100, 14), white=(255, 232, 140))
         frame_ring(canvas, box, 24, 30, (255, 200, 60), radius, blur=14)
@@ -3055,6 +3080,13 @@ async def frame_lock_reason(player: Player, key: str) -> str | None:
         if int(stats.get("odysseys", 0) or 0) >= FRAME_ODYSSEYS:  # earned with the old rule (finish 5 Odysseys)
             return None
         return "win a Derby Clash Odyssey with /derbyclash odyssey and keep all 3 of your clubs alive until the end"
+    if key == "champion":
+        season = extra.get("catchcoins_season")
+        season_stats = season.get("stats") if isinstance(season, dict) else None
+        titles = season_stats.get("titles") if isinstance(season_stats, dict) else 0
+        if isinstance(titles, int) and titles >= 1:
+            return None
+        return "finish 1st in a /season league"
     if key == "puzzlemaster":
         if int(stats.get("puzzle_wins", 0) or 0) >= FRAME_PUZZLE_WINS:
             return None
@@ -3995,7 +4027,7 @@ def update_stats(stats: dict, ev: dict) -> bool:
 
 TRACKED_FRAMES = (
     "shiny", "legacy", "prismatic", "cosmic", "eclipse", "supernova", "questmaster", "hotstreak", "pitch", "midnight",
-    "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass", "goldengloves", "cloud", "tidebound",
+    "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass", "goldengloves", "cloud", "tidebound", "champion",
 )  # frames that get a "frame unlocked" pop-up
 OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle", "pack_open", "spotlight", "pass_claim", "xp", "auction_won"}  # events after which you may own new clubs
 POPUP_TIER_COLOR = {"easy": GREEN, "medium": ORANGE, "hard": RED}
