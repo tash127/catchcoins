@@ -114,6 +114,24 @@ class Attack:
     goodbye: bool = False  # your active club faints, the next one comes in at full HP and on its first turn may use 2 attacks at once, ignoring cooldowns (Super Sub)
     pick_hit: int = 0  # damage to ONE club of theirs that you choose (Max Effort Sprint)
     odyssey_mult: int = 1  # the damage is multiplied by this in an Odyssey (Riptide Champion)
+    per_special: int = 0  # plus this much for every cosmic, eclipse or supernova club in the match, on both sides, fainted ones too (Gravity Wall)
+    per_alive: int = 0  # damage to the active club: this much for every living club of yours (Team Spirit)
+    seq: tuple = ()  # several hits on the active club, one damage number each (Hat-Trick)
+    ramp: tuple = ()  # damage to the active club by how often this side has used the attack in this match; the last number repeats (Giant Boost)
+    random_times: int = 1  # how many times random_hit happens (Threepeater)
+    pincer: int = 0  # this much to their club with the most HP and this much to their club with the least HP (a different club when they have two or more)
+    starburst: int = 0  # this much to a supernova club of theirs (the active one first, else the one with the most HP) ...
+    starburst_else: int = 0  # ... or this much to one random club of theirs when they have no supernova club
+    roulette: bool = False  # their living club with the most HP is knocked out (a block stops it), and 50% your active club is too (Russian Roulette)
+    sideline: bool = False  # after the damage their active club swaps with their living bench club with the least HP
+    fridge: int = 0  # for this many of their turns their rare attacks do nothing to your clubs (Lucky Fridge)
+    frost: int = 0  # their clubs can't heal in any way for this many of their turns (Frostbite)
+    weaken: int = 0  # their next attacks do this much less damage per hit...
+    weaken_turns: int = 0  # ...for this many of their attacks (Intimidate)
+    repeat_last: bool = False  # uses your previous attack(s) twice; 50 to the active club when there was none (OHHHH AGAIN AGAIN)
+    golden: bool = False  # when it knocks out their active club you attack again straight away; that extra attack can't give another (Golden Goal)
+    fresh: bool = False  # all your rare and legendary attacks are ready again (Fresh Legs)
+    heal_all: int = 0  # heal every living club of yours this much (Fan Chant)
 
     @property
     def cooldown(self) -> int:
@@ -132,7 +150,8 @@ class Attack:
         """Everything it deals when it hits all three clubs (a rough size of the attack)."""
         return (
             self.active * self.hits + self.bench_each * 2 + self.all_each * 3 + self.most_hp + self.least_hp + self.bench_most
-            + self.drain * self.drain_turns * (3 if self.drain_all else 1) + self.random_hit + self.pick_hit
+            + self.drain * self.drain_turns * (3 if self.drain_all else 1) + self.random_hit * self.random_times + self.pick_hit
+            + sum(self.seq) + self.pincer * 2 + self.starburst
         )
 
 
@@ -167,8 +186,16 @@ ATTACK_LIST = (
     _a("stamina", "Stamina Drain", "common", "10 to the active club every turn for 4 turns", drain=10, drain_turns=4),
     _a("highblock", "High Block", "common", "15 to the active club, you take 20 less from their next attack", active=15, guard="low", guard_amount=20),
     _a("woodwork", "Woodwork", "common", "10 to the active club, their next attack does nothing if it's a starter or common", active=10, negate=True),
+    _a("friendly", "Friendly Fire", "common", "50 to the active club, your active club loses 50 HP too", active=50, recoil=50),
+    _a("gravity", "Gravity Wall", "common", "10 to the active club, +10 for every cosmic, eclipse or supernova club in the match", active=10, per_special=10),
+    _a("teamspirit", "Team Spirit", "common", "10 to the active club for every living club of yours", per_alive=10),
+    _a("intimidate", "Intimidate", "common", "10 to the active club, their next 2 attacks do 10 less damage", active=10, weaken=10, weaken_turns=2),
+    _a("warmup", "Warm Up", "common", "5 to the active club, all your cooldowns go down by 1 more", active=5, cd_minus=1),
+    _a("switchblade", "Switchblade", "common", "20 to the bench club with the most HP", bench_most=20),
+    _a("fanchant", "Fan Chant", "common", "Heal all your clubs 10 HP", heal_all=10),
+    _a("giantboost", "Giant Boost", "common", "10 to the active club, then 20, 30, 40, 50, 60 on each later use, 60 after that", ramp=(10, 20, 30, 40, 50, 60)),
     # rare: cooldown 2
-    _a("spirit", "Spirit Roar", "rare", "10 to the active club, all your clubs take 50 less on their next turn", active=10, guard="roar", guard_amount=50),
+    _a("spirit", "Spirit Roar", "rare", "10 to each bench club, all your clubs take 50 less on their next turn", bench_each=10, guard="roar", guard_amount=50),
     _a("slide", "Slide Tackle", "rare", "5 to every club, then 5 more to every club on each of their next 2 turns", all_each=5, drain=5, drain_turns=2, drain_all=True, stack=True),
     _a("glancing", "Glancing Header", "rare", "40 to the active club, 10 to the bench club with the most HP", active=40, bench_most=10),
     _a("marking", "Man Marking", "rare", "20 to the active club, 15 to each bench club", active=20, bench_each=15),
@@ -187,6 +214,12 @@ ATTACK_LIST = (
     _a("dummy", "Dummy Run", "rare", "0 damage, their next attack has a 50% chance to miss your active club (bench clubs still get hit)", guard="dummy", guard_amount=50),
     _a("underdog", "Underdog", "rare", "25 to the active club, +50 if it has more HP than your active club", active=25, bonus=50, bonus_if="stronger"),
     _a("brexit", "Brexit Tackle", "rare", "30 to the active club, a bench club with 50 HP or less is knocked out", active=30, snipe=50),
+    _a("sideline", "Sideline", "rare", "25 to the active club, then it swaps with their bench club with the least HP", active=25, sideline=True),
+    _a("fridge", "Lucky Fridge", "rare", "0 damage, their rare attacks do nothing to your clubs for 2 turns", fridge=2),
+    _a("frostbite", "Frostbite", "rare", "5 to every club, their clubs can't heal in any way for 3 turns", all_each=5, frost=3),
+    _a("freshlegs", "Fresh Legs", "rare", "0 damage, all your rare and legendary attacks are ready again", fresh=True),
+    _a("threepeater", "Threepeater", "rare", "3 hits of 15 on random clubs of theirs", random_hit=15, random_times=3),
+    _a("pincer", "Pincer Press", "rare", "30 to the club with the most HP and 30 to the club with the least HP", pincer=30),
     # legendary: cooldown 3
     _a("fort", "Aerial Fort", "legendary", "Their next attack does 0 damage to all your clubs, 30 to the active club", active=30, guard="fort"),
     _a("dribble", "Momentum Dribbling", "legendary", "25 to the active club, then 10 to that club on each of their next 5 turns", active=25, drain=10, drain_turns=5),
@@ -201,6 +234,10 @@ ATTACK_LIST = (
     _a("xfactor", "X Factor", "legendary", "90 to a random club of theirs", random_hit=90),
     _a("irish", "Super Sub", "legendary", "Your club faints, the next comes in at full HP and uses any 2 attacks at once, no cooldowns (1 turn)", goodbye=True),
     _a("amigo", "Amigo", "legendary", "60 to the active club, 120 if another living club of yours is from the same family", active=60, bonus=60, bonus_if="friend"),
+    _a("derbydex", "Derby Dexterity", "legendary", "75 to the active club, 125 if it didn't start the match as their active club", active=75, bonus=50, bonus_if="sub"),
+    _a("hattrick", "Hat-Trick", "legendary", "3 hits on the active club: 20, 30 and 40", seq=(20, 30, 40)),
+    _a("goldengoal", "Golden Goal", "legendary", "60 to the active club, if it is knocked out you attack again straight away", active=60, golden=True),
+    _a("again", "OHHHH AGAIN AGAIN", "legendary", "Uses your previous attack twice (50 to the active club if you have none)", repeat_last=True),
     # ultimate: cooldown 5, slot 4
     _a("hypnosis", "Hypnosis", "ultimate", "Their next attack hits them instead, and any heal or block it gives goes to you", hypno=True),
     _a("glove", "Dexter Glove", "ultimate", "Steal 50 HP from the active club and add it to yours, up to 50 above max", active=50, steal=50),
@@ -212,8 +249,16 @@ ATTACK_LIST = (
     _a("glow", "Ayxanov Glow", "ultimate", "Heal all your clubs 30 HP, a club already at full HP gets +30 max HP (once)", glow=30),
     _a("blackhole", "Black Hole", "ultimate", "Knocks out a cosmic, eclipse or supernova club but yours faints too. A block stops it. 100 to others", active=100, by_tier=(("cosmic", 100), ("eclipse", 200), ("supernova", 400)), blackhole=True),
     _a("riptide", "Riptide Champion", "ultimate", "100 to the active club and 10 to each bench club (200 and 20 in an Odyssey)", active=100, bench_each=10, odyssey_mult=2),
+    _a("starburst", "Starburst", "ultimate", "500 to a supernova club of theirs (even on the bench), else 200 to a random club", starburst=500, starburst_else=200),
+    _a("roulette", "Russian Roulette", "ultimate", "Knocks out their club with the most HP (a block stops it), 50% chance yours faints too", roulette=True),
 )
 ATTACKS = {a.key: a for a in ATTACK_LIST}
+# not in any list: what OHHHH AGAIN AGAIN does when you haven't attacked yet
+FALLBACK = Attack(key="again50", name="OHHHH AGAIN AGAIN", tier="starter", info="50 to the active club", active=50)
+
+
+def _atk(key: str) -> Attack:
+    return ATTACKS[key] if key in ATTACKS else FALLBACK
 STARTERS = tuple(a.key for a in ATTACK_LIST if a.tier == "starter")
 RENAMED = {"strike2": "through"}  # an attack that was replaced: players who had the old one get the new one
 DEFAULT_LOADOUT = ["basic", "quick", "lowblock", None]
@@ -393,6 +438,14 @@ class BSide:
     repeat_next: bool = False  # this side's next attack is used twice
     freeze_pending: bool = False  # the other side misses its next turn
     charm_used: list = field(default_factory=list)
+    starter: int | None = None  # the club this side started the match with (Derby Dexterity)
+    last_used: list = field(default_factory=list)  # the attack keys of this side's last attack turn (OHHHH AGAIN AGAIN)
+    ramp_used: int = 0  # how often this side has used a ramping attack in this match (Giant Boost)
+    weak: int = 0  # damage taken off every hit this side makes for its next weak_turns attacks (Intimidate)
+    weak_turns: int = 0
+    frost_turns: int = 0  # this side's clubs can't heal for this many of its turns (Frostbite)
+    fridge_turns: int = 0  # the other side's rare attacks do nothing to this side's clubs for this many of its turns (Lucky Fridge)
+    bonus_turn: bool = False  # this side's current attack is the extra one a Golden Goal gave
 
     @property
     def is_bot(self) -> bool:
@@ -464,6 +517,8 @@ class Battle:
         """Everyone starts on cooldown: a rare is usable from your 2nd turn, a legendary from your 3rd."""
         self.turn = first
         for s in self.sides:
+            if s.active is not None:
+                s.starter = s.active
             for c in s.clubs:
                 c.cd = {k: self.cd_of(k) - 1 + s.cd_plus for k in c.attacks if k and ATTACKS[k].cooldown > 0}
 
@@ -493,7 +548,7 @@ class Battle:
             if i == ambi_slot or k is None or (club.cd.get(k, 0) > 0 and not club.free_first):
                 continue
             a = ATTACKS[k]
-            if a.double or a.goodbye or a.pick_hit or a.tier == "ultimate" or self._single_block(side, a):
+            if a.double or a.goodbye or a.pick_hit or a.repeat_last or a.tier == "ultimate" or self._single_block(side, a):
                 continue
             out.append(i)
         return out
@@ -509,14 +564,14 @@ class Battle:
         if not club.free_first or slot >= len(club.attacks) or club.attacks[slot] is None:
             return []
         first = ATTACKS[club.attacks[slot]]
-        if first.double or first.goodbye or first.pick_hit:
+        if first.double or first.goodbye or first.pick_hit or first.repeat_last:
             return []
         out = []
         for i, k in enumerate(club.attacks):
             if i == slot or k is None:
                 continue
             a = ATTACKS[k]
-            if a.double or a.goodbye or a.pick_hit or self._single_block(side, a):
+            if a.double or a.goodbye or a.pick_hit or a.repeat_last or self._single_block(side, a):
                 continue
             out.append(i)
         return out
@@ -655,6 +710,8 @@ class Battle:
                     boost: bool = True, double: bool = False, reflected: bool = False) -> tuple:
         """The damage one hit does to one club. Returns (damage, family multiplier, note)."""
         dmg = max(0, base + ((me.atk_boost + me.hit_mod + (me.home_dmg if base > 0 else 0)) if boost else 0))
+        if dmg > 0 and me.weak_turns > 0:  # Intimidate
+            dmg = max(0, dmg - me.weak)
         if dmg > 0 and self.common_mod and atk.tier in ("starter", "common"):  # rain
             dmg = max(0, dmg - self.common_mod)
         if dmg > 0 and self.multi_mod and (atk.bench_each or atk.all_each):  # wind
@@ -727,10 +784,22 @@ class Battle:
                 raise ValueError("Those two attacks can't be used together.")
             used = [key, club.attacks[combo[1]]]
             pair = True
+        was_bonus, me.bonus_turn = me.bonus_turn, False
+        for side_ in self.sides:  # the club a side started the match with (Derby Dexterity)
+            if side_.starter is None and side_.active is not None:
+                side_.starter = side_.active
+        if atk.repeat_last:  # OHHHH AGAIN AGAIN: everything you used on your last turn, each twice (50 to the active club when there was nothing)
+            previous = list(me.last_used) or [FALLBACK.key]
+            used = [k for k in previous for _ in (0, 1)] if me.last_used else [FALLBACK.key]  # nothing to repeat: just the 50, once
+            base_used = list(previous)
+        else:
+            base_used = list(dict.fromkeys(used))
+        second_half = False
         if me.repeat_next:  # Second Half charm: this attack is used twice
             me.repeat_next = False
             if not atk.goodbye:
                 used = used * 2
+                second_half = True
         # Hypnosis and the Mirror charm: everything the attack does to the other side lands on the attacker, everything it does for the attacker happens for the other side
         mirrored = foe.mirror
         foe.mirror = False
@@ -748,8 +817,10 @@ class Battle:
             events = [f"{me.name}'s {club.name} used **{ATTACKS[used[0]].name}** and **{ATTACKS[used[1]].name}** together! 🔄"]
         else:
             events = [f"{me.name}'s {club.name} used **{atk.name}**!"]
-        if len(used) > 1 and not atk.double and not pair:
+        if second_half:
             events.append("⏭️ Second Half: the attack is used twice.")
+        if atk.repeat_last:
+            events.append("🔁 " + (" and ".join(f"**{_atk(k).name}**" for k in base_used) if me.last_used else "There is nothing to repeat yet.") + (" twice!" if me.last_used else " 50 to the active club."))
         if mirrored:
             events.append(f"🪞 {foe.name}'s Mirror sends the attack back at {me.name}.")
         elif reflected:
@@ -761,18 +832,23 @@ class Battle:
             me.first_bonus = 0
         me.sharp_active, me.sharp = me.sharp, False
         guard_set, protect = None, False
+        fired = []  # the attacks that really happened
+        foe_active = foe.active
+        foe_active_was_up = foe_active is not None and foe.clubs[foe_active].alive
         for n, sub_key in enumerate(used):
             if n and (not hurt.alive_clubs() or not club.alive):  # nobody left to hit, or the attacker fell with its first attack (Black Hole)
                 break
             if n:
                 self._faint_check(events)  # the first attack may have knocked a club out before the second lands
-            sub = ATTACKS[sub_key]
+            sub = _atk(sub_key)
             if woodwork and sub.tier in ("starter", "common"):
                 events.append(f"🪵 Woodwork! {sub.name} does nothing.")
                 continue
             g, p = self._use(me_i, club, sub, events, reflected, sure, zoom_target if n == 0 else None, extra if n == 0 else 0, target if n == 0 else None)
+            fired.append(sub_key)
             guard_set = g or guard_set
             protect = protect or p
+        me.last_used = base_used
         me.sharp_active = False
         club.free_first = False
 
@@ -787,16 +863,23 @@ class Battle:
             for k in list(c.cd):
                 if c.cd[k] > 0:
                     c.cd[k] -= 1
-        if atk.cd_minus:
+        cd_minus = sum(_atk(k).cd_minus for k in dict.fromkeys(fired))  # a repeated attack counts once
+        if cd_minus:
             side_cd = helper if reflected else me
             for c in side_cd.clubs:
                 for k in list(c.cd):
-                    c.cd[k] = max(0, c.cd[k] - atk.cd_minus)
-            events.append(f"⏩ {side_cd.name}'s cooldowns go down by {atk.cd_minus}.")
+                    c.cd[k] = max(0, c.cd[k] - cd_minus)
+            events.append(f"⏩ {side_cd.name}'s cooldowns go down by {cd_minus}.")
         if me.pressure_turns > 0:
             me.pressure_turns -= 1
+        if me.weak_turns > 0:  # Intimidate
+            me.weak_turns -= 1
+        if me.frost_turns > 0:  # Frostbite
+            me.frost_turns -= 1
+        if foe.fridge_turns > 0:  # Lucky Fridge
+            foe.fridge_turns -= 1
         for k in [key] + used:
-            if ATTACKS[k].cooldown:
+            if k in club.attacks and _atk(k).cooldown:
                 club.cd[k] = self.cd_of(k) - 1
         if lock_next:  # Hold Up Play: the attack that was just used can't be used for a while (never shortens a longer cooldown, never locks the last free starter or common of a club)
             only_basic = atk.tier in ("starter", "common") and not [k for k in club.attacks if k and k != key and ATTACKS[k].tier in ("starter", "common") and club.cd.get(k, 0) <= 0]  # another starter or common must stay free
@@ -812,13 +895,25 @@ class Battle:
                         c.hp = max(0, c.hp - self.storm)
             events.append(f"⛈️ Storm Surge: every club takes {self.storm}.")
         self._after_damage(events, me_i)
+        goal = (not reflected and not was_bonus and foe_active_was_up and any(_atk(k).golden for k in fired)
+                and foe.clubs[foe_active].fainted)  # Golden Goal: their active club was knocked out
         if not self.finished:
             freeze, me.freeze_pending = me.freeze_pending, False
-            if (atk.extra_turn and not reflected) or freeze:
-                events.append(f"🧊 Freeze: {foe.name} misses their turn, {me.name} attacks again!" if freeze and not (atk.extra_turn and not reflected) else f"🟨 {foe.name} misses their turn: {me.name} attacks again!")
+            gold_turn = not reflected and any(_atk(k).extra_turn for k in fired)
+            if gold_turn or freeze:
+                events.append(f"🧊 Freeze: {foe.name} misses their turn, {me.name} attacks again!" if freeze and not gold_turn else f"🟨 {foe.name} misses their turn: {me.name} attacks again!")
                 me.last_taken = 0
                 if me.bench_turns > 0:
                     me.bench_turns -= 1
+                if me.fridge_turns > 0:
+                    me.fridge_turns -= 1
+                if foe.frost_turns > 0:
+                    foe.frost_turns -= 1
+                self.turn = me_i
+            elif goal:
+                events.append(f"⚽ Golden Goal! {me.name} attacks again.")
+                me.bonus_turn = True
+                me.last_taken = 0
                 self.turn = me_i
             else:
                 self.turn = foe_i
@@ -832,6 +927,9 @@ class Battle:
         hurt_i, help_i = (me_i, foe_i) if reflected else (foe_i, me_i)
         hurt, helper = self.sides[hurt_i], self.sides[help_i]
         start_events = len(events)
+        shielded = (not reflected) and hurt.fridge_turns > 0 and atk.tier == "rare"  # Lucky Fridge: this attack does nothing to their clubs
+        fridge_hit = [False]
+        can_heal = not helper.no_heal and helper.frost_turns == 0
         alive_now = hurt.alive_clubs()
         if not alive_now:
             return None, False
@@ -855,6 +953,9 @@ class Battle:
         def hit(index: int, base: int, boost: bool = True):
             target = hurt.clubs[index]
             if not target.alive:
+                return
+            if shielded:
+                fridge_hit[0] = True
                 return
             if index == active_index and pending[0]:
                 base += pending[0]
@@ -880,8 +981,15 @@ class Battle:
                 active_base += int(atk.counter * me.last_taken)
             if atk.per_shiny:
                 active_base += atk.per_shiny * sum(1 for s in self.sides for c in s.clubs if c.tier == "shiny")
-            if atk.bonus and self._bonus_applies(atk, steal_from, me, club):
+            if atk.bonus and self._bonus_applies(atk, steal_from, me, club, hurt):
                 active_base += atk.bonus
+            if atk.per_special:  # Gravity Wall: every cosmic, eclipse or supernova club in the match, both sides, fainted ones too
+                active_base += atk.per_special * sum(1 for s_ in self.sides for c_ in s_.clubs if c_.tier in SPECIAL_TIERS)
+            if atk.per_alive:  # Team Spirit
+                active_base += atk.per_alive * len(me.alive_clubs())
+            if atk.ramp:  # Giant Boost: the damage grows each time this side uses it in the match
+                active_base = atk.ramp[min(me.ramp_used, len(atk.ramp) - 1)]
+                me.ramp_used += 1
             if atk.by_tier:
                 active_base += dict(atk.by_tier).get(steal_from.tier, 0)
             knockout = False  # Black Hole: a cosmic, eclipse or supernova club goes down outright, unless a block stops it
@@ -896,8 +1004,10 @@ class Battle:
                 entry[2] = "knocked out outright"
                 steal_from.hp = 0
             for _ in range(atk.hits if not knockout else 0):
-                if atk.active:
+                if atk.active or atk.per_alive or atk.ramp:
                     hit(active_index, active_base * mult_o)
+            for value in atk.seq:  # Hat-Trick: several hits on the active club
+                hit(active_index, value * mult_o)
             for i in bench:
                 if atk.bench_each:
                     hit(i, atk.bench_each * mult_o)
@@ -911,7 +1021,41 @@ class Battle:
             if atk.bench_most and bench:
                 hit(max(bench, key=lambda i: (snapshot[i], -i)), atk.bench_most)
             if atk.random_hit:
-                hit(self.rng.choice(alive), atk.random_hit)
+                for _ in range(atk.random_times):
+                    still = hurt.alive_clubs()
+                    if not still:
+                        break
+                    hit(self.rng.choice(still if atk.random_times > 1 else alive), atk.random_hit)
+            if atk.pincer:  # the club with the most HP and the club with the least HP (a different one when there are two or more)
+                top = max(alive, key=lambda i: (snapshot[i], -i))
+                low = min(alive, key=lambda i: (snapshot[i], i))
+                if low == top and len(alive) > 1:
+                    low = min((i for i in alive if i != top), key=lambda i: (snapshot[i], i))
+                hit(top, atk.pincer)
+                hit(low, atk.pincer)
+            if atk.starburst:  # a supernova club, the active one first, else the one with the most HP; with none, one random club
+                novas = [i for i in alive if hurt.clubs[i].tier == "supernova"]
+                if novas:
+                    hit(active_index if active_index in novas else max(novas, key=lambda i: (snapshot[i], -i)), atk.starburst)
+                else:
+                    hit(self.rng.choice(alive), atk.starburst_else)
+            if atk.roulette:  # Russian Roulette: the club with the most HP is knocked out unless a block stops it
+                victim_i = max(alive, key=lambda i: (snapshot[i], -i))
+                victim = hurt.clubs[victim_i]
+                guard = hurt.guard if (hurt.guard and not atk.ignore_guard and not me.sharp_active and not reflected) else None
+                stopped = bool(guard) and (
+                    guard["kind"] in ("low", "roar", "fort")
+                    or (guard["kind"] == "dummy" and bool(guard.get("miss")) and victim_i == active_index)
+                    or (guard["kind"] == "loose" and victim.tier == "normal"))
+                if not guard and not reflected and not me.sharp_active and hurt.bench_turns > 0 and victim_i != hurt.active:
+                    stopped = True
+                if stopped:
+                    events.append(f"🛡️ Russian Roulette is stopped by a block: {victim.name} stays up.")
+                else:
+                    entry = hits.setdefault(victim_i, [0, 1.0, ""])
+                    entry[0] += victim.hp
+                    entry[2] = "knocked out outright"
+                    victim.hp = 0
             if atk.pick_hit:  # the player chooses the club (a bot, or a hypnotised attack, picks a random one)
                 hit(target if (target is not None and not reflected and target in alive) else self.rng.choice(alive), atk.pick_hit)
             if atk.key in me.attack_tokens:  # the Attack Token: extra damage on top of whatever the attack does
@@ -939,18 +1083,27 @@ class Battle:
             club.hp = 0
             club.sacrificed = True  # nothing saves it
             events.append(f"🕳️ {club.name} is pulled into the Black Hole too and faints!")
+        if atk.roulette and not missed:  # 50%: your own active club loses the roulette too, even when their knockout was blocked
+            if self.rng.random() < 0.5:
+                club.hp = 0
+                club.sacrificed = True
+                events.append(f"🎰 {club.name} loses the roulette too and faints!")
+            else:
+                events.append(f"🎰 {club.name} survives the roulette.")
         hurt.last_taken += done
         self.dealt[help_i] += done
         if token_note:
             events.append(f"💥 Attack Token: +{TOKEN_ACTIVE} to the active club and +{TOKEN_BENCH} to each bench club.")
-        if atk.snipe and not missed:  # Brexit Tackle: one bench club on low HP is knocked out, whatever blocks there are
+        if atk.snipe and not missed and not shielded:  # Brexit Tackle: one bench club on low HP is knocked out, whatever blocks there are
             down = [i for i in hurt.alive_clubs() if i != active_index and hurt.clubs[i].hp <= atk.snipe]
             if down:
                 victim = hurt.clubs[min(down, key=lambda i: (hurt.clubs[i].hp, i))]
                 victim.hp = 0
                 events.append(f"💀 {atk.name}: {victim.name} is knocked out!")
 
-        if atk.steal and not missed and not helper.no_heal:  # the HP taken from the active club is added to the helper's active club, up to DEX_CAP above its max
+        if helper.frost_turns > 0 and not missed and (atk.steal or atk.heal or atk.var or atk.glow or atk.revive or atk.retreat or atk.heal_all):
+            events.append(f"❄️ Frostbite: {helper.name}'s clubs can't heal.")
+        if atk.steal and not missed and can_heal:  # the HP taken from the active club is added to the helper's active club, up to DEX_CAP above its max
             taken = max(0, steal_before - steal_from.hp)
             receiver = helper.clubs[helper.active]
             gain = min(taken, atk.steal, max(0, receiver.max_hp + DEX_CAP - receiver.hp))
@@ -959,13 +1112,13 @@ class Battle:
                 events.append(f"🩸 {receiver.name} steals {gain} HP from {steal_from.name}.")
             elif taken and receiver.alive:
                 events.append(f"🩸 {receiver.name} can't hold any more stolen HP.")
-        if atk.heal and not missed and not helper.no_heal:
+        if atk.heal and not missed and can_heal:
             receiver = helper.clubs[helper.active]
             if receiver.alive:
                 gain = max(0, min(atk.heal, receiver.max_hp - receiver.hp))
                 receiver.hp += gain
                 events.append(f"💚 {receiver.name} heals {gain} HP." if gain else f"💚 {receiver.name} is already at full HP.")
-        if atk.var and not missed and not helper.no_heal:  # VAR Review: every club that was hurt by their last attack gets that HP back (nobody who fainted)
+        if atk.var and not missed and can_heal:  # VAR Review: every club that was hurt by their last attack gets that HP back (nobody who fainted)
             healed = []
             for i, c in enumerate(helper.clubs):
                 lost = helper.last_hits.get(i, 0)
@@ -975,7 +1128,16 @@ class Battle:
                         c.hp += gain
                         healed.append(f"{c.name} +{gain}")
             events.append("📺 VAR Review overturns it: " + ", ".join(healed) + " HP." if healed else "📺 VAR Review: nothing to undo.")
-        if atk.glow and not missed and not helper.no_heal:
+        if atk.heal_all and not missed and can_heal:  # Fan Chant
+            notes = []
+            for c in helper.clubs:
+                if c.alive:
+                    gain = max(0, min(atk.heal_all, c.max_hp - c.hp))
+                    if gain:
+                        c.hp += gain
+                        notes.append(f"{c.name} +{gain}")
+            events.append("📣 Fan Chant: " + ", ".join(notes) + " HP." if notes else "📣 Fan Chant: everyone is already at full HP.")
+        if atk.glow and not missed and can_heal:
             notes = []
             for c in helper.clubs:
                 if not c.alive:
@@ -991,7 +1153,7 @@ class Battle:
                     c.hp += gain
                     notes.append(f"{c.name} +{gain} HP")
             events.append("✨ " + ", ".join(notes) + "." if notes else "✨ Nothing to heal.")
-        if atk.revive and not missed:
+        if atk.revive and not missed and helper.frost_turns == 0:
             down = [i for i, c in enumerate(helper.clubs) if c.fainted]
             if down:
                 c = helper.clubs[max(down, key=lambda i: (helper.clubs[i].max_hp, -i))]
@@ -1003,7 +1165,7 @@ class Battle:
                 events.append("✨ No club has fainted.")
         if atk.retreat and not missed:
             off = helper.clubs[helper.active]
-            gain = max(0, min(atk.retreat, off.max_hp - off.hp)) if off.alive and not helper.no_heal else 0
+            gain = max(0, min(atk.retreat, off.max_hp - off.hp)) if off.alive and can_heal else 0
             off.hp += gain
             if [i for i in helper.alive_clubs() if i != helper.active]:
                 helper.swapping = True
@@ -1018,7 +1180,7 @@ class Battle:
             events.append(f"🔄 {club.name} is subbed off and faints.")
 
         # drains stay on the clubs they were put on, even if the other side sends in someone else later
-        if atk.drain and atk.drain_turns and not missed:
+        if atk.drain and atk.drain_turns and not missed and not shielded:
             targets = [i for i in hurt.alive_clubs()] if atk.drain_all else ([active_index] if hurt.clubs[active_index].alive else [])
             for i in targets:
                 target = hurt.clubs[i]
@@ -1038,7 +1200,33 @@ class Battle:
             club.hp = max(0, club.hp - atk.recoil)
             events.append(f"💢 {club.name} loses {atk.recoil} HP.")
 
-        if not missed:
+        if atk.sideline and not missed and not shielded and hurt.active is not None and hurt.clubs[hurt.active].alive:  # Sideline: their active club swaps with their bench club with the least HP
+            others = [i for i in hurt.alive_clubs() if i != hurt.active]
+            if others:
+                old = hurt.clubs[hurt.active]
+                hurt.active = min(others, key=lambda i: (hurt.clubs[i].hp, i))
+                events.append(f"↔️ Sideline: {old.name} is pulled off, {hurt.clubs[hurt.active].name} comes on.")
+        if atk.fridge and not missed:
+            helper.fridge_turns = atk.fridge
+            events.append(f"🧊 Lucky Fridge: {hurt.name}'s rare attacks do nothing to {helper.name}'s clubs for {atk.fridge} turns.")
+        if atk.fresh and not missed:  # Fresh Legs: every rare and legendary attack of yours is ready again (ultimates are not)
+            for c in helper.clubs:
+                for k in c.attacks:
+                    if k and ATTACKS[k].tier in ("rare", "legendary"):
+                        c.cd[k] = 0
+            events.append(f"🏃 Fresh Legs: all of {helper.name}'s rare and legendary attacks are ready again.")
+        if shielded and (fridge_hit[0] or atk.negate or atk.lock or atk.zoom or atk.pressure or atk.cd_reset or atk.hypno or atk.frost
+                         or atk.sideline or atk.snipe or (atk.drain and atk.drain_turns)):
+            events.append(f"🧊 Lucky Fridge: {atk.name} does nothing to {hurt.name}'s clubs.")
+        if not missed and not shielded:
+            if atk.frost:
+                hurt.frost_turns = atk.frost
+                events.append(f"❄️ {hurt.name}'s clubs can't heal for {atk.frost} turns.")
+            if atk.weaken:
+                hurt.weak = atk.weaken
+                hurt.weak_turns = atk.weaken_turns
+                events.append(f"😠 {hurt.name}'s next {atk.weaken_turns} attacks do {atk.weaken} less damage.")
+        if not missed and not shielded:
             if atk.negate:
                 hurt.woodwork = True
                 events.append(f"🪵 {hurt.name}'s next attack does nothing if it is a starter or common.")
@@ -1089,7 +1277,9 @@ class Battle:
         return guard_set, bool(guard_set or (atk.bench_turns and not missed))
 
     @staticmethod
-    def _bonus_applies(atk: Attack, target: BClub, side: BSide | None = None, attacker: BClub | None = None) -> bool:
+    def _bonus_applies(atk: Attack, target: BClub, side: BSide | None = None, attacker: BClub | None = None, hurt: BSide | None = None) -> bool:
+        if atk.bonus_if == "sub":  # the target did not start the match as its side's active club (Derby Dexterity)
+            return hurt is not None and hurt.starter is not None and target is not hurt.clubs[hurt.starter]
         if atk.bonus_if == "legacy":
             return target.legacy
         if atk.bonus_if == "below":
@@ -1169,8 +1359,15 @@ class Battle:
         me, foe = self.sides[me_i], self.sides[self.foe(me_i)]
         foe.guard = None
         foe.last_taken = 0
+        me.bonus_turn = False
         if foe.bench_turns > 0:
             foe.bench_turns -= 1
+        if foe.fridge_turns > 0:
+            foe.fridge_turns -= 1
+        if me.frost_turns > 0:
+            me.frost_turns -= 1
+        if me.weak_turns > 0:
+            me.weak_turns -= 1
         for c in me.clubs:
             for k in list(c.cd):
                 if c.cd[k] > 0:
@@ -1233,6 +1430,16 @@ def _score(battle: Battle, side: int, slot: int, rng) -> float:
         score += 12 * sum(1 for c in battle.sides[foe].clubs if c.alive for k in c.attacks if k and ATTACKS[k].cooldown)
     if atk.hypno:
         score += 35
+    if atk.heal_all:
+        score -= 6  # a heal every turn must not make a bot stall a match: a hit of the same size is better
+    if atk.fridge:
+        score += 12
+    if atk.frost:
+        score += 8
+    if atk.weaken:
+        score += 8
+    if atk.fresh:
+        score += 8 * sum(1 for k in battle.active_club(side).attacks if k and ATTACKS[k].tier in ("rare", "legendary") and battle.active_club(side).cd.get(k, 0) > 0)
     if atk.negate:
         score += 14
     if atk.lock:
@@ -1288,7 +1495,7 @@ def bot_pick_club(battle: Battle, side: int, rng=None) -> int:
     return max(alive, key=lambda i: (s.clubs[i].hp, -i))
 
 
-BOT_NEVER = ("ambi", "irish", "vsyk")  # attacks a bot never uses (it can't pick two attacks, judge a sacrifice or choose a target); bots only get an ultimate as an Odyssey boss
+BOT_NEVER = ("ambi", "irish", "vsyk", "again", "goldengoal")  # attacks a bot never uses (it can't pick two attacks, judge a sacrifice or choose a target); bots only get an ultimate as an Odyssey boss
 BOSS_ULTIMATES = tuple(a.key for a in ATTACK_LIST if a.tier == "ultimate" and a.key not in BOT_NEVER)  # what an Odyssey boss can hold
 
 
