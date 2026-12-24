@@ -1852,6 +1852,49 @@ ATTACK_PAGES = (  # a slot's list shows one page at a time (a menu holds 25 opti
 )
 
 
+PAGE_ITEMS = 18  # most attacks on one page of a slot's menu (a menu holds 25 options, and the rest are the links to the other pages)
+
+
+def attack_pages(groups, ordered: list) -> list:
+    """The pages of an attack menu: [(page key, name, emoji, attacks, part text)]. A group with more than PAGE_ITEMS attacks is split into
+    equal numbered pages (common 1/2, common 2/2), so a menu never goes over 25 options. Groups you own nothing of are left out."""
+    pages = []
+    for key, name, emoji, tiers in groups:
+        items = [a for a in ordered if a.tier in tiers]
+        if not items:
+            continue
+        parts = -(-len(items) // PAGE_ITEMS)
+        size = -(-len(items) // parts)
+        for number in range(parts):
+            pages.append((key if number == 0 else f"{key}{number + 1}", name, emoji, items[number * size:(number + 1) * size], f" ({number + 1}/{parts})" if parts > 1 else ""))
+    return pages
+
+
+def page_options(pages: list, shown: str, slots: list, slot: int, keep: list | None = None) -> list:
+    """The options of a slot's menu: the attacks of the page that is shown (the current one ticked), then a link to every other page."""
+    page = next(p for p in pages if p[0] == shown)
+    options = [discord.SelectOption(label=a.name, value=a.key, emoji=a.dot, description=a.info[:100], default=slots[slot] == a.key) for a in page[3]]
+    options += list(keep or [])
+    for other in pages:
+        if other[0] != shown:
+            options.append(discord.SelectOption(label=f"Show {other[1]} attacks{other[4]}", value=f"page:{other[0]}", emoji=other[2], description=f"You own {len(other[3])}"))
+    return options
+
+
+def first_page(pages: list, current: str | None) -> str:
+    """The page to open on: the one that holds the slot's attack (the starters for an empty slot)."""
+    for page in pages:
+        if current and any(a.key == current for a in page[3]):
+            return page[0]
+    return pages[0][0]
+
+
+SLOT4_PAGES = (  # slot 4's menu: the legendaries and the ultimates on a page each
+    ("legendary", "legendary", "🟣", ("legendary",)),
+    ("ultimate", "ultimate", "🟡", ("ultimate",)),
+)
+
+
 class AttacksView(discord.ui.View):
     """Pick a club, then pick its 4 attacks. Every change is saved at once. Slots 1-3 show their attacks a page at a time (common / rare / legendary)."""
 
@@ -1899,34 +1942,22 @@ class AttacksView(discord.ui.View):
             button.style = discord.ButtonStyle.primary if i == self.index else discord.ButtonStyle.secondary
         ordered = [a for a in A.ATTACK_LIST if a.key in owned_attacks_now]
         for slot, select in enumerate(self.slot_selects):
-            if slot == A.ULTIMATE_SLOT:  # slot 4 takes legendaries and ultimates (17 in all, fewer than 25)
-                options = [
-                    discord.SelectOption(label=a.name, value=a.key, emoji=a.dot, description=a.info[:100], default=slots[slot] == a.key)
-                    for a in ordered
-                    if a.tier in ("legendary", "ultimate")
-                ]
-                options.append(discord.SelectOption(label="Empty (locked)", value="none", emoji="🔒", description="No 4th attack", default=slots[slot] is None))
-                select.options = options[:25]
+            if slot == A.ULTIMATE_SLOT:  # slot 4 takes legendaries and ultimates: one page of each, and Empty on both
+                pages = attack_pages(SLOT4_PAGES, ordered)
+                empty = [discord.SelectOption(label="Empty (locked)", value="none", emoji="🔒", description="No 4th attack", default=slots[slot] is None)]
+                if not pages:
+                    select.options = empty
+                    select.placeholder = f"Slot {slot + 1} (legendary or ultimate only)"
+                    continue
+                shown = self.pages[slot] if self.pages[slot] in [p[0] for p in pages] else first_page(pages, slots[slot])
+                select.options = page_options(pages, shown, slots, slot, keep=empty)
                 select.placeholder = f"Slot {slot + 1} (legendary or ultimate only)"
                 continue
-            pages = [p for p in ATTACK_PAGES if any(a.tier in p[3] for a in ordered)]
-            current = A.ATTACKS[slots[slot]].tier if slots[slot] else "starter"
-            auto = next((p[0] for p in ATTACK_PAGES if current in p[3]), pages[0][0])
-            shown = self.pages[slot] if self.pages[slot] in [p[0] for p in pages] else auto
-            page = next(p for p in ATTACK_PAGES if p[0] == shown)
-            options = [
-                discord.SelectOption(label=a.name, value=a.key, emoji=a.dot, description=a.info[:100], default=slots[slot] == a.key)
-                for a in ordered
-                if a.tier in page[3]
-            ]
-            for other in pages:  # the way to the other pages
-                if other[0] != shown:
-                    count = sum(1 for a in ordered if a.tier in other[3])
-                    options.append(
-                        discord.SelectOption(label=f"Show {other[1]} attacks", value=f"page:{other[0]}", emoji=other[2], description=f"You own {count}")
-                    )
-            select.options = options[:25]
-            select.placeholder = f"Slot {slot + 1} - {page[1]} attacks"
+            pages = attack_pages(ATTACK_PAGES, ordered)
+            shown = self.pages[slot] if self.pages[slot] in [p[0] for p in pages] else first_page(pages, slots[slot] or "basic")
+            page = next(p for p in pages if p[0] == shown)
+            select.options = page_options(pages, shown, slots, slot)
+            select.placeholder = f"Slot {slot + 1} - {page[1]} attacks{page[4]}"
 
     def make_embed(self) -> discord.Embed:
         row = self.owned[self.club_id]
