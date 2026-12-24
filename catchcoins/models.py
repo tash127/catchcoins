@@ -193,6 +193,7 @@ SHOP_ITEM_CHOICES = [
     ("charm_slot", "Extra Charm Slot"),
     ("arena_skin", "Arena Skin"),
     ("energy_refill", "Season Energy Refill"),
+    ("energy_pack", "Small Energy Pack"),
 ]
 
 
@@ -222,7 +223,7 @@ class ShopItem(models.Model):
     limit = models.PositiveIntegerField(
         null=True,
         blank=True,
-        help_text="Only for the League Fragment and the Quest Reroll (how many a player can buy / use per week) and the Red Card Run and Extreme Extra Try (how many a player can buy per day). Leave blank for the normal limit.",
+        help_text="Only for the League Fragment and the Quest Reroll (how many a player can buy / use per week) and the Red Card Run, Extreme Extra Try and Small Energy Pack (how many a player can buy per day). Leave blank for the normal limit.",
     )
     sale_price = models.PositiveIntegerField(
         null=True,
