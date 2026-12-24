@@ -8,6 +8,7 @@ then the match, then the commands.
 """
 
 import asyncio
+import copy
 import io
 import logging
 import random
@@ -66,13 +67,15 @@ FAMILIES = A.FAMILY_RING  # the 7 families: a league is made of one family
 OPP_VERSIONS = {  # the three copies of an opponent club (one club, three copies), by difficulty
     "easy": ("normal", "normal", "normal"),
     "medium": ("shiny", "shiny", "shiny"),
-    "hard": ("prismatic", "shiny", "normal"),
+    "hard": ("prismatic", "shiny", "shiny"),
     "extreme": ("prismatic", "prismatic", "cosmic"),
 }
 # How the other teams do against each other: every team has a strength (its difficulty's base plus a random swing for this season)
 # and a form that drifts match by match, so upsets, surprise teams and slumps happen like in a real league.
 TIER_RATING = {"easy": 1400, "medium": 1540, "hard": 1680, "extreme": 1820}
-RATING_SPREAD = 60  # how far a team's strength for the season can swing from its difficulty's base
+RATING_SPREAD = 90  # how far a team's strength for the season can swing from its difficulty's base
+SURPRISE_CHANCE = 0.15  # the chance, for each team, of a dream season or a collapse: its strength moves a lot more than usual
+SURPRISE_RANGE = (200, 350)  # ...by this many rating points, up or down
 FORM_SWING = 7.0  # how much a team's form moves every matchday
 FORM_KEEP = 0.9  # how much of the form carries over to the next matchday
 SIM_HOME = 60  # the home side's edge in a simulated match
@@ -200,6 +203,12 @@ def clean_current(raw) -> dict | None:
         ]
     else:
         injuries = None  # planned the first time a matchday is played
+    arrows = raw.get("arrows")
+    if isinstance(arrows, dict) and isinstance(arrows.get("cur_day"), int) and not isinstance(arrows.get("cur_day"), bool) and numbers(arrows.get("cur"), size) \
+            and (arrows.get("base") is None or numbers(arrows.get("base"), size)):
+        arrows = {"base": None if arrows.get("base") is None else [int(v) for v in arrows["base"]], "cur": [int(v) for v in arrows["cur"]], "cur_day": arrows["cur_day"]}
+    else:
+        arrows = None  # made the first time the table is looked at
     weather = raw.get("weather")
     weather = {"day": weather["day"], "kind": weather["kind"]} if isinstance(weather, dict) and isinstance(weather.get("day"), int) and weather.get("kind") in WEATHER else None
     return {
@@ -216,6 +225,8 @@ def clean_current(raw) -> dict | None:
         "form": form,
         "injuries": injuries,
         "weather": weather,
+        "surprise": bool(raw.get("surprise")),
+        "arrows": arrows,
     }
 
 
@@ -417,6 +428,16 @@ def new_ratings(cur: dict, rng):
     """Give the opponents their strength for this season (and a neutral form). Seasons saved before this existed get it the first time a matchday is played."""
     cur["rates"] = [round(TIER_RATING[t["diff"]] + rng.gauss(0, RATING_SPREAD), 1) for t in cur["teams"]]
     cur["form"] = [0.0] * size_of(cur)
+    roll_surprises(cur, rng)
+
+
+def roll_surprises(cur: dict, rng):
+    """Every team has a small chance of a surprise season: a dream one (a lot stronger) or a collapse (a lot weaker), so any team can finish anywhere.
+    It is rolled once per season: a season that was already running when this was added gets its roll on its next matchday (it only changes the matchdays still to play)."""
+    for i in range(len(cur["rates"])):
+        if rng.random() < SURPRISE_CHANCE:
+            cur["rates"][i] = round(cur["rates"][i] + rng.choice((-1, 1)) * rng.uniform(*SURPRISE_RANGE), 1)
+    cur["surprise"] = True
 
 
 def strength_of(cur: dict, team: int) -> float:
@@ -466,6 +487,27 @@ def position_of(table: list, team: int = 0) -> int:
     return standings(table).index(team) + 1
 
 
+def table_arrows(cur: dict) -> list:
+    """For every team: 1 if it is higher in the table than the last time you looked at it on an earlier matchday, -1 if lower, 0 if the same
+    (always 0 the first time you look). Looking again on the same matchday gives the same arrows. Remembers the positions in `cur` (so save it)."""
+    size = size_of(cur)
+    now = [0] * size
+    for place, team in enumerate(standings(cur["table"]), 1):
+        now[team] = place
+    day = cur["day"]
+    seen = cur.get("arrows")
+    if seen is None or seen["cur_day"] > day:
+        seen = {"base": None, "cur": now, "cur_day": day}
+    elif seen["cur_day"] < day:
+        seen = {"base": seen["cur"], "cur": now, "cur_day": day}
+    else:
+        seen = {"base": seen["base"], "cur": now, "cur_day": day}
+    cur["arrows"] = seen
+    if seen["base"] is None:
+        return [0] * size
+    return [(b > n) - (b < n) for b, n in zip(seen["base"], now)]
+
+
 def zone_of(position: int, size: int = DEFAULT_SIZE) -> str | None:
     if position == 1:
         return "gold"
@@ -493,6 +535,8 @@ def play_matchday(cur: dict, result: str, coins: int, rng) -> int:
     Returns the matchday that was played (changes `cur`)."""
     if not cur.get("rates"):
         new_ratings(cur, rng)
+    elif not cur.get("surprise"):
+        roll_surprises(cur, rng)
     day = cur["day"] + 1
     for home, away in schedule_for(size_of(cur))[day - 1]:
         if home == 0 or away == 0:
@@ -752,6 +796,8 @@ def new_season(family: str, teams: list, rng, random_made: bool) -> dict:
         "form": None,
         "injuries": None,
         "weather": None,
+        "surprise": False,
+        "arrows": None,
     }
 
 
@@ -968,14 +1014,28 @@ def _pill(d: ImageDraw.ImageDraw, x: int, y: int, w: int, h: int, rgb, label: st
     d.text((x + w / 2, y + h / 2), label, font=font, fill=text, anchor="mm")
 
 
-def render_table(cur: dict, s: dict, you: str = "Your squad") -> bytes:
-    """The league table: a coloured stripe for every prize zone, your row highlighted, the club difficulty as a dot."""
+ARROW_UP, ARROW_DOWN, ARROW_SAME = (64, 184, 102), (204, 77, 77), (140, 146, 160)
+
+
+def draw_arrow(d, x: float, mid: float, kind: int):
+    """A small green triangle up, a red one down, or a grey line (a shape, so no font is needed). x is its left side."""
+    if kind > 0:
+        d.polygon([(x, mid + 5), (x + 11, mid + 5), (x + 5.5, mid - 5)], fill=ARROW_UP)
+    elif kind < 0:
+        d.polygon([(x, mid - 5), (x + 11, mid - 5), (x + 5.5, mid + 5)], fill=ARROW_DOWN)
+    else:
+        d.rounded_rectangle([x, mid - 1.5, x + 11, mid + 1.5], radius=1, fill=ARROW_SAME)
+
+
+def render_table(cur: dict, s: dict, you: str = "Your squad", arrows: list | None = None) -> bytes:
+    """The league table: a coloured stripe for every prize zone, your row highlighted, the club difficulty as a dot, and an arrow for how it moved."""
     f = _fonts()
     order = standings(cur["table"])
     size = size_of(cur)
     row_h = 42 if size <= 20 else 38  # a 22-team table is squeezed a little so the picture stays a sensible size
     width = 1000
-    height = 150 + row_h * size + 130
+    height = 150 + row_h * size + 165
+    arrows = arrows if arrows is not None else [0] * size
     img = Image.new("RGB", (width, height), BG)
     d = ImageDraw.Draw(img)
     d.rounded_rectangle([30, 24, width - 30, height - 24], radius=14, fill=CARD)
@@ -1000,9 +1060,12 @@ def render_table(cur: dict, s: dict, you: str = "Your squad") -> bytes:
         d.text((76, mid), str(pos), font=f[17], fill=colour, anchor="lm")
         d.text((120, mid), name, font=f[18], fill=colour, anchor="lm")
         diff = team_diff(cur, team)
+        width_name = d.textlength(name, font=f[18])
+        arrow_x = 128 + width_name
         if diff:
-            width_name = d.textlength(name, font=f[18])
             d.ellipse([128 + width_name, mid - 5, 138 + width_name, mid + 5], fill=DIFF_RGB[diff])
+            arrow_x += 18
+        draw_arrow(d, arrow_x, mid, arrows[team])
         for x, value in ((560, p), (620, w), (680, dr), (740, lo)):
             d.text((x, mid), str(value), font=f[17], fill=colour, anchor="lm")
         d.text((810, mid), str(pts), font=f[18], fill=colour, anchor="lm")
@@ -1022,6 +1085,13 @@ def render_table(cur: dict, s: dict, you: str = "Your squad") -> bytes:
         d.rounded_rectangle([x, yy - 12, x + 10, yy + 6], radius=3, fill=ZONE_RGB[zone])
         d.text((x + 18, yy - 3), label, font=f[15], fill=(190, 196, 212), anchor="lm")
     d.text((66, ly + 70), "Dots: opponent difficulty (green easy, yellow medium, orange hard, red extreme)", font=f[15], fill=SOFT, anchor="lm")
+    ay = ly + 100
+    x = 66
+    for kind, label in ((1, "moved up"), (-1, "moved down"), (0, "same")):
+        draw_arrow(d, x, ay, kind)
+        d.text((x + 18, ay), label, font=f[15], fill=SOFT, anchor="lm")
+        x += 18 + int(d.textlength(label, font=f[15])) + 24
+    d.text((x, ay), "since the last matchday you looked at the table", font=f[15], fill=SOFT, anchor="lm")
     out = io.BytesIO()
     img.save(out, format="PNG")
     return out.getvalue()
@@ -1157,6 +1227,7 @@ def apply_result(season: dict, sid: str, day: int, result: str, coins: int, s: d
         if after == 1:
             stats["titles"] += 1
         stats["best"] = after if stats["best"] is None else min(stats["best"], after)
+        summary["table"] = copy.deepcopy(cur)  # the League table button under the summary still shows this season
         season["current"] = None
         summary["final"] = {"position": after, "points": row[4], "swaps": swaps, "family": cur["family"], "total": matchdays_for(size_of(cur)), "prizes": season_prizes(after, s, size_of(cur))}
         summary["next"] = "The season is over!"
@@ -1463,7 +1534,9 @@ class SeasonMatch(D.Match):
         if summary is not None and summary["final"] is None:
             again = NextMatchView(uid)
         elif summary is not None and summary["final"] is not None and summary["final"]["swaps"]:
-            again = PromotionView(uid, summary["final"]["family"])
+            again = PromotionView(uid, summary["final"]["family"], summary.get("table"))
+        elif summary is not None and summary["final"] is not None:
+            again = TableOnlyView(uid, summary.get("table"))
         try:
             if self.message is None:
                 self.message = await self.channel.send(embeds=embeds, files=files, **({"view": again} if again else {}))
@@ -1475,10 +1548,80 @@ class SeasonMatch(D.Match):
             log.exception("Could not show the end of a Season match")
 
 
+async def table_for(user_id: int, snapshot: dict | None = None):
+    """(the season to show, the arrows of its table), or None when there is no season going. Remembers where everyone was, for the next time.
+    A `snapshot` is a finished season (the button under the final summary), which is not saved again."""
+    if snapshot is not None:
+        cur = copy.deepcopy(snapshot)
+        return cur, table_arrows(cur)
+
+    def change(season, _player, _extra):
+        cur = season["current"]
+        if cur is None:
+            return None
+        arrows = table_arrows(cur)
+        return copy.deepcopy(cur), arrows
+
+    return await season_edit(user_id, change)
+
+
+def table_line(cur: dict, name: str) -> str:
+    row = cur["table"][0]
+    return f"**{name}** is {ordinal(position_of(cur['table']))} with {row[4]} points (W{row[1]} D{row[2]} L{row[3]}). Next: {next_fixture_text(cur)}."
+
+
+async def show_table(interaction: discord.Interaction, snapshot: dict | None = None):
+    """The League table button: the same picture as /season table, shown only to you."""
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    s = await load_settings()
+    got = await table_for(interaction.user.id, snapshot)
+    if got is None:
+        await interaction.followup.send(f"You don't have a season going. Start one with /{GROUP} start.", ephemeral=True)
+        return
+    cur, arrows = got
+    data = await asyncio.to_thread(render_table, cur, s, interaction.user.display_name, arrows)
+    await interaction.followup.send(content=table_line(cur, interaction.user.display_name), file=discord.File(io.BytesIO(data), filename="table.png"), ephemeral=True,
+                                    allowed_mentions=discord.AllowedMentions.none())
+
+
+class TableButton(discord.ui.Button):
+    """📊 League table: next to Next matchday, and under the final summary."""
+
+    def __init__(self, snapshot: dict | None = None):
+        super().__init__(label="League table", emoji="📊", style=discord.ButtonStyle.secondary)
+        self.snapshot = snapshot
+
+    async def callback(self, interaction: discord.Interaction):
+        await show_table(interaction, self.snapshot)
+
+
+class TableOnlyView(discord.ui.View):
+    """Under a finished season's summary when there is nothing to choose: just the League table button."""
+
+    def __init__(self, user_id: int, snapshot: dict | None = None):
+        super().__init__(timeout=3600)
+        self.user_id = user_id
+        self.message = None
+        self.add_item(TableButton(snapshot))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your season.", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        if self.message is not None:
+            try:
+                await self.message.edit(view=None)
+            except discord.HTTPException:
+                pass
+
+
 class PromotionView(discord.ui.View):
     """Under the season summary: the clubs that came up were picked at random, but you can choose them yourself."""
 
-    def __init__(self, user_id: int, family: str):
+    def __init__(self, user_id: int, family: str, snapshot: dict | None = None):
         super().__init__(timeout=3600)
         self.user_id = user_id
         self.family = family
@@ -1486,6 +1629,7 @@ class PromotionView(discord.ui.View):
         button = discord.ui.Button(label="Choose the clubs that come up", emoji="✋", style=discord.ButtonStyle.primary)
         button.callback = self.pressed
         self.add_item(button)
+        self.add_item(TableButton(snapshot))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
@@ -1552,6 +1696,7 @@ class NextMatchView(discord.ui.View):
         button = discord.ui.Button(label="Next matchday", emoji="▶️", style=discord.ButtonStyle.success)
         button.callback = self.pressed
         self.add_item(button)
+        self.add_item(TableButton())
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
@@ -1684,22 +1829,11 @@ class SeasonAttacksView(discord.ui.View):
                 select.options = options[:25]
                 select.placeholder = f"Slot {slot + 1} (a legendary, or empty)"
                 continue
-            pages = [p for p in SLOT_PAGES if any(a.tier in p[3] for a in ordered)]
-            current = A.ATTACKS[slots[slot]].tier if slots[slot] else "starter"
-            auto = next((p[0] for p in SLOT_PAGES if current in p[3]), pages[0][0])
-            shown = self.pages[slot] if self.pages[slot] in [p[0] for p in pages] else auto
-            page = next(p for p in SLOT_PAGES if p[0] == shown)
-            options = [
-                discord.SelectOption(label=a.name, value=a.key, emoji=a.dot, description=a.info[:100], default=slots[slot] == a.key)
-                for a in ordered
-                if a.tier in page[3]
-            ]
-            for other in pages:
-                if other[0] != shown:
-                    count = sum(1 for a in ordered if a.tier in other[3])
-                    options.append(discord.SelectOption(label=f"Show {other[1]} attacks", value=f"page:{other[0]}", emoji=other[2], description=f"You own {count}"))
-            select.options = options[:25]
-            select.placeholder = f"Slot {slot + 1} - {page[1]} attacks"
+            pages = D.attack_pages(SLOT_PAGES, ordered)
+            shown = self.pages[slot] if self.pages[slot] in [p[0] for p in pages] else D.first_page(pages, slots[slot] or "basic")
+            page = next(p for p in pages if p[0] == shown)
+            select.options = D.page_options(pages, shown, slots, slot)
+            select.placeholder = f"Slot {slot + 1} - {page[1]} attacks{page[4]}"
 
     def make_embed(self) -> discord.Embed:
         row = self.owned[self.club_id]
@@ -1863,7 +1997,7 @@ SIZE_CHOICES = [app_commands.Choice(name=f"{n} teams ({matchdays_for(n)} matchda
 DIFF_STYLE = {
     "easy": "2 common and 1 rare attack, normal clubs",
     "medium": "1 common and 2 rare attacks, shiny clubs",
-    "hard": "1 common, 2 rare and 1 legendary attack, a prismatic, a shiny and a normal club",
+    "hard": "1 common, 2 rare and 1 legendary attack, a prismatic and two shiny clubs",
     "extreme": "1 common, 2 rare and 1 legendary attack, two prismatic clubs and a cosmic one",
 }
 
@@ -2132,7 +2266,7 @@ class LeagueBuilderView(discord.ui.View):
         return mix_counts(self.teams)
 
     def available(self) -> list:
-        taken = {t["club"] for t in self.teams} | set(self.squad)
+        taken = {t["club"] for t in self.teams}  # your own squad clubs can be opponents too
         words = [w for w in (CORE.normalise(part) for part in self.filter_text.split()) if w]
         return [c for c in self.pool if c.id not in taken and all(w in CORE.normalise(c.name) for w in words)]
 
@@ -2251,7 +2385,7 @@ class LeagueBuilderView(discord.ui.View):
             counts = mix_counts(teams)
             for cid in ids:
                 club = by_id.get(cid)
-                if club is None or cid in self.squad or any(t["club"] == cid for t in teams):
+                if club is None or any(t["club"] == cid for t in teams):
                     continue
                 if len(teams) >= self.size - 1 or counts[diff] >= self.quota[diff]:
                     break
@@ -2500,9 +2634,6 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         if picked is None:
             await interaction.followup.send(f"Pick a {family_label(family)} club from the list that appears as you type.", ephemeral=True)
             return
-        if picked.id in squad_ids(season):
-            await interaction.followup.send("That club is in your own squad, pick another one.", ephemeral=True)
-            return
         diff = difficulty.value
 
         def change(data, p, extra):
@@ -2533,7 +2664,7 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         family = squad_family(season, owned)
         if family is None:
             return []
-        taken = {t["club"] for t in season["draft"]["teams"]} | set(squad_ids(season))
+        taken = {t["club"] for t in season["draft"]["teams"]}
         words = [w for w in (CORE.normalise(part) for part in (current or "").split()) if w]
         out = []
         for club in sorted(await family_clubs(family), key=lambda c: c.name.lower()):
@@ -2792,15 +2923,13 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
     async def table(self, interaction: discord.Interaction):
         await interaction.response.defer()
         s = await load_settings()
-        _player, season = await load_season(interaction.user.id)
-        cur = season["current"]
-        if cur is None:
+        got = await table_for(interaction.user.id)
+        if got is None:
             await interaction.followup.send(f"You don't have a season going. Start one with /{GROUP} start.", ephemeral=True)
             return
-        data = await asyncio.to_thread(render_table, cur, s, interaction.user.display_name)
-        position = position_of(cur["table"])
-        row = cur["table"][0]
-        text = f"**{interaction.user.display_name}** is {ordinal(position)} with {row[4]} points (W{row[1]} D{row[2]} L{row[3]}). Next: {next_fixture_text(cur)}."
+        cur, arrows = got
+        data = await asyncio.to_thread(render_table, cur, s, interaction.user.display_name, arrows)
+        text = table_line(cur, interaction.user.display_name)
         await interaction.followup.send(content=text, file=discord.File(io.BytesIO(data), filename="table.png"), allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(name="fixtures", description="Your last results and your next matches")
