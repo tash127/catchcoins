@@ -39,7 +39,6 @@ KINDS = {
     "weekly": {"count": 5, "cooldown": timedelta(days=7), "title": "Weekly pick", "embed_title": "Pick a shiny or secret club", "footer": "Your weekly pick - choose wisely!", "again": "7 days"},
 }
 
-SLOT_W, SLOT_H, GAP, PAD, TOP = 190, 232, 14, 20, 76
 TIER_EMOJI_PICKS = {"shiny": "💎", "prismatic": "🌈"}
 
 
@@ -88,76 +87,50 @@ async def offer_rows(player, offer: list):
 # ---------------------------------------------------------------------------------------------- the picture
 
 
-def render_offer(kind: str, offer: list, clubs: dict, images: dict, is_new: list, chosen: int | None = None, name: str = "") -> bytes:
-    count = len(offer)
-    width = PAD * 2 + count * SLOT_W + (count - 1) * GAP
-    height = TOP + SLOT_H + PAD + 10
-    im = Image.new("RGB", (width, height), (28, 31, 38))
-    d = ImageDraw.Draw(im)
-    d.text((PAD, 14), KINDS[kind]["title"], font=CORE.get_font(36), fill=(255, 255, 255))
-    d.text((PAD, 52), (name + "  ·  " if name else "") + ("Pick one to keep" if chosen is None else "Picked!"), font=CORE.get_font(16), fill=(160, 168, 182))
-    font_small = CORE.get_font(16)
-    font_tag = CORE.get_font(15)
+def render_offer(kind: str, offer: list, clubs: dict, images: dict, is_new: list, chosen: int | None, name: str, theme: dict) -> bytes:
+    """The options drawn exactly like /club gallery slots (the player's theme, the shiny shine and sparkles, prismatic background,
+    tier symbols, legacy star, secret mark), with the button number top left and (New) under the name."""
+    entries = []
     for index, (club_id, tier) in enumerate(offer):
-        club = clubs.get(club_id)
-        x = PAD + index * (SLOT_W + GAP)
-        y = TOP
-        slot = Image.new("RGBA", (SLOT_W, SLOT_H), (0, 0, 0, 0))
-        if tier in ("shiny", "prismatic"):
-            art = CORE.slot_art(tier, SLOT_W, SLOT_H, 16)
-            slot.paste(art, (0, 0), art)
+        marks = (tier,) if tier in ("shiny", "prismatic") else ()
+        entries.append((clubs[club_id], True, tier, index + 1, 1, marks, "(New)" if is_new[index] else ""))
+    page = {"title": KINDS[kind]["title"], "entries": entries, "cols": len(offer), "rows": 1, "numbered": True, "notes": True,
+            "count_text": "Pick one" if chosen is None else "Picked!"}
+    data = CORE.build_gallery_page(page, images, theme, f"{name}'s picks")
+    if chosen is None:
+        return data
+    im = Image.open(io.BytesIO(data)).convert("RGB")
+    sw, sh, pad, header = CORE.GALLERY_SLOT_W, CORE.GALLERY_SLOT_H + 22, CORE.GALLERY_PAD, CORE.GALLERY_HEADER
+    for index in range(len(offer)):
+        x = pad + index * (sw + pad)
+        y = header + pad
+        box = (x, y, x + sw, y + sh)
+        mask = Image.new("L", (sw, sh), 0)
+        ImageDraw.Draw(mask).rounded_rectangle([0, 0, sw - 1, sh - 1], radius=22, fill=255)
+        if index != chosen:  # the ones you didn't take: grey and dim
+            region = im.crop(box)
+            grey = ImageOps.grayscale(region).convert("RGB")
+            dim = Image.blend(grey, Image.new("RGB", grey.size, theme["bg"]), 0.5)
+            im.paste(dim, (x, y), mask)
         else:
-            ImageDraw.Draw(slot).rounded_rectangle([0, 0, SLOT_W, SLOT_H], 16, fill=(40, 44, 54))
-        sd = ImageDraw.Draw(slot)
-        data = images.get(club_id)
-        if data:
-            try:
-                logo = Image.open(io.BytesIO(data)).convert("RGBA")
-                logo.thumbnail((124, 124), Image.LANCZOS)
-                slot.paste(logo, ((SLOT_W - logo.width) // 2, 34 + (124 - logo.height) // 2), logo)
-            except Exception:
-                pass
-        label = CORE.fit_text(sd, club.name if club else "?", font_small, SLOT_W - 16)
-        sd.text((SLOT_W // 2, SLOT_H - 46), label, font=font_small, fill=(240, 242, 248), anchor="mm", stroke_width=2, stroke_fill=(20, 22, 30))
-        if is_new[index]:
-            sd.text((SLOT_W // 2, SLOT_H - 24), "(New)", font=font_tag, fill=(120, 230, 150), anchor="mm", stroke_width=2, stroke_fill=(20, 22, 30))
-        border = (125, 214, 245) if tier == "shiny" else (255, 255, 255) if tier == "prismatic" else (70, 76, 90)
-        sd.rounded_rectangle([0, 0, SLOT_W - 1, SLOT_H - 1], 16, outline=border, width=4 if tier != "normal" else 3)
-        # the number, top left
-        sd.ellipse([8, 8, 44, 44], fill=(20, 22, 34), outline=(255, 255, 255), width=2)
-        sd.text((26, 26), str(index + 1), font=CORE.get_font(24), fill=(255, 255, 255), anchor="mm")
-        # the tier mark, top right
-        if tier == "shiny":
-            px, py = SLOT_W - 24, 26
-            sd.polygon([(px, py - 14), (px + 15, py), (px, py + 16), (px - 15, py)], fill=(125, 214, 245), outline=(255, 255, 255))
-        elif club is not None and getattr(club, "is_secret", False):
-            sd.rounded_rectangle([SLOT_W - 82, 12, SLOT_W - 8, 38], 10, fill=(20, 22, 34), outline=(255, 255, 255), width=2)
-            sd.text((SLOT_W - 45, 25), "SECRET", font=CORE.get_font(14), fill=(255, 255, 255), anchor="mm")
-        if chosen is not None:
-            if index != chosen:
-                grey = ImageOps.grayscale(slot.convert("RGB")).convert("RGB")
-                dim = Image.blend(grey, Image.new("RGB", grey.size, (28, 31, 38)), 0.45).convert("RGBA")
-                dim.putalpha(slot.getchannel("A"))
-                slot = dim
-            else:
-                cd = ImageDraw.Draw(slot)
-                cd.rounded_rectangle([0, 0, SLOT_W - 1, SLOT_H - 1], 16, outline=(80, 200, 120), width=6)
-                cd.ellipse([SLOT_W - 46, SLOT_H - 46 - 40, SLOT_W - 10, SLOT_H - 10 - 40], fill=(70, 190, 110))
-                cd.line([(SLOT_W - 38, SLOT_H - 68), (SLOT_W - 31, SLOT_H - 60), (SLOT_W - 19, SLOT_H - 77)], fill=(255, 255, 255), width=4)
-        im.paste(slot, (x, y), slot)
+            d = ImageDraw.Draw(im)
+            d.rounded_rectangle(box, radius=22, outline=(80, 200, 120), width=8)
+            cx, cy = x + sw - 36, y + sh - 36
+            d.ellipse([cx - 22, cy - 22, cx + 22, cy + 22], fill=(70, 190, 110), outline=(255, 255, 255), width=2)
+            d.line([(cx - 11, cy), (cx - 3, cy + 9), (cx + 12, cy - 9)], fill=(255, 255, 255), width=5)
     out = io.BytesIO()
     im.save(out, "PNG")
     return out.getvalue()
 
 
-async def offer_picture(kind: str, offer: list, clubs: dict, is_new: list, chosen: int | None, name: str):
+async def offer_picture(kind: str, offer: list, clubs: dict, is_new: list, chosen: int | None, name: str, theme: dict):
     images = {}
     for club_id, club in clubs.items():
         try:
             images[club_id] = await asyncio.to_thread(CORE.read_image, club)
         except Exception:
             log.warning("Could not read a club image for /picks", exc_info=True)
-    return await asyncio.to_thread(render_offer, kind, offer, clubs, images, is_new, chosen, name)
+    return await asyncio.to_thread(render_offer, kind, offer, clubs, images, is_new, chosen, name, theme)
 
 
 def tier_text(tier: str) -> str:
@@ -244,9 +217,9 @@ async def claim_pick(user_id: int, kind: str, offer: list, index: int):
 
 
 class PicksView(discord.ui.View):
-    def __init__(self, user_id: int, kind: str, offer: list, clubs: dict, is_new: list, name: str):
+    def __init__(self, user_id: int, kind: str, offer: list, clubs: dict, is_new: list, name: str, theme: dict):
         super().__init__(timeout=VIEW_SECONDS)
-        self.user_id, self.kind, self.offer, self.clubs, self.is_new, self.name = user_id, kind, offer, clubs, is_new, name
+        self.user_id, self.kind, self.offer, self.clubs, self.is_new, self.name, self.theme = user_id, kind, offer, clubs, is_new, name, theme
         self.message = None
         self.busy = False
         self.finished = False
@@ -283,7 +256,7 @@ class PicksView(discord.ui.View):
             self.finished = True
             for child in self.children:
                 child.disabled = True
-            file = discord.File(io.BytesIO(await offer_picture(self.kind, self.offer, self.clubs, self.is_new, index, self.name)), filename="picks.png")
+            file = discord.File(io.BytesIO(await offer_picture(self.kind, self.offer, self.clubs, self.is_new, index, self.name, self.theme)), filename="picks.png")
             embed = offer_embed(self.kind, self.offer, self.clubs, self.is_new, index)
             try:
                 await interaction.edit_original_response(embed=embed, attachments=[file], view=self)
@@ -338,8 +311,9 @@ async def run_picks(interaction: discord.Interaction, kind: str):
         return
     await interaction.response.defer()
     name = interaction.user.display_name
-    file = discord.File(io.BytesIO(await offer_picture(kind, offer, clubs, is_new, None, name)), filename="picks.png")
-    view = PicksView(user_id, kind, offer, clubs, is_new, name)
+    theme = CORE.get_theme(player.extra_data)
+    file = discord.File(io.BytesIO(await offer_picture(kind, offer, clubs, is_new, None, name, theme)), filename="picks.png")
+    view = PicksView(user_id, kind, offer, clubs, is_new, name, theme)
     view.message = await interaction.followup.send(embed=offer_embed(kind, offer, clubs, is_new), file=file, view=view, wait=True)
 
 
