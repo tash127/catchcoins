@@ -23,12 +23,12 @@ import asyncio
 import io
 import logging
 import random
+import types
 from datetime import date, timedelta
 
 import discord
 from discord import app_commands
 from discord.ext import commands
-from PIL import Image, ImageDraw
 
 from bd_models.models import Player
 from catchcoins.models import BingoCard, Club
@@ -439,70 +439,26 @@ async def reroll(user_id: int, index: int):
 # ---- the picture ------------------------------------------------------------------------------------------------------
 
 
-TILE = 160
-GAP = 10
-PAD = 30
-TOP = 120
-BOTTOM = 0  # no text under the grid: the clubs get the room
-LOGO = 142  # the biggest a club logo is drawn (square box); there is no name under it
-
-
-def render_card(card: dict, clubs: dict, images: dict, name: str = "") -> bytes:
-    """The card as a picture. clubs: {id: Club}, images: {id: bytes of the club logo}."""
-    width = PAD * 2 + GRID * TILE + (GRID - 1) * GAP
-    height = TOP + GRID * TILE + (GRID - 1) * GAP + BOTTOM + PAD
-    im = Image.new("RGB", (width, height), (28, 31, 38))
-    d = ImageDraw.Draw(im)
-    d.text((PAD, 24), "Collection Bingo", font=CORE.get_font(44), fill=(255, 255, 255))
-    sub = f"Card #{card.get('n', 1)}" + (f"  ·  {name}" if name else "")
-    d.text((PAD, 78), sub, font=CORE.get_font(20), fill=(160, 168, 182))
+def render_card(card: dict, clubs: dict, images: dict, name: str = "", theme: dict | None = None) -> bytes:
+    """The card as a picture, drawn with the very same slots as /club gallery (the player's theme, the shiny shine and sparkles, the
+    tier symbol top right, legacy star and so on), with no club names so the logos are big. clubs: {id: Club}, images: {id: logo bytes}."""
+    theme = theme or CORE.get_theme({})
+    entries, ticked = [], set()
     for index, tile in enumerate(card["tiles"]):
-        r, c = divmod(index, GRID)
-        x = PAD + c * (TILE + GAP)
-        y = TOP + r * (TILE + GAP)
-        kind = tile["kind"]
-        if kind == "prismatic":
-            art = CORE.slot_art("prismatic", TILE, TILE, 16)
-            im.paste(art, (x, y), art)
-        elif kind == "shiny":
-            art = CORE.slot_art("shiny", TILE, TILE, 16)
-            im.paste(art, (x, y), art)
-        else:
-            d.rounded_rectangle([x, y, x + TILE, y + TILE], 16, fill=(40, 44, 54))
-        d = ImageDraw.Draw(im)
-        border = (125, 214, 245) if kind == "shiny" else (255, 255, 255) if kind == "prismatic" else (70, 76, 90)
-        d.rounded_rectangle([x, y, x + TILE, y + TILE], 16, outline=border, width=4 if kind != "normal" else 3)
-        if kind == "prismatic":
-            cx, cy = x + TILE // 2, y + 68
-            d.ellipse([cx - 46, cy - 46, cx + 46, cy + 46], fill=(20, 20, 34), outline=(255, 255, 255), width=3)
-            d.text((cx, cy), "?", font=CORE.get_font(62), fill=(255, 255, 255), anchor="mm")
-            d.text((x + TILE // 2, y + TILE - 16), "Wildcard", font=CORE.get_font(21), fill=(255, 255, 255), anchor="mm", stroke_width=3, stroke_fill=(20, 20, 34))
-        else:
-            data = images.get(tile["club"])
-            if data:
-                try:
-                    logo = Image.open(io.BytesIO(data)).convert("RGBA")
-                    logo.thumbnail((LOGO, LOGO), Image.LANCZOS)
-                    im.paste(logo, (x + (TILE - logo.width) // 2, y + (TILE - logo.height) // 2), logo)
-                except Exception:
-                    pass
-            if kind == "shiny":
-                px, py = x + TILE - 22, y + 22
-                d.polygon([(px, py - 13), (px + 14, py), (px, py + 15), (px - 14, py)], fill=(125, 214, 245), outline=(255, 255, 255))
         if tile["done"]:
-            ov = Image.new("RGBA", (TILE, TILE), (0, 0, 0, 0))
-            ImageDraw.Draw(ov).rounded_rectangle([0, 0, TILE, TILE], 16, fill=(20, 80, 40, 130))
-            im.paste(ov, (x, y), ov)
-            d = ImageDraw.Draw(im)
-            d.rounded_rectangle([x, y, x + TILE, y + TILE], 16, outline=(80, 200, 120), width=4)
-            d.ellipse([x + 8, y + 8, x + 40, y + 40], fill=(70, 190, 110))
-            d.line([(x + 16, y + 25), (x + 22, y + 32), (x + 33, y + 17)], fill=(255, 255, 255), width=4)
-    out = io.BytesIO()
-    im.save(out, "PNG")
-    return out.getvalue()
+            ticked.add(index)
+        if tile["kind"] == "prismatic":
+            entries.append((None, False, "normal", index + 1, 1, ()))
+            continue
+        club = clubs.get(tile["club"]) or types.SimpleNamespace(id=-1, name="?", is_secret=False, featured=False, is_legacy=False)
+        shiny = tile["kind"] == "shiny"
+        entries.append((club, True, "shiny" if shiny else "normal", index + 1, 1, ("shiny",) if shiny else ()))
+    done = len(ticked)
+    page = {"title": "Collection Bingo", "entries": entries, "cols": GRID, "rows": GRID, "no_names": True, "ticked": ticked, "count_text": f"{done}/{TILES}"}
+    return CORE.build_gallery_page(page, images, theme, f"Card #{card.get('n', 1)}" + (f"  ·  {name}" if name else ""))
 
 
-async def load_card_art(card: dict, name: str = ""):
+async def load_card_art(card: dict, name: str = "", theme: dict | None = None):
     """(png bytes, {club id: Club}) for a card."""
     ids = [t["club"] for t in card["tiles"] if t["club"]]
     clubs = {c.id: c async for c in Club.objects.filter(id__in=ids)}
@@ -512,7 +468,7 @@ async def load_card_art(card: dict, name: str = ""):
             images[club_id] = await asyncio.to_thread(CORE.read_image, club)
         except Exception:
             log.warning("Could not read a club image for the bingo card", exc_info=True)
-    data = await asyncio.to_thread(render_card, card, clubs, images, name)
+    data = await asyncio.to_thread(render_card, card, clubs, images, name, theme)
     return data, clubs
 
 
@@ -549,11 +505,13 @@ async def card_payload(user_id: int, name: str = ""):
         if row is None:
             return None
         card = row.data
+        owner, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        theme = CORE.get_theme(owner.extra_data)
         notices = card.get("notices")
         if notices:  # they are on the card now, no need to send them again
             card["notices"] = []
             await row.asave(update_fields=["data", "updated"])
-    data, clubs = await load_card_art(card, name)
+    data, clubs = await load_card_art(card, name, theme)
     return card_embed(card, clubs), discord.File(io.BytesIO(data), filename="bingo_card.png"), card, clubs
 
 
