@@ -112,7 +112,6 @@ class Attack:
     lock: int = 0  # the attack their club uses next can't be used for this many of their turns (Hold Up Play)
     snipe: int = 0  # a bench club of theirs with this much HP or less is knocked out (Brexit Tackle)
     goodbye: bool = False  # your active club faints, the next one comes in at full HP and on its first turn may use 2 attacks at once, ignoring cooldowns (Super Sub)
-    pick_hit: int = 0  # damage to ONE club of theirs that you choose (Max Effort Sprint)
     odyssey_mult: int = 1  # the damage is multiplied by this in an Odyssey (Riptide Champion)
     per_special: int = 0  # plus this much for every cosmic, eclipse or supernova club in the match, on both sides, fainted ones too (Gravity Wall)
     per_alive: int = 0  # damage to the active club: this much for every living club of yours (Team Spirit)
@@ -150,7 +149,7 @@ class Attack:
         """Everything it deals when it hits all three clubs (a rough size of the attack)."""
         return (
             self.active * self.hits + self.bench_each * 2 + self.all_each * 3 + self.most_hp + self.least_hp + self.bench_most
-            + self.drain * self.drain_turns * (3 if self.drain_all else 1) + self.random_hit * self.random_times + self.pick_hit
+            + self.drain * self.drain_turns * (3 if self.drain_all else 1) + self.random_hit * self.random_times
             + sum(self.seq) + self.pincer * 2 + self.starburst
         )
 
@@ -243,7 +242,7 @@ ATTACK_LIST = (
     _a("glove", "Dexter Glove", "ultimate", "Steal 50 HP from the active club and add it to yours, up to 50 above max", active=50, steal=50),
     _a("pulga", "Pulga's Instinct", "ultimate", "50% chance to deal 300 to the active club, otherwise 0", active=300, chance=50),
     _a("krnl", "Krnl Superuser", "ultimate", "50 to every club each turn for 2 turns (300 in all), your clubs lose 5 each turn for 2 turns", drain=50, drain_turns=2, drain_all=True, self_drain=5, self_drain_turns=2),
-    _a("vsyk", "Max Effort Sprint", "ultimate", "100 to a club of theirs that you choose", pick_hit=100),
+    _a("vsyk", "Max Effort Sprint", "ultimate", "141 to a random club of theirs", random_hit=141),
     _a("goldcard", "Gold Card", "ultimate", "Their next turn is skipped so you attack again, and your cooldowns go down by 1", extra_turn=True, cd_minus=1),
     _a("lifeline", "Miracle Lifeline", "ultimate", "Bring back one fainted club with half its HP", revive=50),
     _a("glow", "Ayxanov Glow", "ultimate", "Heal all your clubs 30 HP, a club already at full HP gets +30 max HP (once)", glow=30),
@@ -548,7 +547,7 @@ class Battle:
             if i == ambi_slot or k is None or (club.cd.get(k, 0) > 0 and not club.free_first):
                 continue
             a = ATTACKS[k]
-            if a.double or a.goodbye or a.pick_hit or a.repeat_last or a.tier == "ultimate" or self._single_block(side, a):
+            if a.double or a.goodbye or a.repeat_last or a.tier == "ultimate" or self._single_block(side, a):
                 continue
             out.append(i)
         return out
@@ -564,14 +563,14 @@ class Battle:
         if not club.free_first or slot >= len(club.attacks) or club.attacks[slot] is None:
             return []
         first = ATTACKS[club.attacks[slot]]
-        if first.double or first.goodbye or first.pick_hit or first.repeat_last:
+        if first.double or first.goodbye or first.repeat_last:
             return []
         out = []
         for i, k in enumerate(club.attacks):
             if i == slot or k is None:
                 continue
             a = ATTACKS[k]
-            if a.double or a.goodbye or a.pick_hit or a.repeat_last or self._single_block(side, a):
+            if a.double or a.goodbye or a.repeat_last or self._single_block(side, a):
                 continue
             out.append(i)
         return out
@@ -1056,8 +1055,6 @@ class Battle:
                     entry[0] += victim.hp
                     entry[2] = "knocked out outright"
                     victim.hp = 0
-            if atk.pick_hit:  # the player chooses the club (a bot, or a hypnotised attack, picks a random one)
-                hit(target if (target is not None and not reflected and target in alive) else self.rng.choice(alive), atk.pick_hit)
             if atk.key in me.attack_tokens:  # the Attack Token: extra damage on top of whatever the attack does
                 hit(active_index, TOKEN_ACTIVE, boost=False)
                 for i in bench:
@@ -1495,7 +1492,7 @@ def bot_pick_club(battle: Battle, side: int, rng=None) -> int:
     return max(alive, key=lambda i: (s.clubs[i].hp, -i))
 
 
-BOT_NEVER = ("ambi", "irish", "vsyk", "again", "goldengoal")  # attacks a bot never uses (it can't pick two attacks, judge a sacrifice or choose a target); bots only get an ultimate as an Odyssey boss
+BOT_NEVER = ("ambi", "irish", "vsyk", "again", "goldengoal")  # attacks a bot never uses (it can't pick two attacks or judge a sacrifice; Max Effort Sprint is kept from them too, it is too strong without counterplay); bots only get an ultimate as an Odyssey boss
 BOSS_ULTIMATES = tuple(a.key for a in ATTACK_LIST if a.tier == "ultimate" and a.key not in BOT_NEVER)  # what an Odyssey boss can hold
 
 
