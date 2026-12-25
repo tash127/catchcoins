@@ -1269,10 +1269,6 @@ class Match:
                 view = PairView(self, side, slot)
                 await interaction.response.send_message(embed=view.make_embed(), view=view, ephemeral=True)
                 return
-            if A.ATTACKS[key].pick_hit:  # Max Effort Sprint: pick the club that takes the hit
-                view = TargetView(self, side, slot)
-                await interaction.response.send_message(embed=view.make_embed(), view=view, ephemeral=True)
-                return
             await interaction.response.defer()
             self.cancel_timer()
             b.sides[side].missed = 0
@@ -1323,28 +1319,6 @@ class Match:
             await interaction.response.edit_message(content="Both attacks are on their way!" if second is not None else "Your attack is on its way!", embed=None, view=None)
             self.cancel_timer()
             b.sides[side].missed = 0
-            self.log.extend(events)
-            self.turn_started = False
-            await self.advance()
-
-    async def on_target(self, interaction: discord.Interaction, slot: int, target: int):
-        """Max Effort Sprint with the club chosen to take the hit."""
-        async with self.lock:
-            b = self.battle
-            side = self.side_of(interaction.user.id)
-            if self.done or side is None or b.need_pick or b.turn != side:
-                await interaction.response.edit_message(content="It isn't your turn any more.", embed=None, view=None)
-                return
-            key = b.active_club(side).attacks[slot]
-            try:
-                events = b.act(slot, target=target)
-            except ValueError as error:
-                await interaction.response.edit_message(content=f"{error}", embed=None, view=None)
-                return
-            await interaction.response.edit_message(content="The sprint is on its way!", embed=None, view=None)
-            self.cancel_timer()
-            b.sides[side].missed = 0
-            self.uses.setdefault(side, []).append(key)
             self.log.extend(events)
             self.turn_started = False
             await self.advance()
@@ -1555,30 +1529,6 @@ class PairView(discord.ui.View):
     async def alone_pressed(self, interaction: discord.Interaction):
         self.stop()
         await self.match.on_pair(interaction, self.slot, None)
-
-
-class TargetView(discord.ui.View):
-    """Max Effort Sprint: choose which club of theirs takes the 100."""
-
-    def __init__(self, match: Match, side: int, slot: int):
-        super().__init__(timeout=60)
-        self.match, self.side, self.slot = match, side, slot
-        foe = match.battle.sides[1 - side]
-        options = [
-            discord.SelectOption(label=f"{foe.clubs[i].name} ({foe.clubs[i].hp} HP)"[:100], value=str(i), description="The active club" if i == foe.active else "On the bench")
-            for i in foe.alive_clubs()
-        ]
-        select = discord.ui.Select(placeholder="Which club takes the hit?", options=options[:25])
-        select.callback = self.picked
-        self.select = select
-        self.add_item(select)
-
-    def make_embed(self) -> discord.Embed:
-        return discord.Embed(title="Max Effort Sprint", description="Pick the club of theirs that takes 100.", color=CORE.GOLD)
-
-    async def picked(self, interaction: discord.Interaction):
-        self.stop()
-        await self.match.on_target(interaction, self.slot, int(self.select.values[0]))
 
 
 class MatchView(discord.ui.View):
