@@ -3293,12 +3293,26 @@ def draw_frame_badges(canvas, draw, entries, theme):
         draw.text((x + (sw - draw.textlength(label, font=name_font)) / 2, y + sh - 42), label, font=name_font, fill=theme["text"] if unlocked else theme["line"])
 
 
+def draw_ticked(canvas, x: int, y: int, sw: int, sh: int):
+    """/bingo card: a ticked square gets a green tint, a green border and a tick in the top left corner."""
+    over = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    ImageDraw.Draw(over).rounded_rectangle([0, 0, sw - 1, sh - 1], radius=22, fill=(20, 90, 45, 120))
+    canvas.paste(over, (x, y), over)
+    d = ImageDraw.Draw(canvas)
+    d.rounded_rectangle([x, y, x + sw - 1, y + sh - 1], radius=22, outline=(80, 200, 120), width=6)
+    d.ellipse([x + 10, y + 10, x + 54, y + 54], fill=(70, 190, 110), outline=(255, 255, 255), width=2)
+    d.line([(x + 21, y + 33), (x + 29, y + 42), (x + 44, y + 22)], fill=(255, 255, 255), width=6)
+
+
 def build_gallery_page(page, images, theme, album_title: str) -> bytes:
     cols, rows = page.get("cols", GALLERY_COLS), page.get("rows", GALLERY_ROWS)
     noted = bool(page.get("notes"))  # /picks: a small line under every name ("(New)"), so the slot is a bit taller
     extra = 22 if noted else 0
     sw, sh, pad, header = GALLERY_SLOT_W, GALLERY_SLOT_H + extra, GALLERY_PAD, GALLERY_HEADER
     lh = sh - extra  # the height the logo and the name are laid out in
+    names = not page.get("no_names")  # /bingo card: no name under the logo, so the logo gets the room
+    name_room = 100 if names else 62
+    ticked = page.get("ticked") or ()  # /bingo card: positions that are ticked (green tint, tick, green border)
     width = cols * sw + (cols + 1) * pad
     height = header + rows * sh + (rows + 1) * pad
     canvas = Image.new("RGB", (width, height), theme["bg"])
@@ -3343,6 +3357,19 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
         x = pad + col * (sw + pad)
         y = header + pad + row * (sh + pad)
 
+        if club is None:  # /bingo card: the wildcard square in the middle (any prismatic or cosmic club)
+            draw.rounded_rectangle([x, y, x + sw, y + sh], radius=22, fill=theme["slot"], outline=(255, 255, 255, 255), width=6)
+            art = slot_art("prismatic", sw + 1, sh + 1, 22, (sw - 40, lh - name_room), 36 + (lh - name_room) // 2, True)
+            canvas.paste(art, (x, y), art)
+            draw.rounded_rectangle([x, y, x + sw, y + sh], radius=22, outline=(255, 255, 255, 255), width=6)
+            cx, cy = x + sw // 2, y + sh // 2 - 14
+            draw.ellipse([cx - 62, cy - 62, cx + 62, cy + 62], fill=(20, 20, 34, 255), outline=(255, 255, 255, 255), width=4)
+            draw.text((cx, cy), "?", font=get_font(84), fill=(255, 255, 255, 255), anchor="mm")
+            draw.text((x + sw // 2, y + sh - 34), "Wildcard", font=get_font(30), fill=(255, 255, 255, 255), anchor="mm", stroke_width=3, stroke_fill=(20, 20, 34, 255))
+            if position in ticked:
+                draw_ticked(canvas, x, y, sw, sh)
+            continue
+
         special = owned and tier != "normal"
         secret = club.is_secret  # the purple border shows before you catch it, like the legacy and featured ones
         outline, line_width = theme["line"], 2
@@ -3361,7 +3388,7 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
 
         on_art = owned and tier in ART_TIERS
         if on_art:
-            art = slot_art(tier, sw + 1, sh + 1, 22, (sw - 40, lh - 100), 36 + (lh - 100) // 2, True)
+            art = slot_art(tier, sw + 1, sh + 1, 22, (sw - 40, lh - name_room), 36 + (lh - name_room) // 2, True)
             canvas.paste(art, (x, y), art)
             draw.rounded_rectangle(box, radius=22, outline=outline, width=line_width)
 
@@ -3370,14 +3397,16 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
             if data:
                 try:
                     with Image.open(io.BytesIO(data)) as source:
-                        logo = ImageOps.contain(source.convert("RGBA"), (sw - 40, lh - 100))
+                        logo = ImageOps.contain(source.convert("RGBA"), (sw - 40, lh - name_room))
                     logo = apply_tier(logo, tier)
-                    canvas.paste(logo, (x + (sw - logo.width) // 2, y + 36 + (lh - 100 - logo.height) // 2), logo)
+                    canvas.paste(logo, (x + (sw - logo.width) // 2, y + 36 + (lh - name_room - logo.height) // 2), logo)
                 except Exception:
                     log.exception("Could not draw a gallery image")
-            name = fit_text(draw, club.name, name_font, sw - 24)
+            name = fit_text(draw, club.name, name_font, sw - 24) if names else ""
             name_width = draw.textlength(name, font=name_font)
-            if on_art:
+            if not names:
+                pass
+            elif on_art:
                 draw.text(
                     (x + (sw - name_width) / 2, y + lh - 44),
                     name,
@@ -3404,6 +3433,8 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
                 )
                 draw.text((x + 18, y + 12), badge, font=badge_font, fill=(255, 255, 255, 255))
             symbols_width = draw_tier_symbols(canvas, draw, x + sw - 10, y + 8, marks)
+            if position in ticked:
+                draw_ticked(canvas, x, y, sw, sh)
         else:
             symbols_width = 0
             mark_width = draw.textlength("?", font=mark_font)
