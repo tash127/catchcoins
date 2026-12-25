@@ -214,7 +214,8 @@ CRAFTS_KEY = "catchcoins_crafts"  # saved per player: {club id: times crafted wi
 PASS_FRAMES = ("aurora", "lava", "artdeco", "blossom", "frost", "circuit")  # frames that only come from the club pass
 PASS_FRAME_NOTE = "obtainable through club pass"
 PASS_XP = {"normal": 1, "legacy": 2, "shiny": 2, "prismatic": 3, "cosmic": 3, "eclipse": 4, "supernova": 5}  # club pass XP per club received (no stacking)
-FRAME_PUZZLE_WINS = 25  # puzzles (normal or hard) you must win to unlock the Puzzle master frame
+FRAME_PUZZLE_WINS = 50  # puzzles (normal or hard) you must win to unlock the Puzzle master frame
+FRAME_PUZZLE_OLD = 25  # the old rule: players who already had this many wins when the rule changed keep the frame (see puzzle_frame_earned)
 FRAME_SCOUTS = 50  # scouting missions (any mode, failed ones too) that unlock the Cloud Nine frame
 FRAME_GLOVES_SAVES = 100  # saves in /penalty goalkeeper that unlock the Golden gloves frame
 FRAME_ODYSSEYS = 5  # the old rule for the Tidebound frame (5 Odysseys finished): players who reached it keep the frame. Now: win one with all 3 clubs alive
@@ -446,7 +447,7 @@ PUZZLE_KEY = "catchcoins_puzzle"
 PUZZLE_COOLDOWN = timedelta(minutes=15)  # a new /club puzzle every 15 minutes, counted from when you first open it
 HARDPUZZLE_COOLDOWN = timedelta(minutes=30)  # a new /club puzzle-hard every 30 minutes (each puzzle has its own timer)
 PUZZLE_GRID = 4  # the logo is cut into GRID x GRID squares (4 x 4 = 16)
-PUZZLE_REVEAL = (2, 4, 6)  # squares shown on try 1, try 2 and try 3
+PUZZLE_REVEAL = (3, 5, 8)  # squares shown on try 1, try 2 and try 3
 PUZZLE_TRIES = len(PUZZLE_REVEAL)  # tries per puzzle (3)
 PUZZLE_REWARDS = (50, 25, 15)  # coins for winning on try 1, 2 and 3 (you also get the club)
 PUZZLE_LOSS_COINS = 10  # coins you get for losing (no club)
@@ -1213,6 +1214,11 @@ async def record_find(player: Player, club: Club, tier: str = "normal", source: 
         updates["last_source"] = source[:24]
     if updates:
         await ClubOwnership.objects.filter(pk=ownership.pk).aupdate(**updates)
+    if track and source != "trade":  # Collection Bingo: every copy ticks a tile, except copies from a trade or only given back
+        try:
+            await load_sibling("bingo").on_gain(player, club.id, tier, source)
+        except Exception:
+            log.exception("Could not tick the bingo card")
     return is_new
 
 
@@ -3113,9 +3119,9 @@ async def frame_lock_reason(player: Player, key: str) -> str | None:
             return None
         return "finish 1st in a /season league"
     if key == "puzzlemaster":
-        if int(stats.get("puzzle_wins", 0) or 0) >= FRAME_PUZZLE_WINS:
+        if puzzle_frame_earned(stats):
             return None
-        return f"win {FRAME_PUZZLE_WINS} puzzles with /{CLUB_GROUP} puzzle or /{CLUB_GROUP} puzzle-hard"
+        return f"win {FRAME_PUZZLE_WINS} puzzles with /{CLUB_GROUP} puzzle or /{CLUB_GROUP} puzzle-hard ({min(int(stats.get('puzzle_wins', 0) or 0), FRAME_PUZZLE_WINS)}/{FRAME_PUZZLE_WINS})"
     if key in OWNERSHIP_FRAMES:
         rows = [(row[0], row[1]) async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "family_id")]
         owned = {
@@ -3577,7 +3583,8 @@ def _build_quest_pool():
     _quest("buy2", "easy", "buy", "Buy {target} club packs", 2, _event("buy_pack", amount=lambda e, q: e["n"]))
     _quest("playbot5", "easy", "botwin", "Play {target} games of /penalty bot", 5, _event("penalty", lambda e, q: e["mode"] == "bot" and e["completed"]))
     _quest("winlong1", "easy", "longwin", "Win a long game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
-    _quest("puzzle1", "easy", "puzzle", "Win a puzzle with /club puzzle", 1, _event("puzzle", lambda e, q: e["win"]))
+    _quest("puzzle1", "easy", "puzzle", "Win a puzzle with /club puzzle", 1, _event("puzzle", lambda e, q: e["win"]), hidden=True)  # old version (kept so saved quests still work)
+    _quest("puzzle_e3", "easy", "puzzle", "Win {target} puzzles with /club puzzle", 3, _event("puzzle", lambda e, q: e["win"]))
     _quest("derby_play1", "easy", "derby", "Play 1 Derby Clash game with /derbyclash standard", 1, _event("derby"))
     _quest("season1", "easy", "season", "Play {target} Season game with /season matchday", 1, _event("season"))
     _quest("odyssey_play1", "easy", "derby_odyssey", "Play 1 Derby Clash Odyssey with /derbyclash odyssey", 1, _event("odyssey_start"))
@@ -3651,7 +3658,8 @@ def _build_quest_pool():
     _quest("prismatic1", "medium", "prismatic", "Catch a prismatic club", 1, _event("catch", lambda e, q: e["tier"] == "prismatic"), luck=True)
     _quest("winbot10m", "medium", "botwin", "Win {target} games of /penalty bot", 10, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]))
     _quest("winlong5", "medium", "longwin", "Win {target} long games of /penalty bot", 5, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
-    _quest("puzzle3", "medium", "puzzle", "Win {target} puzzles with /club puzzle", 3, _event("puzzle", lambda e, q: e["win"]))
+    _quest("puzzle3", "medium", "puzzle", "Win {target} puzzles with /club puzzle", 3, _event("puzzle", lambda e, q: e["win"]), hidden=True)
+    _quest("puzzle_m5", "medium", "puzzle", "Win {target} puzzles with /club puzzle", 5, _event("puzzle", lambda e, q: e["win"]))
     _quest("frag2", "medium", "fragment", "Find {target} league logo fragments", 2, _event("fragment"), luck=True, needs="fragments")
     _quest("winbot3", "medium", "botwin", "Win {target} games of /penalty bot", 3, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]), hidden=True)
     _quest("freeplaywin10", "medium", "freeplay", "Win {target} games of /penalty freeplay", 10, _event("penalty", lambda e, q: e["mode"] == "freeplay" and e["win"]))
@@ -3679,7 +3687,9 @@ def _build_quest_pool():
     _quest("derby_win3", "medium", "derby", "Win {target} Derby Clash games (any difficulty)", 3, _event("derby", lambda e, q: e["win"] and e["mode"] != "friend"))
     _quest("derby_friend1", "medium", "derby", "Win 1 Derby Clash game against a friend with /derbyclash standard", 1, _event("derby", lambda e, q: e["win"] and e["mode"] == "friend"))
     _quest("roulette_win3", "medium", "derby_roulette", "Win {target} Derby Clash games with /derbyclash roulette", 3, _event("derby", lambda e, q: e["win"] and bool(e.get("roulette"))))
-    _quest("hardpuzzle1", "medium", "hardpuzzle", "Win a hard puzzle with /club puzzle-hard", 1, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
+    _quest("hardpuzzle1", "medium", "hardpuzzle", "Win a hard puzzle with /club puzzle-hard", 1, _event("puzzle", lambda e, q: e["win"] and e.get("hard")), hidden=True)
+    _quest("hardpuzzle_e1", "easy", "hardpuzzle", "Win a hard puzzle with /club puzzle-hard", 1, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
+    _quest("hardpuzzle_m2", "medium", "hardpuzzle", "Win {target} hard puzzles with /club puzzle-hard", 2, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
     _quest("buyticket5", "medium", "lottery", "Buy {target} lottery tickets", 5, _event("buy_ticket", lambda e, q: not e["gold"], amount=lambda e, q: e["n"]))
 
     # ---- hard
@@ -3714,7 +3724,8 @@ def _build_quest_pool():
     _quest("winbot25", "hard", "botwin", "Win {target} games of /penalty bot", 25, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]))
     _quest("winlong15", "hard", "longwin", "Win {target} long games of /penalty bot", 15, _event("penalty", lambda e, q: e["mode"] == "bot" and e["long"] and e["win"]))
     _quest("perfect_long", "hard", "longperfect", "Score all 10 kicks in a long /penalty bot game", 1, _event("penalty", lambda e, q: e["perfect_long"]))
-    _quest("puzzle5", "hard", "puzzle", "Win {target} puzzles with /club puzzle", 5, _event("puzzle", lambda e, q: e["win"]))
+    _quest("puzzle5", "hard", "puzzle", "Win {target} puzzles with /club puzzle", 5, _event("puzzle", lambda e, q: e["win"]), hidden=True)
+    _quest("puzzle_h10", "hard", "puzzle", "Win {target} puzzles with /club puzzle", 10, _event("puzzle", lambda e, q: e["win"]))
     _quest("frag3", "hard", "fragment", "Find {target} league logo fragments", 3, _event("fragment"), luck=True, needs="fragments")
     _quest("winbot10", "hard", "botwin", "Win {target} games of /penalty bot", 10, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]), hidden=True)
     _quest("winfriend5", "hard", "friendwin", "Win {target} games of /penalty friend", 5, _event("penalty", lambda e, q: e["mode"] == "friend" and e["win"]))
@@ -3732,13 +3743,23 @@ def _build_quest_pool():
     _quest("qmwin10", "hard", "qmwinmany", "Win {target} quick matches (any mode, draws don't count)", 10, _event("quickmatch", lambda e, q: e["win"]))
     _quest("season5", "hard", "season", "Play {target} Season games with /season matchday", 5, _event("season"))
     _quest("derby_extreme1", "hard", "derby", "Win 1 Extreme Derby Clash game", 1, _event("derby", lambda e, q: e["win"] and e["mode"] == "extreme"))
-    _quest("hardpuzzle5", "hard", "hardpuzzle", "Win {target} hard puzzles with /club puzzle-hard", 5, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
+    _quest("hardpuzzle5", "hard", "hardpuzzle", "Win {target} hard puzzles with /club puzzle-hard", 5, _event("puzzle", lambda e, q: e["win"] and e.get("hard")), hidden=True)
+    _quest("hardpuzzle_h5", "hard", "hardpuzzle", "Win {target} hard puzzles with /club puzzle-hard", 5, _event("puzzle", lambda e, q: e["win"] and e.get("hard")))
 
     # ---- quests that are only handed out as daily quests
     _quest("dclaim", "easy", "daily", "Claim your /earncoins daily", 1, _event("daily"), daily_only=True)
     _quest("dclaimpack", "easy", "dailypack", "Claim your /club pack-daily", 1, _event("daily_pack"), daily_only=True)
     _quest("dcatch5", "easy", "catch", "Catch {target} clubs", 5, _event("catch"), daily_only=True)
     _quest("dcatch15", "medium", "catch", "Catch {target} clubs", 15, _event("catch"), daily_only=True)
+    _quest("dclaimpick", "easy", "dailypick", "Claim your /picks daily", 1, _event("pick", lambda e, q: e["pick"] == "daily"), daily_only=True)
+
+    # ---- bingo and picks (the bingo ones are only handed out to players who have opened their bingo card)
+    _quest("bingotick1", "easy", "bingotick", "Tick {target} tile on your bingo card", 1, _event("bingo", amount=lambda e, q: e["ticks"]), needs="bingo")
+    _quest("bingotick3", "medium", "bingotick", "Tick {target} tiles on your bingo card", 3, _event("bingo", amount=lambda e, q: e["ticks"]), needs="bingo")
+    _quest("bingotick5", "hard", "bingotick", "Tick {target} tiles on your bingo card", 5, _event("bingo", amount=lambda e, q: e["ticks"]), needs="bingo")
+    _quest("bingoline1", "medium", "bingoline", "Finish {target} row or column on your bingo card", 1, _event("bingo", amount=lambda e, q: e["lines"]), needs="bingo")
+    _quest("bingoline3", "hard", "bingoline", "Finish {target} rows or columns on your bingo card", 3, _event("bingo", amount=lambda e, q: e["lines"]), needs="bingo")
+    _quest("pickshiny1", "hard", "pickshiny", "Get a shiny club from /picks", 1, _event("pick", lambda e, q: e["tier"] in ("shiny", "prismatic")))
 
 
 _build_quest_pool()
@@ -3746,10 +3767,10 @@ _build_quest_pool()
 # The quests that can be a daily quest: things you can really do in one day (nothing with a long cooldown or a big target).
 DAILY_POOL = {
     # easy
-    "dclaim", "dclaimpack", "dcatch5", "hard3", "twin", "puzzle1", "winbot1", "freeplay5", "featured1", "spend250", "goals20",
+    "dclaim", "dclaimpack", "dclaimpick", "dcatch5", "hard3", "twin", "puzzle_e3", "hardpuzzle_e1", "winbot1", "freeplay5", "featured1", "spend250", "goals20",
     "playbot5", "gkwin1", "gksaves2", "buyticket1", "new5", "speed5", "perfect_any", "modes3", "winlong1", "palette3", "derby_play1", "odyssey_play1", "roulette_play1",
     # medium
-    "bank500", "bank1000", "dcatch15", "derby_win3", "derby_friend1", "roulette_win3", "endless5", "rankup_shiny", "hardpuzzle1", "directions", "speed4", "perfect_friend", "buyticket5", "winbot3",
+    "bank500", "bank1000", "dcatch15", "derby_win3", "derby_friend1", "roulette_win3", "endless5", "rankup_shiny", "hardpuzzle_m2", "directions", "speed4", "perfect_friend", "buyticket5", "winbot3",
 }
 
 
@@ -3851,6 +3872,12 @@ async def quest_eligibility(player: Player, daily: bool = False) -> set[str]:
     have = get_fragments(player.extra_data)
     fragments_left = sum(FRAGMENT_COUNT - len(have.get(logo.id, [])) for logo in await load_logos())
 
+    try:
+        has_bingo = await load_sibling("bingo").has_card(player)
+    except Exception:
+        log.exception("Could not check for a bingo card")
+        has_bingo = False
+
     allowed = set()
     for qid, spec in QUEST_POOL.items():
         if daily:
@@ -3863,6 +3890,8 @@ async def quest_eligibility(player: Player, daily: bool = False) -> set[str]:
         if spec.get("needs") == "families" and any(size == 0 for size in sizes.values()):
             continue
         if spec.get("needs") == "fragments" and fragments_left < spec["target"]:
+            continue
+        if spec.get("needs") == "bingo" and not has_bingo:
             continue
         if spec.get("family") and sizes[spec["family"]] < 10:
             continue
@@ -4010,6 +4039,18 @@ def apply_quest_event(state: dict, ev: dict) -> bool:
     return changed
 
 
+def puzzle_frame_earned(stats: dict) -> bool:
+    """Puzzle master: FRAME_PUZZLE_WINS puzzle wins, or kept from the old rule (FRAME_PUZZLE_OLD wins before the rule changed).
+    A player whose counter has no marker yet had it from before the change (update_stats writes the marker on the first win after it)."""
+    wins = int(stats.get("puzzle_wins", 0) or 0)
+    if wins >= FRAME_PUZZLE_WINS:
+        return True
+    marker = stats.get("puzzle_old")
+    if marker is None:
+        return wins >= FRAME_PUZZLE_OLD
+    return bool(marker)
+
+
 def update_stats(stats: dict, ev: dict) -> bool:
     """Lifetime counters that unlock frames. Returns True if something changed."""
     kind = ev["kind"]
@@ -4017,7 +4058,10 @@ def update_stats(stats: dict, ev: dict) -> bool:
         stats["bot_wins"] = int(stats.get("bot_wins", 0) or 0) + 1
         return True
     if kind == "puzzle" and ev["win"]:
-        stats["puzzle_wins"] = int(stats.get("puzzle_wins", 0) or 0) + 1
+        before = int(stats.get("puzzle_wins", 0) or 0)
+        if "puzzle_old" not in stats:  # mark who already had the old amount of wins, so they keep the frame
+            stats["puzzle_old"] = before >= FRAME_PUZZLE_OLD
+        stats["puzzle_wins"] = before + 1
         return True
     if kind == "scout":
         stats["scouts_done"] = int(stats.get("scouts_done", 0) or 0) + 1
@@ -4487,6 +4531,17 @@ async def fire_quest(user_id: int, ev: dict, interaction: discord.Interaction | 
         await send_popups(interaction, *popup)
     if found is not None:
         await announce_fragment(found, user_id, interaction, channel)
+    if ev.get("kind") != "bingo":  # tiles ticked / rows finished since the last event count for the bingo quests (their own events, so no loop)
+        try:
+            for bingo_ev in load_sibling("bingo").pop_quest_events(user_id):
+                await fire_quest(user_id, bingo_ev, interaction, channel)
+        except Exception:
+            log.exception("Could not count the bingo quests")
+    if interaction is not None:  # a row, column or full bingo card finished since the player last heard
+        try:
+            await load_sibling("bingo").send_notices(user_id, interaction)
+        except Exception:
+            log.exception("Could not send the bingo notices")
 
 
 def quest_title(q: dict) -> str:
@@ -11069,15 +11124,16 @@ async def load_scout_rows() -> list[tuple[int, int, int, int]]:
 # /club help: every command of the package, sorted into categories
 # ---------------------------------------------------------------------------
 
-HELP_GROUPS = ("earncoins", GUESS_GROUP, CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "season", "bank", "find", "clubtrade", "adminclub")  # command groups that belong to the package
+HELP_GROUPS = ("earncoins", GUESS_GROUP, CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "season", "bank", "find", "clubtrade", "bingo", "picks", "adminclub")  # command groups that belong to the package
 HELP_TOP: tuple = ()  # single commands (none left: the guess modes are all in /guess now) that belong to the package
 HELP_ADMIN = ("club resetprogress", "adminclub itemgive", "adminclub spawnchannel", "auction channel", "auction pingrole", "derbyclash grant", "bank channel")  # only shown to admins
 HELP_CATEGORIES = (
-    ("📚", "Your collection", ("club gallery", "club collection", "club info", "club last", "clubtrade", "club showcase", "club favourite", "club theme", "club frame", "club title", "club rankup", "club leaderboards", "club inventory", "club help")),
-    ("🪙", "Economy", ("earncoins daily", "earncoins weekly", "club pack-daily", "club scout", "club shop", "club bounty", "club pass", "club coindrop", "bank")),
-    ("🎮", "Games", tuple(f"{GUESS_GROUP} {mode}" for mode in GUESS_MODES) + ("club lottery", "club puzzle", "club puzzle-hard", "club quickmatch", "penalty", "redcard", "find")),
-    ("🔨", "Auctions", ("auction",)),
-    ("📜", "Quests", ("quests",)),
+    ("📚", "Your collection", ("club gallery", "club collection", "club info", "club last", "clubtrade", "club showcase", "club favourite", "club theme", "club frame", "club title", "club leaderboards", "club inventory", "club help")),
+    ("🪙", "Economy", ("club shop", "bank", "auction")),
+    ("🎁", "Rewards", ("earncoins daily", "earncoins weekly", "club pack-daily", "picks daily", "picks weekly", "club pass", "quests daily", "quests weekly", "club rankup")),
+    ("🔍", "Guessing", tuple(f"{GUESS_GROUP} {mode}" for mode in GUESS_MODES) + ("club puzzle", "club puzzle-hard")),
+    ("⚽", "Penalties & Matches", ("penalty", "club quickmatch")),
+    ("🎮", "Games", ("redcard", "find", "club lottery", "club scout", "club bounty", "club coindrop", "bingo card", "bingo claim")),
     ("⚔️", "Derby Clash", ("derbyclash",)),
     ("🏟️", "Season", ("season setup", "season league", "season start", "season matchday", "season table", "season fixtures", "season opponent", "season team", "season prizes", "season history", "season abandon")),
 )
@@ -15465,13 +15521,21 @@ async def rc_check(user_id: int, mode: str):
 class RunTicketView(discord.ui.View):
     """Under the "your next run is ready at ..." message: use a Red Card Run Ticket instead of waiting."""
 
-    def __init__(self, user_id: int, mode: str, have: int):
+    def __init__(self, user_id: int, mode: str, have: int, offer: tuple | None = None):
         super().__init__(timeout=120)
         self.user_id = user_id
         self.mode = mode
-        button = discord.ui.Button(label=f"Use a ticket ({have})", emoji="🎟️", style=discord.ButtonStyle.success)
-        button.callback = self.pressed
-        self.add_item(button)
+        self.offer = offer  # (price, runs left to buy today) when a run can be bought right here
+        if have > 0:
+            button = discord.ui.Button(label=f"Use a ticket ({have})", emoji="🎟️", style=discord.ButtonStyle.success)
+            button.callback = self.pressed
+            self.add_item(button)
+        if offer is not None:
+            price, left = offer
+            label = f"Buy a run - {price} {settings.currency_name} ({left} left today)"
+            buy = discord.ui.Button(label=label[:80], emoji="🟥" if mode == "normal" else "🔥", style=discord.ButtonStyle.primary)
+            buy.callback = self.buy_pressed
+            self.add_item(buy)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
@@ -15487,6 +15551,98 @@ class RunTicketView(discord.ui.View):
                 await interaction.edit_original_response(content="🎟️ Ticket used - your run has started below!", view=None)
             except discord.HTTPException:
                 pass
+
+
+    async def buy_pressed(self, interaction: discord.Interaction):
+        price, left = self.offer
+        view = RunBuyConfirmView(self.user_id, self.mode, price)
+        await interaction.response.send_message(
+            f"Pay **{price} {settings.currency_name}** for an extra {'EXTREME ' if self.mode == 'extreme' else ''}Red Card Run? It starts right away ({left} left to buy today).",
+            view=view, ephemeral=True,
+        )
+
+
+class RunBuyConfirmView(discord.ui.View):
+    """The "are you sure" step before a run is bought inside /redcard run."""
+
+    def __init__(self, user_id: int, mode: str, price: int):
+        super().__init__(timeout=60)
+        self.user_id, self.mode, self.price = user_id, mode, price
+        yes = discord.ui.Button(label=f"Yes, pay {price}", emoji="✅", style=discord.ButtonStyle.success)
+        yes.callback = self.confirm
+        no = discord.ui.Button(label="Cancel", style=discord.ButtonStyle.secondary)
+        no.callback = self.cancel
+        self.add_item(yes)
+        self.add_item(no)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your run.", ephemeral=True)
+            return False
+        return True
+
+    async def cancel(self, interaction: discord.Interaction):
+        self.stop()
+        await interaction.response.edit_message(content="Cancelled. Nothing was charged.", view=None)
+
+    async def confirm(self, interaction: discord.Interaction):
+        self.stop()
+        await interaction.response.edit_message(content="Starting your run...", view=None)
+        await buy_run_here(interaction, self.mode)
+
+
+async def buy_run_here(interaction: discord.Interaction, mode: str) -> bool:
+    """Buy and start a Red Card Run inside /redcard run (same price and daily limit as the shop, and counted together with it)."""
+    user_id = interaction.user.id
+    try:
+        catalog = await load_shop_catalog()
+    except Exception:
+        log.exception("Could not read the shop for a Red Card Run")
+        catalog = {}
+    item = catalog.get(RC_SHOP_KEYS[mode])
+    if item is None:
+        await rc_say(interaction, "Extra runs aren't for sale right now.")
+        return False
+    cost = int(item["price"])
+    error, cfg, prizes = await rc_check(user_id, mode)  # nothing is charged if the run can't start
+    if error:
+        await rc_say(interaction, error)
+        return False
+    async with user_lock(user_id):
+        player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        if rc_buys_left(player.extra_data, mode) <= 0:
+            error = f"You've already bought {rc_shop_limit(mode)} of these today. It resets at midnight UK time."
+        else:
+            try:
+                await player.remove_money(cost)
+            except ValueError:
+                error = f"That costs {cost} {settings.currency_name}, and you have {player.money}."
+            else:
+                try:
+                    rc_set_buys(player, mode, 1)
+                    await player.asave(update_fields=["extra_data"])
+                except Exception:
+                    log.exception("Could not count a bought Red Card Run")
+                    await player.add_money(cost)
+                    error = "Something went wrong, so you were refunded."
+    if error:
+        RC_ACTIVE.discard(user_id)
+        await rc_say(interaction, error)
+        return False
+    ok = await rc_launch(
+        interaction, mode, cfg, prizes, free=False, tell=False,
+        intro=f"🟥 {interaction.user.mention} bought a **{item['name']}** for {cost} {settings.currency_name}!",
+    )
+    if not ok:  # give the money and the daily try back
+        async with user_lock(user_id):
+            player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+            await player.add_money(cost)
+            rc_set_buys(player, mode, -1)
+            await player.asave(update_fields=["extra_data"])
+        await rc_say(interaction, "Something went wrong starting your run, so you were refunded.")
+        return False
+    await fire_quest(user_id, {"kind": "shop_spend", "amount": cost}, interaction)
+    return True
 
 
 async def use_run_ticket(interaction: discord.Interaction, mode: str, before_start=None) -> bool:
@@ -15540,8 +15696,14 @@ async def rc_cooldown_reply(interaction: discord.Interaction, mode: str, error: 
     try:
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         have = get_inventory(player.extra_data).get(RC_TICKET_KEYS[mode], 0)
-        if have > 0:
-            view = RunTicketView(interaction.user.id, mode, have)
+        offer = None
+        if settings.currency_name:
+            item = (await load_shop_catalog()).get(RC_SHOP_KEYS[mode])
+            left = rc_buys_left(player.extra_data, mode)
+            if item is not None and left > 0:
+                offer = (int(item["price"]), left)
+        if have > 0 or offer is not None:
+            view = RunTicketView(interaction.user.id, mode, have, offer)
     except Exception:
         log.warning("Could not look for Red Card Run tickets", exc_info=True)
     await rc_say(interaction, error, view)
@@ -15680,13 +15842,14 @@ def rc_menu_embed(status: dict) -> discord.Embed:
 
 
 # ---------------------------------------------------------------------------
-# /clubtrade: swap one club for one club of the same version
+# /clubtrade: a trade window for clubs of one version: up to 10 clubs each side, both players can edit it, both must confirm
 # ---------------------------------------------------------------------------
 
-TRADE_OFFER_SECONDS = 180  # how long an offer waits for an answer
+TRADE_WINDOW_SECONDS = 300  # how long a trade window waits when nobody does anything (every change starts it again)
+TRADE_MAX_SIDE = 10  # clubs (copies) each player can put in one trade
 TRADE_TYPES = (("Normal", "normal"), ("Shiny", "shiny"), ("Prismatic", "prismatic"), ("Cosmic", "cosmic"), ("Eclipse", "eclipse"), ("Supernova", "supernova"))
 TRADE_EMOJI = {"normal": "⚪", **TIER_EMOJI}
-TRADE_OFFERS: dict = {}  # sender id -> the offer that is open (a new offer from the same player replaces it)
+TRADE_SESSIONS: dict = {}  # player id -> the trade window that player started (a new one replaces it)
 
 
 def trade_label(club, tier: str) -> str:
@@ -15753,13 +15916,13 @@ async def trade_choices(user_id: int, tier: str, current: str):
     return choices
 
 
-async def trade_token_loss(user_id: int, club_id: int, tier: str, row=None) -> bool:
-    """Would giving away one copy of this version cost this player an HP Token (it is on the last copy of that version)?"""
+async def trade_token_loss(user_id: int, club_id: int, tier: str, row=None, qty: int = 1) -> bool:
+    """Would giving away `qty` copies of this version cost this player an HP Token (it is on the last copy of that version)?"""
     try:
         if row is None:
             player = await Player.objects.filter(discord_id=user_id).afirst()
             row = await ClubOwnership.objects.filter(player=player, club_id=club_id).afirst() if player else None
-        if row is None or copies_of(row, tier) != 1:
+        if row is None or copies_of(row, tier) != qty:
             return False
         _player, derby = await load_sibling("derby").load_derby(user_id)
         return f"{club_id}:{tier}" in derby["hp_boost"]
@@ -15788,160 +15951,528 @@ async def drop_lost_token(user_id: int, club_id: int, tier: str):
         log.exception("Could not remove the HP Token after a trade")
 
 
-async def perform_trade(sender_id: int, receiver_id: int, give_id: int, want_id: int, tier: str):
-    """Swap the copies. Returns (error text or None, give club, want club). Nothing changes unless both copies are still there."""
-    first, second = sorted((sender_id, receiver_id))
+async def trade_offerable(user_id: int, tier: str, search: str = "") -> list:
+    """[(ownership row, most copies the player can give of this version right now)], the clubs with the most copies first.
+    A player always keeps at least 1 copy of a club (any version), and copies up in a running auction don't count."""
+    if tier not in AUCTION_TIERS:
+        return []
+    player = await Player.objects.filter(discord_id=user_id).afirst()
+    if player is None:
+        return []
+    rows = ClubOwnership.objects.filter(player=player, club__enabled=True, club__is_secret=False, count__gte=2)
+    if tier == "normal":
+        rows = rows.filter(count__gt=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count"))
+    else:
+        rows = rows.filter(**{TIER_FIELD[tier] + "__gt": 0})
+    if search:
+        rows = rows.filter(club__name__icontains=search)
+    listed = await listed_copies(player)
+    out = []
+    async for row in rows.select_related("club").order_by("-count", "club__name"):
+        in_auction = sum(n for (cid, _t), n in listed.items() if cid == row.club_id)
+        most = min(copies_of(row, tier) - listed.get((row.club_id, tier), 0), row.count - in_auction - 1)
+        if most >= 1:
+            out.append((row, most))
+    return out
+
+
+def trade_lines(side: dict, clubs: dict) -> str:
+    """The clubs on one side of a trade, one per line."""
+    if not side:
+        return "*nothing yet*"
+    lines = []
+    for club_id, qty in sorted(side.items(), key=lambda kv: clubs[kv[0]].name.lower()):
+        club = clubs[club_id]
+        mark = f"{LEGACY_MARK} " if club.is_legacy else ""
+        lines.append(f"• {mark}**{club.name}**" + (f" ×{qty}" if qty > 1 else ""))
+    return "\n".join(lines)
+
+
+async def perform_trade_multi(a_id: int, b_id: int, tier: str, a_gives: dict, b_gives: dict):
+    """Swap the copies: a_gives / b_gives are {club id: copies}. Returns (error text or None, {club id: Club}).
+    Everything is checked again while both players are locked, and nothing changes unless every copy is still there."""
+    first, second = sorted((a_id, b_id))
     async with AUCTION_LOCK:
         async with user_lock(first):
             async with user_lock(second):
-                code, give_row = await trade_check(sender_id, give_id, tier)
-                if code:
-                    return trade_problem(code, give_row.club if give_row else None, tier, sender_id, False), None, None
-                code, want_row = await trade_check(receiver_id, want_id, tier)
-                if code:
-                    return trade_problem(code, want_row.club if want_row else None, tier, receiver_id, False), None, None
-                give_club, want_club = give_row.club, want_row.club
-                sender, _ = await Player.objects.aget_or_create(discord_id=sender_id)
-                receiver, _ = await Player.objects.aget_or_create(discord_id=receiver_id)
-                for player in (sender, receiver):
+                clubs: dict = {}
+                for user_id, gives in ((a_id, a_gives), (b_id, b_gives)):
+                    offer = {row.club_id: (row, most) for row, most in await trade_offerable(user_id, tier)}
+                    for club_id, qty in gives.items():
+                        if club_id not in offer or offer[club_id][1] < qty:
+                            name = offer[club_id][0].club.name if club_id in offer else None
+                            if name is None:
+                                club = await Club.objects.filter(pk=club_id).afirst()
+                                name = club.name if club else "a club"
+                            return f"<@{user_id}> can't give {qty} × {name} {TRADE_EMOJI[tier]} any more (they need to keep 1 copy of every club, and copies in an auction don't count).", {}
+                        clubs[club_id] = offer[club_id][0].club
+                players = {}
+                for user_id in (a_id, b_id):
+                    players[user_id], _ = await Player.objects.aget_or_create(discord_id=user_id)
                     try:
-                        await keep_unlocked_frames(player)  # frames you earn by owning clubs stay yours
+                        await keep_unlocked_frames(players[user_id])  # frames you earn by owning clubs stay yours
                     except Exception:
                         log.exception("Could not keep the frames before a trade")
-                if not await take_copy(sender, give_id, tier):
-                    return "That copy isn't there any more.", None, None
-                if not await take_copy(receiver, want_id, tier):
-                    await record_find(sender, give_club, tier, track=False)  # put the first copy back
-                    return "That copy isn't there any more.", None, None
-                await record_find(receiver, give_club, tier, source="trade")
-                await record_find(sender, want_club, tier, source="trade")
-    await drop_lost_token(sender_id, give_id, tier)
-    await drop_lost_token(receiver_id, want_id, tier)
-    return None, give_club, want_club
+                taken: list = []
+                failed = False
+                for user_id, gives in ((a_id, a_gives), (b_id, b_gives)):
+                    for club_id, qty in gives.items():
+                        for _ in range(qty):
+                            if await take_copy(players[user_id], club_id, tier):
+                                taken.append((user_id, club_id))
+                            else:
+                                failed = True
+                                break
+                        if failed:
+                            break
+                    if failed:
+                        break
+                if failed:
+                    for user_id, club_id in taken:  # put the copies back
+                        await record_find(players[user_id], clubs[club_id], tier, track=False)
+                    return "A copy isn't there any more, so nothing was traded.", {}
+                for user_id, club_id in taken:
+                    receiver = b_id if user_id == a_id else a_id
+                    await record_find(players[receiver], clubs[club_id], tier, source="trade")
+    for user_id, gives in ((a_id, a_gives), (b_id, b_gives)):
+        for club_id in gives:
+            await drop_lost_token(user_id, club_id, tier)
+    return None, clubs
 
 
-class TradeOfferView(discord.ui.View):
-    """An offer: only the player it is for can accept or decline it, only the sender can take it back."""
+class TradeSession:
+    """One open trade: both sides, who confirmed, and the message everybody looks at. Any edit clears the confirmations."""
 
-    def __init__(self, sender_id: int, receiver_id: int, give_id: int, want_id: int, tier: str):
-        super().__init__(timeout=TRADE_OFFER_SECONDS)
-        self.sender_id, self.receiver_id = sender_id, receiver_id
-        self.give_id, self.want_id, self.tier = give_id, want_id, tier
+    def __init__(self, a_id: int, b_id: int, a_name: str, b_name: str, tier: str):
+        self.a, self.b = a_id, b_id
+        self.names = {a_id: a_name, b_id: b_name}
+        self.tier = tier
+        self.sides: dict = {a_id: {}, b_id: {}}  # player id -> {club id: copies}
+        self.clubs: dict = {}  # club id -> Club (for the names)
+        self.confirmed: set = set()
+        self.rev = 0  # goes up on every edit, so an old "are you sure?" can't confirm a changed trade
+        self.note = ""
         self.message = None
+        self.view = None
         self.done = False
+        self.final_embed = None
+        self.lock = asyncio.Lock()
 
-    async def end(self, text: str, embed: discord.Embed | None = None):
+    def other(self, user_id: int) -> int:
+        return self.b if user_id == self.a else self.a
+
+    def count(self, user_id: int) -> int:
+        return sum(self.sides[user_id].values())
+
+    def touch(self, note: str):
+        self.rev += 1
+        self.confirmed.clear()
+        self.note = note
+
+    def embed(self, extra: str = "") -> discord.Embed:
+        lines = [f"Every club here is {TRADE_EMOJI[self.tier]} **{tier_label(self.tier)}**. Up to {TRADE_MAX_SIDE} clubs each side, and the sides can be different sizes."]
+        if extra:
+            lines += ["", extra]
+        embed = discord.Embed(title="🔁 Trade", description="\n".join(lines), color=GOLD)
+        for user_id in (self.a, self.b):
+            tick = "✅ confirmed" if user_id in self.confirmed else "⬜ not confirmed"
+            embed.add_field(name=f"{self.names[user_id]} gives ({self.count(user_id)}/{TRADE_MAX_SIDE}) · {tick}", value=trade_lines(self.sides[user_id], self.clubs)[:1000], inline=True)
+        if self.note:
+            embed.add_field(name="Last change", value=self.note[:200], inline=False)
+        embed.set_footer(text=f"Either of you can edit either side. Any change clears the confirmations. Both of you must confirm. Ends after {TRADE_WINDOW_SECONDS // 60} quiet minutes.")
+        return embed
+
+    async def warnings(self) -> str:
+        out = []
+        for user_id in (self.a, self.b):
+            for club_id, qty in self.sides[user_id].items():
+                if await trade_token_loss(user_id, club_id, self.tier, None, qty):
+                    out.append(f"⚠️ {self.names[user_id]} would lose the HP Token on **{self.clubs[club_id].name}** (their last {tier_label(self.tier)} copy).")
+        return "\n".join(out)
+
+    def new_view(self) -> "TradeWindowView":
+        if self.view is not None:
+            self.view.stop()
+        self.view = TradeWindowView(self)
+        return self.view
+
+    async def payload(self) -> dict:
+        warn = await self.warnings()
+        return {"embed": self.embed(warn), "view": self.new_view(), "allowed_mentions": discord.AllowedMentions.none()}
+
+    async def refresh(self):
+        """Redraw the public message after an edit (it does not answer an interaction)."""
+        if self.message is None or self.done:
+            return
+        try:
+            await self.message.edit(**await self.payload())
+        except discord.HTTPException:
+            log.warning("Could not update a trade message", exc_info=True)
+
+    async def end(self, text: str):
         self.done = True
-        if TRADE_OFFERS.get(self.sender_id) is self:
-            del TRADE_OFFERS[self.sender_id]
-        self.stop()
+        for user_id in (self.a, self.b):
+            if TRADE_SESSIONS.get(user_id) is self:
+                del TRADE_SESSIONS[user_id]
+        if self.view is not None:
+            self.view.stop()
         if self.message is not None:
             try:
-                await self.message.edit(content=text, embed=embed if embed is not None else self.message.embeds[0] if self.message.embeds else None, view=None, allowed_mentions=discord.AllowedMentions.none())
+                await self.message.edit(content=text, embed=self.embed(), view=None, allowed_mentions=discord.AllowedMentions.none())
             except discord.HTTPException:
                 pass
 
-    async def on_timeout(self):
-        if not self.done:
-            await self.end("⌛ This trade offer ran out of time.")
-
-    @discord.ui.button(label="Accept", emoji="✅", style=discord.ButtonStyle.success)
-    async def accept(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user.id != self.receiver_id:
-            await interaction.response.send_message(f"Only <@{self.receiver_id}> can accept this offer.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
-            return
-        if self.done:
-            await interaction.response.send_message("This offer is over.", ephemeral=True)
-            return
-        self.done = True  # no second click while the swap runs
-        error, give_club, want_club = await perform_trade(self.sender_id, self.receiver_id, self.give_id, self.want_id, self.tier)
+    async def execute(self) -> str | None:
+        """Both confirmed: swap everything. Returns an error text, or None when the trade went through (the message is then updated)."""
+        error, clubs = await perform_trade_multi(self.a, self.b, self.tier, dict(self.sides[self.a]), dict(self.sides[self.b]))
         if error:
-            self.done = False
-            await interaction.response.send_message(f"❌ The trade didn't happen. {error}", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
-            await self.end(f"❌ The trade didn't happen. {error}")
-            return
-        embed = discord.Embed(
-            title="🔁 Trade complete!",
-            description=f"<@{self.sender_id}> gave {trade_label(give_club, self.tier)}\n<@{self.receiver_id}> gave {trade_label(want_club, self.tier)}",
-            color=discord.Color.green(),
-        )
+            self.confirmed.clear()
+            self.rev += 1
+            self.note = "The trade didn't happen. " + error
+            return error
         self.done = True
-        if TRADE_OFFERS.get(self.sender_id) is self:
-            del TRADE_OFFERS[self.sender_id]
+        for user_id in (self.a, self.b):
+            if TRADE_SESSIONS.get(user_id) is self:
+                del TRADE_SESSIONS[user_id]
+        if self.view is not None:
+            self.view.stop()
+        embed = discord.Embed(title="🔁 Trade complete!", color=discord.Color.green())
+        embed.description = f"All clubs were {TRADE_EMOJI[self.tier]} **{tier_label(self.tier)}**."
+        for user_id in (self.a, self.b):
+            embed.add_field(name=f"{self.names[user_id]} gave ({self.count(user_id)})", value=trade_lines(self.sides[user_id], self.clubs)[:1000], inline=True)
+        self.final_embed = embed
+        return None
+
+
+class TradeWindowView(discord.ui.View):
+    """The buttons under the trade message. Only the two players can use them."""
+
+    def __init__(self, session: TradeSession):
+        super().__init__(timeout=TRADE_WINDOW_SECONDS)
+        self.s = session
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id not in (self.s.a, self.s.b):
+            await interaction.response.send_message("This trade is between two other players.", ephemeral=True)
+            return False
+        if self.s.done:
+            await interaction.response.send_message("This trade is over.", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        if self.s.view is self and not self.s.done:
+            await self.s.end("⌛ This trade ran out of time.")
+
+    async def open_editor(self, interaction: discord.Interaction, owner_id: int):
+        view = TradeEditView(self.s, interaction.user.id, owner_id)
+        await interaction.response.send_message(**await view.payload(), ephemeral=True)
+
+    @discord.ui.button(label="Edit my side", emoji="✏️", style=discord.ButtonStyle.primary, row=0)
+    async def edit_mine(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.open_editor(interaction, interaction.user.id)
+
+    @discord.ui.button(label="Edit their side", emoji="🔍", style=discord.ButtonStyle.secondary, row=0)
+    async def edit_theirs(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.open_editor(interaction, self.s.other(interaction.user.id))
+
+    @discord.ui.button(label="Confirm", emoji="✅", style=discord.ButtonStyle.success, row=1)
+    async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
+        s = self.s
+        async with s.lock:
+            if s.done:
+                await interaction.response.send_message("This trade is over.", ephemeral=True)
+                return
+            me = interaction.user.id
+            if me in s.confirmed:  # pressing it again takes the confirmation back
+                s.confirmed.discard(me)
+                s.note = f"{s.names[me]} took their confirmation back."
+                await interaction.response.edit_message(**await s.payload())
+                return
+            if not s.sides[s.a] or not s.sides[s.b]:
+                await interaction.response.send_message("Both sides need at least 1 club before you can confirm.", ephemeral=True)
+                return
+            if s.count(me) > s.count(s.other(me)):  # you give more clubs than you get: a second, private check
+                view = TradeSureView(s, me, s.rev)
+                await interaction.response.send_message(
+                    f"⚠️ You give **{s.count(me)}** club{'s' if s.count(me) != 1 else ''} and get **{s.count(s.other(me))}**.\n\n**You give:**\n{trade_lines(s.sides[me], s.clubs)}\n\n**You get:**\n{trade_lines(s.sides[s.other(me)], s.clubs)}\n\nAre you sure?",
+                    view=view, ephemeral=True,
+                )
+                return
+            s.confirmed.add(me)
+            await finish_confirm(s, interaction)
+
+    @discord.ui.button(label="Cancel trade", emoji="✖️", style=discord.ButtonStyle.danger, row=1)
+    async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        async with self.s.lock:
+            await interaction.response.defer()
+            await self.s.end(f"✖️ {interaction.user.display_name} cancelled the trade.")
+
+
+async def finish_confirm(s: TradeSession, interaction: discord.Interaction, edit_ephemeral: str | None = None):
+    """A confirmation was added (the session lock is held): run the trade if both have confirmed, else redraw the message."""
+    if len(s.confirmed) == 2:
+        error = await s.execute()
+        if error is None:
+            if edit_ephemeral is not None:
+                await interaction.response.edit_message(content=edit_ephemeral, view=None)
+            else:
+                await interaction.response.defer()
+            if s.message is not None:
+                try:
+                    await s.message.edit(content=None, embed=s.final_embed, view=None, allowed_mentions=discord.AllowedMentions.none())
+                except discord.HTTPException:
+                    log.warning("Could not post a trade result", exc_info=True)
+            return
+    if edit_ephemeral is not None:
+        await interaction.response.edit_message(content="✅ Confirmed. Waiting for the other player." if len(s.confirmed) < 2 else f"❌ {s.note}", view=None)
+        await s.refresh()
+    else:
+        await interaction.response.edit_message(**await s.payload())
+
+
+class TradeSureView(discord.ui.View):
+    """The private "are you sure?" for the player who gives more clubs than they get."""
+
+    def __init__(self, session: TradeSession, user_id: int, rev: int):
+        super().__init__(timeout=120)
+        self.s, self.user_id, self.rev = session, user_id, rev
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your trade message.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Yes, confirm", emoji="✅", style=discord.ButtonStyle.success)
+    async def yes(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.stop()
-        await interaction.response.edit_message(content=None, embed=embed, view=None, allowed_mentions=discord.AllowedMentions.none())
+        s = self.s
+        async with s.lock:
+            if s.done:
+                await interaction.response.edit_message(content="This trade is over.", view=None)
+                return
+            if s.rev != self.rev:
+                await interaction.response.edit_message(content="The trade changed while you were deciding. Check it and press Confirm again.", view=None)
+                return
+            s.confirmed.add(self.user_id)
+            await finish_confirm(s, interaction, edit_ephemeral="✅ Confirmed.")
 
-    @discord.ui.button(label="Decline", emoji="✖️", style=discord.ButtonStyle.danger)
-    async def decline(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user.id != self.receiver_id:
-            await interaction.response.send_message(f"Only <@{self.receiver_id}> can decline this offer.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
-            return
-        await interaction.response.defer()
-        await self.end(f"✖️ <@{self.receiver_id}> declined the trade.")
+    @discord.ui.button(label="Go back", style=discord.ButtonStyle.secondary)
+    async def back(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        await interaction.response.edit_message(content="OK, you haven't confirmed.", view=None)
 
-    @discord.ui.button(label="Take back", emoji="↩️", style=discord.ButtonStyle.secondary)
-    async def take_back(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user.id != self.sender_id:
-            await interaction.response.send_message("Only the player who made the offer can take it back.", ephemeral=True)
-            return
-        await interaction.response.defer()
-        await self.end(f"↩️ <@{self.sender_id}> took the offer back.")
+
+class TradeSearchModal(discord.ui.Modal, title="Find a club"):
+    text = discord.ui.TextInput(label="Part of the club's name (empty shows all)", required=False, max_length=40)
+
+    def __init__(self, view: "TradeEditView"):
+        super().__init__()
+        self.edit_view = view
+
+    async def on_submit(self, interaction: discord.Interaction):
+        self.edit_view.search = str(self.text.value or "").strip()
+        self.edit_view.page = 0
+        await interaction.response.edit_message(**await self.edit_view.payload())
+
+
+class TradeEditView(discord.ui.View):
+    """Private editor for one side of a trade: pick clubs to add (1 copy each time) or take one copy off."""
+
+    PAGE = 25
+
+    def __init__(self, session: TradeSession, editor_id: int, owner_id: int):
+        super().__init__(timeout=300)
+        self.s, self.editor_id, self.owner_id = session, editor_id, owner_id
+        self.page = 0
+        self.search = ""
+        self.offerable: dict = {}
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.editor_id:
+            await interaction.response.send_message("This is somebody else's editor.", ephemeral=True)
+            return False
+        if self.s.done:
+            await interaction.response.edit_message(content="This trade is over.", embed=None, view=None)
+            return False
+        return True
+
+    async def payload(self) -> dict:
+        s = self.s
+        rows = await trade_offerable(self.owner_id, s.tier, self.search)
+        self.offerable = {row.club_id: (row, most) for row, most in rows}
+        pages = max(1, -(-len(rows) // self.PAGE))
+        self.page = max(0, min(self.page, pages - 1))
+        shown = rows[self.page * self.PAGE:(self.page + 1) * self.PAGE]
+        self.clear_items()
+        whose = "your" if self.owner_id == self.editor_id else f"{s.names[self.owner_id]}'s"
+        side = s.sides[self.owner_id]
+        if shown:
+            options = []
+            for row, most in shown:
+                have = side.get(row.club_id, 0)
+                mark = "⭐ " if row.club.is_legacy else ""
+                options.append(discord.SelectOption(
+                    label=f"{mark}{row.club.name}"[:100], value=str(row.club_id),
+                    description=f"can give up to {most} · offering {have}"[:100],
+                ))
+            add = discord.ui.Select(placeholder="Add clubs (1 copy of each one you pick)", options=options, min_values=1, max_values=len(options), row=0)
+            add.callback = self.on_add
+            self.add_item(add)
+        if side:
+            options = [
+                discord.SelectOption(label=f"{s.clubs[club_id].name}"[:90] + (f" ×{qty}" if qty > 1 else ""), value=str(club_id), description="take one copy off")
+                for club_id, qty in sorted(side.items(), key=lambda kv: s.clubs[kv[0]].name.lower())
+            ][:25]
+            rem = discord.ui.Select(placeholder="Take a copy off", options=options, min_values=1, max_values=len(options), row=1)
+            rem.callback = self.on_remove
+            self.add_item(rem)
+        prev = discord.ui.Button(label="Prev", emoji="◀️", disabled=self.page <= 0, row=2)
+        prev.callback = self.on_prev
+        nxt = discord.ui.Button(label="Next", emoji="▶️", disabled=self.page >= pages - 1, row=2)
+        nxt.callback = self.on_next
+        find = discord.ui.Button(label="Search", emoji="🔍", row=2)
+        find.callback = self.on_search
+        clear = discord.ui.Button(label="Clear side", emoji="🗑️", style=discord.ButtonStyle.danger, disabled=not side, row=2)
+        clear.callback = self.on_clear
+        done = discord.ui.Button(label="Done", emoji="✔️", style=discord.ButtonStyle.success, row=2)
+        done.callback = self.on_done
+        for item in (prev, nxt, find, clear, done):
+            self.add_item(item)
+        text = f"Editing **{whose}** side · {s.count(self.owner_id)}/{TRADE_MAX_SIDE} clubs · {len(rows)} club{'s' if len(rows) != 1 else ''} can be given"
+        if self.search:
+            text += f" (search: *{self.search}*)"
+        if not rows:
+            text += "\n\nNothing to add: they need a duplicate of a club (and a copy of this version) to give it."
+        embed = discord.Embed(title="✏️ Edit a trade side", description=text + f"\n\nPage {self.page + 1}/{pages}", color=GOLD)
+        embed.add_field(name="Now on this side", value=trade_lines(side, s.clubs)[:1000], inline=False)
+        return {"embed": embed, "view": self}
+
+    async def changed(self, interaction: discord.Interaction, note: str):
+        self.s.touch(note)
+        await interaction.response.edit_message(**await self.payload())
+        await self.s.refresh()
+
+    async def on_add(self, interaction: discord.Interaction):
+        s = self.s
+        async with s.lock:
+            if s.done:
+                await interaction.response.edit_message(content="This trade is over.", embed=None, view=None)
+                return
+            side = s.sides[self.owner_id]
+            added = []
+            full = False
+            for value in interaction.data.get("values", []):
+                club_id = int(value)
+                if club_id not in self.offerable:
+                    continue
+                row, most = self.offerable[club_id]
+                if side.get(club_id, 0) >= most:
+                    continue
+                if s.count(self.owner_id) >= TRADE_MAX_SIDE:
+                    full = True
+                    break
+                side[club_id] = side.get(club_id, 0) + 1
+                s.clubs[club_id] = row.club
+                added.append(row.club.name)
+            if not added:
+                await interaction.response.edit_message(**await self.payload())
+                if full:
+                    await interaction.followup.send(f"A side can hold {TRADE_MAX_SIDE} clubs at most.", ephemeral=True)
+                return
+            await self.changed(interaction, f"{interaction.user.display_name} added {', '.join(added)[:150]} to {s.names[self.owner_id]}'s side.")
+            if full:
+                await interaction.followup.send(f"A side can hold {TRADE_MAX_SIDE} clubs at most, so the rest weren't added.", ephemeral=True)
+
+    async def on_remove(self, interaction: discord.Interaction):
+        s = self.s
+        async with s.lock:
+            side = s.sides[self.owner_id]
+            removed = []
+            for value in interaction.data.get("values", []):
+                club_id = int(value)
+                if side.get(club_id, 0) > 0:
+                    side[club_id] -= 1
+                    if side[club_id] <= 0:
+                        del side[club_id]
+                    removed.append(s.clubs[club_id].name)
+            if not removed:
+                await interaction.response.edit_message(**await self.payload())
+                return
+            await self.changed(interaction, f"{interaction.user.display_name} took {', '.join(removed)[:150]} off {s.names[self.owner_id]}'s side.")
+
+    async def on_clear(self, interaction: discord.Interaction):
+        async with self.s.lock:
+            self.s.sides[self.owner_id].clear()
+            await self.changed(interaction, f"{interaction.user.display_name} cleared {self.s.names[self.owner_id]}'s side.")
+
+    async def on_prev(self, interaction: discord.Interaction):
+        self.page -= 1
+        await interaction.response.edit_message(**await self.payload())
+
+    async def on_next(self, interaction: discord.Interaction):
+        self.page += 1
+        await interaction.response.edit_message(**await self.payload())
+
+    async def on_search(self, interaction: discord.Interaction):
+        await interaction.response.send_modal(TradeSearchModal(self))
+
+    async def on_done(self, interaction: discord.Interaction):
+        self.stop()
+        await interaction.response.edit_message(content="Done. Press **Confirm** under the trade when you're happy with it.", embed=None, view=None)
 
 
 class TradeGroup(commands.GroupCog, name="clubtrade"):
-    """Swap one of your duplicate clubs for one of another player's, as long as they are the same version."""
+    """Trade clubs of the same version with another player: up to 10 clubs each side, and you can negotiate."""
 
     def __init__(self, bot):
         self.bot = bot
 
-    @app_commands.command(name="start", description="Offer a 1-for-1 swap of the same version. You both need a duplicate of your club")
+    @app_commands.command(name="start", description="Open a trade of one version (up to 10 clubs each side). Both of you can edit it")
     @app_commands.describe(
         user="The player to trade with",
-        type="The version of both clubs (normal, shiny, prismatic...)",
-        give="The club you give (the ones with the most copies come first)",
-        want="The club you want from them (the ones with the most copies come first)",
+        type="The version of every club in the trade (normal, shiny, prismatic...)",
+        give="Optional: a club you give to start with (the ones with the most copies come first)",
+        want="Optional: a club you want from them to start with",
     )
     @app_commands.choices(type=[app_commands.Choice(name=name, value=value) for name, value in TRADE_TYPES])
-    async def start(self, interaction: discord.Interaction, user: discord.User, type: app_commands.Choice[str], give: str, want: str):
+    async def start(self, interaction: discord.Interaction, user: discord.User, type: app_commands.Choice[str], give: str | None = None, want: str | None = None):
         tier = type.value
         if user.bot or user.id == interaction.user.id:
             await interaction.response.send_message("Pick another player to trade with (not yourself or a bot).", ephemeral=True)
             return
-        try:
-            give_id, want_id = int(give), int(want)
-        except ValueError:
-            await interaction.response.send_message("Please pick the clubs from the lists that appear as you type.", ephemeral=True)
-            return
-        code, give_row = await trade_check(interaction.user.id, give_id, tier)
-        if code:
-            await interaction.response.send_message(trade_problem(code, give_row.club if give_row else None, tier, interaction.user.id, True), ephemeral=True)
-            return
-        code, want_row = await trade_check(user.id, want_id, tier)
-        if code:
-            await interaction.response.send_message(trade_problem(code, want_row.club if want_row else None, tier, user.id, False), ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
-            return
-        old = TRADE_OFFERS.get(interaction.user.id)
+        session = TradeSession(interaction.user.id, user.id, interaction.user.display_name, user.display_name, tier)
+        for owner, value, who, you in ((interaction.user.id, give, interaction.user, True), (user.id, want, user, False)):
+            if not value:
+                continue
+            try:
+                club_id = int(value)
+            except ValueError:
+                await interaction.response.send_message("Please pick the clubs from the lists that appear as you type.", ephemeral=True)
+                return
+            code, row = await trade_check(owner, club_id, tier)
+            if code:
+                await interaction.response.send_message(trade_problem(code, row.club if row else None, tier, owner, you), ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+                return
+            session.sides[owner][club_id] = 1
+            session.clubs[club_id] = row.club
+        old = TRADE_SESSIONS.get(interaction.user.id)
         if old is not None and not old.done:
-            await old.end(f"↩️ <@{interaction.user.id}> made a new offer, so this one is cancelled.")
-        lines = [
-            f"<@{interaction.user.id}> gives {trade_label(give_row.club, tier)} (they have x{give_row.count})",
-            f"<@{user.id}> gives {trade_label(want_row.club, tier)} (they have x{want_row.count})",
-            "",
-            f"Both clubs are {TRADE_EMOJI[tier]} **{tier_label(tier)}**. It is a 1-for-1 swap.",
-        ]
-        if await trade_token_loss(interaction.user.id, give_id, tier, give_row):
-            lines.append(f"⚠️ <@{interaction.user.id}> would lose the HP Token on that club (it's their last {tier_label(tier)} copy).")
-        if await trade_token_loss(user.id, want_id, tier, want_row):
-            lines.append(f"⚠️ <@{user.id}> would lose the HP Token on that club (it's their last {tier_label(tier)} copy).")
-        embed = discord.Embed(title="🔁 Trade offer", description="\n".join(lines), color=GOLD)
-        embed.set_footer(text=f"Only {user.display_name} can accept. The offer ends in {TRADE_OFFER_SECONDS // 60} minutes.")
-        view = TradeOfferView(interaction.user.id, user.id, give_id, want_id, tier)
-        await interaction.response.send_message(content=user.mention, embed=embed, view=view, allowed_mentions=discord.AllowedMentions(users=[user]))
+            await old.end(f"↩️ {interaction.user.display_name} opened a new trade, so this one is cancelled.")
+        session.note = f"{interaction.user.display_name} opened the trade."
+        kwargs = await session.payload()
+        kwargs["allowed_mentions"] = discord.AllowedMentions(users=[user])  # the other player is pinged once, here
+        await interaction.response.send_message(content=user.mention, **kwargs)
         try:
-            view.message = await interaction.original_response()
+            sent = await interaction.original_response()
+            try:
+                session.message = await sent.channel.fetch_message(sent.id)  # a normal message, so it can still be edited after 15 minutes
+            except Exception:
+                session.message = sent
         except discord.HTTPException:
-            view.message = None
-        TRADE_OFFERS[interaction.user.id] = view
+            session.message = None
+        TRADE_SESSIONS[interaction.user.id] = session
 
     @staticmethod
     def _picked(interaction: discord.Interaction, name: str):
@@ -15961,6 +16492,7 @@ class TradeGroup(commands.GroupCog, name="clubtrade"):
         except (TypeError, ValueError):
             return []
         return await trade_choices(other_id, str(self._picked(interaction, "type") or ""), current)
+
 
 
 class AdminClubGroup(commands.GroupCog, name="adminclub"):
@@ -16131,6 +16663,14 @@ async def setup(bot):
         await load_sibling("find").setup(bot)
     except Exception:
         log.exception("Could not add the find commands")
+    try:
+        await load_sibling("bingo").setup(bot)
+    except Exception:
+        log.exception("Could not add the bingo commands")
+    try:
+        await load_sibling("picks").setup(bot)
+    except Exception:
+        log.exception("Could not add the picks commands")
 
 
 async def teardown(bot):
