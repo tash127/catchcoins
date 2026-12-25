@@ -16424,7 +16424,7 @@ class TradeEditView(discord.ui.View):
 
 
 class TradeGroup(commands.GroupCog, name="clubtrade"):
-    """Trade clubs of the same version with another player: up to 10 clubs each side, and you can negotiate."""
+    """Trade clubs with another player: up to 10 per side, and you can negotiate."""
 
     def __init__(self, bot):
         self.bot = bot
