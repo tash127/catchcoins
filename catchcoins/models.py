@@ -1008,6 +1008,7 @@ class Bounty(models.Model):
     filled = models.PositiveSmallIntegerField(default=0)
     created = models.DateTimeField(auto_now_add=True)
     active = models.BooleanField(default=True, help_text="Untick to take this bounty away (a new one replaces it).")
+    last_sacrificed = models.DateTimeField(null=True, blank=True, help_text="When a copy was last given to this bounty. 5 days without one and a new bounty replaces it.")
 
     class Meta:
         ordering = ["id"]
@@ -1015,6 +1016,22 @@ class Bounty(models.Model):
 
     def __str__(self):
         return f"{self.club} ({self.kind}, {self.filled}/{self.needed})"
+
+
+class BountyStock(models.Model):
+    """One sacrificed copy waiting in the bounty market (/bounty market). Buying it deletes the row."""
+
+    club = models.ForeignKey(Club, related_name="bounty_stock", on_delete=models.CASCADE)
+    tier = models.CharField(max_length=12, help_text="normal, shiny or prismatic")
+    seller_id = models.BigIntegerField(db_index=True, help_text="Discord ID of the player who sacrificed it (they can't buy it back).")
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created", "id"]
+        verbose_name_plural = "bounty market stock"
+
+    def __str__(self):
+        return f"{self.club} ({self.tier}) from {self.seller_id}"
 
 
 class BingoCard(models.Model):
