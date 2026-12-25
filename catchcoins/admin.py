@@ -2,7 +2,7 @@ from django import forms
 from django.contrib import admin
 from django.utils.safestring import mark_safe
 
-from .models import Auction, AuctionSettings, BankSettings, Bounty, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, DerbyReward, DerbySettings, LeagueLogo, Manager, RedCardPrize, RedCardSettings, SeasonSettings, ShopItem, SpawnSettings, SpotlightClub, FindSettings
+from .models import Auction, AuctionSettings, BankSettings, Bounty, BountyStock, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, DerbyReward, DerbySettings, LeagueLogo, Manager, RedCardPrize, RedCardSettings, SeasonSettings, ShopItem, SpawnSettings, SpotlightClub, FindSettings
 
 
 @admin.register(ClubFamily)
@@ -278,7 +278,15 @@ class FindSettingsAdmin(admin.ModelAdmin):
 
 @admin.register(Bounty)
 class BountyAdmin(admin.ModelAdmin):
-    list_display = ("club", "kind", "filled", "needed", "active", "created")
+    list_display = ("club", "kind", "filled", "needed", "active", "created", "last_sacrificed")
     list_filter = ("kind", "active")
+    search_fields = ("club__name",)
+    autocomplete_fields = ("club",)
+
+
+@admin.register(BountyStock)
+class BountyStockAdmin(admin.ModelAdmin):
+    list_display = ("club", "tier", "seller_id", "created")
+    list_filter = ("tier",)
     search_fields = ("club__name",)
     autocomplete_fields = ("club",)
