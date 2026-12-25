@@ -5,7 +5,7 @@ The card is kept in the BingoCard table (one row per player), not in Player.extr
 middle of almost anything and several places save the whole extra_data of a player.
 
 How it works
-- 24 different clubs (secret and disabled clubs never) from up to 3 families, plus the middle square: ANY prismatic or cosmic club.
+- 24 different clubs picked completely at random from every family (secret and disabled clubs never), plus the middle square: ANY prismatic or cosmic club.
   1 to 3 tiles are shiny tiles (a 💎 on the card): they need a SHINY copy of that club. Every other tile needs a normal copy.
   A normal copy never ticks a shiny tile, a shiny copy never ticks a normal one, and only a prismatic or cosmic copy that was CAUGHT ticks the middle (packs, lottery, picks and so on never do).
   Clubs won at an auction never tick anything.
@@ -40,8 +40,8 @@ BINGO_GROUP = "bingo"
 GRID = 5
 TILES = GRID * GRID
 CENTRE = 12
-MAX_FAMILIES = 3  # the clubs of one card come from this many families at most
-SHINY_MIN, SHINY_MAX = 1, 3  # shiny tiles on a card (a random number)
+CARD_VERSION = 2  # cards built by the old family-limited rule (version 1) are redrawn once
+SHINY_TILES = 3  # shiny tiles on every card (always exactly this many, at random places)
 TILE_COINS = 100  # per ticked tile
 LINE_COINS = 1000  # per full row or column
 LINE_PACKS = 1  # club packs per full row or column
@@ -67,26 +67,18 @@ def _lock(user_id: int) -> asyncio.Lock:
 
 
 def build_card(families: dict, rng: random.Random, number: int = 1, avoid: set | None = None) -> dict:
-    """A fresh card. `families` is {family id (or None): [club ids]}. `avoid`: club ids to keep off the card if possible."""
+    """A fresh card: 24 clubs picked completely at random from every family. `families` is {family id (or None): [club ids]}.
+    `avoid`: club ids to keep off the card if possible."""
     avoid = avoid or set()
-    pools = {key: [c for c in ids if c not in avoid] or list(ids) for key, ids in families.items() if ids}
-    keys = list(pools)
-    rng.shuffle(keys)
-    chosen: list = []
-    pooled: list = []
-    for key in keys:
-        chosen.append(key)
-        pooled.extend(pools[key])
-        if len(pooled) >= TILES - 1 or len(chosen) >= MAX_FAMILIES:
-            break
-    if len(pooled) < TILES - 1:  # a small game: fill up from every other family
-        rest = [c for key in keys if key not in chosen for c in pools[key]]
+    everything = list(dict.fromkeys(c for ids in families.values() for c in ids))
+    fresh_clubs = [c for c in everything if c not in avoid]
+    rng.shuffle(fresh_clubs)
+    picked = fresh_clubs[: TILES - 1]
+    if len(picked) < TILES - 1:  # a small game: use clubs from the avoid list too
+        rest = [c for c in everything if c in avoid]
         rng.shuffle(rest)
-        pooled.extend(rest[: TILES - 1 - len(pooled)])
-    pooled = list(dict.fromkeys(pooled))
-    rng.shuffle(pooled)
-    picked = pooled[: TILES - 1]
-    shiny = pick_shiny_positions(rng, rng.randint(SHINY_MIN, SHINY_MAX))
+        picked += rest[: TILES - 1 - len(picked)]
+    shiny = pick_shiny_positions(rng, SHINY_TILES)
     tiles = []
     it = iter(picked)
     for index in range(TILES):
@@ -95,7 +87,7 @@ def build_card(families: dict, rng: random.Random, number: int = 1, avoid: set |
             continue
         club = next(it, None)
         tiles.append({"club": club, "kind": "shiny" if index in shiny else "normal", "done": False})
-    return {"v": 1, "n": number, "tiles": tiles, "lines_paid": [], "pending": {"tiles": 0, "lines": 0, "full": 0}, "notices": []}
+    return {"v": CARD_VERSION, "n": number, "tiles": tiles, "lines_paid": [], "pending": {"tiles": 0, "lines": 0, "full": 0}, "notices": []}
 
 
 def pick_shiny_positions(rng: random.Random, count: int) -> set:
@@ -217,10 +209,35 @@ async def family_pools() -> dict:
     return pools
 
 
+async def upgrade_card(row) -> bool:
+    """Redraw a card made by the old rule (clubs from up to 3 families, which usually meant one family) once. The tiles are new, so the
+    ticks and rows of the old card are gone, but prizes waiting for /bingo claim, this week's rerolls and the finished-cards count stay.
+    Caller holds the bingo lock."""
+    card = row.data
+    if int(card.get("v", 1) or 1) >= CARD_VERSION:
+        return False
+    pools = await family_pools()
+    if not pools:
+        return False
+    old = {t["club"] for t in card["tiles"] if t["club"]}
+    fresh = build_card(pools, random.Random(), int(card.get("n", 1) or 1), avoid=old)
+    fresh["pending"] = card.get("pending") or fresh["pending"]
+    fresh["notices"] = list(card.get("notices") or []) + ["🔄 Your bingo card was redrawn with clubs from every family. Prizes already waiting in /bingo claim are kept."]
+    if card.get("rerolls") is not None:
+        fresh["rerolls"] = card["rerolls"]
+    if card.get("stats") is not None:
+        fresh["stats"] = card["stats"]
+    row.data = fresh
+    await row.asave(update_fields=["data", "updated"])
+    return True
+
+
 async def get_card(user_id: int, create: bool = True):
     """The player's BingoCard row (made on the first look). Caller holds the bingo lock."""
     player, _ = await Player.objects.aget_or_create(discord_id=user_id)
     row = await BingoCard.objects.filter(player=player).afirst()
+    if row is not None:
+        await upgrade_card(row)
     if row is None and create:
         pools = await family_pools()
         if not pools:
@@ -256,6 +273,7 @@ async def on_gain(player, club_id: int, tier: str, source: str = ""):
             if row is None:
                 _NO_CARD.add(user_id)
                 return
+            await upgrade_card(row)
             card = row.data
             ticked, events = apply_gain(card, club_id, tier, catch=(source == "catch"))
             if not ticked:
@@ -340,13 +358,10 @@ async def claim(user_id: int):
 
 
 async def pick_replacement(card: dict, index: int) -> int | None:
-    """A club for a rerolled tile: not on the card already, preferably from a family already on it."""
+    """A club for a rerolled tile: any club that is not on the card already (every family, never secret)."""
     pools = await family_pools()
     on_card = {t["club"] for t in card["tiles"] if t["club"]}
-    own_families = {key for key, ids in pools.items() if on_card & set(ids)}
-    near = [c for key in own_families for c in pools[key] if c not in on_card]
-    far = [c for ids in pools.values() for c in ids if c not in on_card]
-    options = near or far
+    options = [c for ids in pools.values() for c in ids if c not in on_card]
     return random.choice(options) if options else None
 
 
@@ -404,11 +419,12 @@ async def reroll(user_id: int, index: int):
 # ---- the picture ------------------------------------------------------------------------------------------------------
 
 
-TILE = 150
+TILE = 160
 GAP = 10
 PAD = 30
 TOP = 120
-BOTTOM = 130
+BOTTOM = 0  # no text under the grid: the clubs get the room
+LOGO = 130  # the biggest a club logo is drawn (square box)
 
 
 def render_card(card: dict, clubs: dict, images: dict, name: str = "") -> bytes:
@@ -418,11 +434,9 @@ def render_card(card: dict, clubs: dict, images: dict, name: str = "") -> bytes:
     im = Image.new("RGB", (width, height), (28, 31, 38))
     d = ImageDraw.Draw(im)
     d.text((PAD, 24), "Collection Bingo", font=CORE.get_font(44), fill=(255, 255, 255))
-    ticked = sum(1 for t in card["tiles"] if t["done"])
-    lines = len(done_lines(card))
     sub = f"Card #{card.get('n', 1)}" + (f"  ·  {name}" if name else "")
     d.text((PAD, 78), sub, font=CORE.get_font(20), fill=(160, 168, 182))
-    font_small = CORE.get_font(15)
+    font_small = CORE.get_font(17)
     for index, tile in enumerate(card["tiles"]):
         r, c = divmod(index, GRID)
         x = PAD + c * (TILE + GAP)
@@ -440,23 +454,22 @@ def render_card(card: dict, clubs: dict, images: dict, name: str = "") -> bytes:
         border = (125, 214, 245) if kind == "shiny" else (255, 255, 255) if kind == "prismatic" else (70, 76, 90)
         d.rounded_rectangle([x, y, x + TILE, y + TILE], 16, outline=border, width=4 if kind != "normal" else 3)
         if kind == "prismatic":
-            cx, cy = x + TILE // 2, y + TILE // 2 - 12
-            d.ellipse([cx - 34, cy - 34, cx + 34, cy + 34], fill=(20, 20, 34), outline=(255, 255, 255), width=3)
-            d.text((cx, cy), "?", font=CORE.get_font(46), fill=(255, 255, 255), anchor="mm")
-            for dy, text in ((TILE - 34, "ANY PRISMATIC"), (TILE - 16, "OR COSMIC")):
-                d.text((x + TILE // 2, y + dy), text, font=font_small, fill=(255, 255, 255), anchor="mm", stroke_width=3, stroke_fill=(20, 20, 34))
+            cx, cy = x + TILE // 2, y + 68
+            d.ellipse([cx - 46, cy - 46, cx + 46, cy + 46], fill=(20, 20, 34), outline=(255, 255, 255), width=3)
+            d.text((cx, cy), "?", font=CORE.get_font(62), fill=(255, 255, 255), anchor="mm")
+            d.text((x + TILE // 2, y + TILE - 16), "Wildcard", font=CORE.get_font(21), fill=(255, 255, 255), anchor="mm", stroke_width=3, stroke_fill=(20, 20, 34))
         else:
             club = clubs.get(tile["club"])
             data = images.get(tile["club"])
             if data:
                 try:
                     logo = Image.open(io.BytesIO(data)).convert("RGBA")
-                    logo.thumbnail((92, 92), Image.LANCZOS)
-                    im.paste(logo, (x + (TILE - logo.width) // 2, y + 14 + (92 - logo.height) // 2), logo)
+                    logo.thumbnail((LOGO, LOGO), Image.LANCZOS)
+                    im.paste(logo, (x + (TILE - logo.width) // 2, y + 8 + (LOGO - logo.height) // 2), logo)
                 except Exception:
                     pass
             label = CORE.fit_text(d, club.name if club else "?", font_small, TILE - 12)
-            d.text((x + TILE // 2, y + TILE - 20), label, font=font_small, fill=(235, 238, 245), anchor="mm", stroke_width=2, stroke_fill=(20, 22, 30))
+            d.text((x + TILE // 2, y + TILE - 14), label, font=font_small, fill=(235, 238, 245), anchor="mm", stroke_width=2, stroke_fill=(20, 22, 30))
             if kind == "shiny":
                 px, py = x + TILE - 22, y + 22
                 d.polygon([(px, py - 13), (px + 14, py), (px, py + 15), (px - 14, py)], fill=(125, 214, 245), outline=(255, 255, 255))
@@ -468,12 +481,6 @@ def render_card(card: dict, clubs: dict, images: dict, name: str = "") -> bytes:
             d.rounded_rectangle([x, y, x + TILE, y + TILE], 16, outline=(80, 200, 120), width=4)
             d.ellipse([x + 8, y + 8, x + 40, y + 40], fill=(70, 190, 110))
             d.line([(x + 16, y + 25), (x + 22, y + 32), (x + 33, y + 17)], fill=(255, 255, 255), width=4)
-    by = TOP + GRID * TILE + (GRID - 1) * GAP + 22
-    shiny_total = sum(1 for t in card["tiles"] if t["kind"] == "shiny")
-    shiny_done = sum(1 for t in card["tiles"] if t["kind"] == "shiny" and t["done"])
-    d.text((PAD, by), f"Ticked {ticked}/{TILES}   ·   Lines {lines}/{len(LINES)}   ·   Shiny tiles {shiny_done}/{shiny_total}", font=CORE.get_font(24), fill=(255, 255, 255))
-    d.text((PAD, by + 40), "Blue diamond = needs a shiny copy.  Middle = any prismatic or cosmic club you catch.", font=CORE.get_font(18), fill=(160, 168, 182))
-    d.text((PAD, by + 68), f"Each tile +{TILE_COINS}  ·  Row or column +{LINE_COINS:,} and a club pack  ·  Full card +{FULL_COINS:,}, a chest and a prismatic pack", font=CORE.get_font(16), fill=(160, 168, 182))
     out = io.BytesIO()
     im.save(out, "PNG")
     return out.getvalue()
@@ -500,7 +507,8 @@ def card_embed(card: dict, clubs: dict) -> discord.Embed:
     lines = [f"**{ticked}/{TILES}** tiles · **{len(done_lines(card))}/{len(LINES)}** rows and columns done"]
     if shiny:
         lines.append(f"{SHINY_MARK} Shiny tiles: " + ", ".join(f"{'~~' if t['done'] else ''}{clubs[t['club']].name if t['club'] in clubs else '?'}{'~~' if t['done'] else ''}" for _, t in shiny) + " (they need a **shiny** copy)")
-    lines.append(f"🌈 Middle: any prismatic or cosmic club you catch{' ✅' if card['tiles'][CENTRE]['done'] else ''}")
+    lines.append(f"🌈 Wildcard (the middle): any prismatic or cosmic club you catch{' ✅' if card['tiles'][CENTRE]['done'] else ''}")
+    lines.append(f"Each tile +{TILE_COINS} coins · each row or column +{LINE_COINS:,} coins and a club pack · full card +{FULL_COINS:,} coins, an attack chest and a prismatic pack")
     pending = card.get("pending") or {}
     if has_prizes(pending):
         totals = prize_totals(pending)
