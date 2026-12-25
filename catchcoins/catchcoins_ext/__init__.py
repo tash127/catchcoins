@@ -3294,8 +3294,11 @@ def draw_frame_badges(canvas, draw, entries, theme):
 
 
 def build_gallery_page(page, images, theme, album_title: str) -> bytes:
-    cols, rows = GALLERY_COLS, GALLERY_ROWS
-    sw, sh, pad, header = GALLERY_SLOT_W, GALLERY_SLOT_H, GALLERY_PAD, GALLERY_HEADER
+    cols, rows = page.get("cols", GALLERY_COLS), page.get("rows", GALLERY_ROWS)
+    noted = bool(page.get("notes"))  # /picks: a small line under every name ("(New)"), so the slot is a bit taller
+    extra = 22 if noted else 0
+    sw, sh, pad, header = GALLERY_SLOT_W, GALLERY_SLOT_H + extra, GALLERY_PAD, GALLERY_HEADER
+    lh = sh - extra  # the height the logo and the name are laid out in
     width = cols * sw + (cols + 1) * pad
     height = header + rows * sh + (rows + 1) * pad
     canvas = Image.new("RGB", (width, height), theme["bg"])
@@ -3334,6 +3337,7 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
 
     for position, (club, owned, tier, number, count, *rest) in enumerate(page["entries"]):
         marks = rest[0] if rest else ()
+        note = rest[1] if len(rest) > 1 else ""
         col = position % cols
         row = position // cols
         x = pad + col * (sw + pad)
@@ -3357,7 +3361,7 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
 
         on_art = owned and tier in ART_TIERS
         if on_art:
-            art = slot_art(tier, sw + 1, sh + 1, 22, (sw - 40, sh - 100), 36 + (sh - 100) // 2, True)
+            art = slot_art(tier, sw + 1, sh + 1, 22, (sw - 40, lh - 100), 36 + (lh - 100) // 2, True)
             canvas.paste(art, (x, y), art)
             draw.rounded_rectangle(box, radius=22, outline=outline, width=line_width)
 
@@ -3366,16 +3370,16 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
             if data:
                 try:
                     with Image.open(io.BytesIO(data)) as source:
-                        logo = ImageOps.contain(source.convert("RGBA"), (sw - 40, sh - 100))
+                        logo = ImageOps.contain(source.convert("RGBA"), (sw - 40, lh - 100))
                     logo = apply_tier(logo, tier)
-                    canvas.paste(logo, (x + (sw - logo.width) // 2, y + 36 + (sh - 100 - logo.height) // 2), logo)
+                    canvas.paste(logo, (x + (sw - logo.width) // 2, y + 36 + (lh - 100 - logo.height) // 2), logo)
                 except Exception:
                     log.exception("Could not draw a gallery image")
             name = fit_text(draw, club.name, name_font, sw - 24)
             name_width = draw.textlength(name, font=name_font)
             if on_art:
                 draw.text(
-                    (x + (sw - name_width) / 2, y + sh - 44),
+                    (x + (sw - name_width) / 2, y + lh - 44),
                     name,
                     font=name_font,
                     fill=(250, 250, 255, 255),
@@ -3383,10 +3387,16 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
                     stroke_fill=(0, 0, 0, 210),
                 )
             else:
-                draw.text((x + (sw - name_width) / 2, y + sh - 44), name, font=name_font, fill=theme["text"])
+                draw.text((x + (sw - name_width) / 2, y + lh - 44), name, font=name_font, fill=theme["text"])
+            if note:
+                note_width = draw.textlength(note, font=badge_font)
+                draw.text((x + (sw - note_width) / 2, y + lh - 14), note, font=badge_font, fill=(110, 230, 140, 255), stroke_width=2, stroke_fill=(0, 0, 0, 200))
             if special:
                 add_sparkles(draw, (x + 14, y + 40, x + sw - 14, y + sh - 60), 4, 6, 12, TIER_SPARKS[tier])
-            if count >= 2:
+            if page.get("numbered"):  # /picks: the number of the button that picks this slot
+                draw.ellipse([x + 10, y + 10, x + 46, y + 46], fill=(20, 22, 34, 235), outline=(255, 255, 255, 255), width=2)
+                draw.text((x + 28, y + 28), str(number), font=get_font(26), fill=(255, 255, 255, 255), anchor="mm")
+            elif count >= 2:
                 badge = f"x{count}"
                 badge_width = draw.textlength(badge, font=badge_font)
                 draw.rounded_rectangle(
