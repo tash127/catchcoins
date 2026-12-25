@@ -6526,6 +6526,11 @@ class RankupView(discord.ui.View):
             await interaction.followup.send(embed=embed, file=file)
         else:
             await interaction.followup.send(embed=embed)
+        if tier == "shiny":  # a shiny made by ranking up ticks that club's shiny bingo tile
+            try:
+                await load_sibling("bingo").on_gain(player, club.id, "shiny", "rankup")
+            except Exception:
+                log.exception("Could not tick bingo after a rank up")
         await fire_quest(self.user_id, {"kind": "rankup", "tier": tier, "xp": club_xp(bool(club.is_legacy), tier)}, interaction)
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
@@ -6630,6 +6635,12 @@ class RankupAllView(discord.ui.View):
             color=TIER_COLOR[tier],
         )
         await interaction.edit_original_response(content=None, embed=embed, view=None)
+        if tier == "shiny":  # the shinies made by ranking up tick those clubs' shiny bingo tiles
+            for club, _times in done:
+                try:
+                    await load_sibling("bingo").on_gain(player, club.id, "shiny", "rankup")
+                except Exception:
+                    log.exception("Could not tick bingo after a rank up")
         events = 0
         for club, times in done:
             for _ in range(times):
