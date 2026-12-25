@@ -1,0 +1,442 @@
+"""
+/bounty market: buy back the clubs that players sacrificed to the bounties.
+
+- Every copy sacrificed to a bounty (normal, shiny or prismatic) becomes one unit of stock. It is on sale once that club is off the bounty list.
+- You never see the copies you sacrificed yourself. Prices: normal 500, shiny 2,500, prismatic 7,500 coins (CORE.MARKET_PRICES).
+- The picture shows 3 clubs per page on a dark red background (the same for everyone), with the stock and the price. The buttons
+  Buy 1 / 2 / 3 ask for a confirmation, Previous / Next change the page.
+- A bought club goes through record_find (source "market"), so it gives club pass XP and ticks the bingo card (not the Wildcard).
+"""
+
+import asyncio
+import io
+import logging
+import math
+import random
+
+import discord
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
+
+from bd_models.models import Player
+from catchcoins.models import Bounty, BountyStock, Club
+
+CORE = globals()["CORE"]  # put in by the main file before this file runs
+log = logging.getLogger("catchcoins")
+
+PAGE_SIZE = 3
+VIEW_SECONDS = 300
+SW, SH, PAD, HEAD, FOOT = 392, 600, 28, 150, 84  # slot width/height, gap, header and footer height
+WIDTH = PAGE_SIZE * SW + (PAGE_SIZE + 1) * PAD
+HEIGHT = HEAD + SH + FOOT + PAD
+TIER_WORD = {"normal": "Normal", "shiny": "Shiny", "prismatic": "Prismatic"}
+TIER_MARK = {"normal": "", "shiny": " 💎", "prismatic": " 🌈"}
+_BACKDROP: Image.Image | None = None
+
+
+# ------------------------------------------------------------------ the background (the same for everybody)
+def _vertical(w: int, h: int, top, bottom, power: float = 1.0) -> Image.Image:
+    gradient = Image.linear_gradient("L").resize((w, h))
+    if power != 1.0:
+        gradient = gradient.point(lambda v: int(255 * (v / 255) ** power))
+    return ImageOps.colorize(gradient, top, bottom)
+
+
+def _radial(w: int, h: int, cx: int, cy: int, rx: int, ry: int, strength: float = 1.0) -> Image.Image:
+    """A soft white blob (an L mask the size of the picture)."""
+    blob = ImageOps.invert(Image.radial_gradient("L").resize((2 * rx, 2 * ry)))
+    blob = blob.point(lambda v: int(strength * v * v / 255))
+    full = Image.new("L", (w, h), 0)
+    full.paste(blob, (cx - rx, cy - ry))
+    return full
+
+
+def _skyline(base_y: int, color, step: int, tall: int, seed: int, spiky: float) -> Image.Image:
+    r = random.Random(seed)
+    layer = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    xx = -20
+    while xx < WIDTH + 40:
+        w = r.randint(step, step * 2)
+        h = r.randint(tall // 3, tall)
+        if r.random() < spiky:  # a spire
+            d.polygon([(xx, base_y), (xx + w * 0.15, base_y - h * 0.55), (xx + w * 0.5, base_y - h), (xx + w * 0.85, base_y - h * 0.55), (xx + w, base_y)], fill=color)
+            d.rectangle([xx + w * 0.3, base_y - h * 0.6, xx + w * 0.7, base_y], fill=color)
+        else:  # a ruined wall with a broken top and a glowing pointed window
+            d.rectangle([xx, base_y - h * 0.5, xx + w, base_y], fill=color)
+            for k in range(r.randint(2, 4)):
+                bx = xx + k * w / 3.2
+                d.polygon([(bx, base_y - h * 0.5), (bx + 8, base_y - h * 0.5 - r.randint(6, 26)), (bx + 18, base_y - h * 0.5)], fill=color)
+            wx = xx + w * 0.5
+            d.polygon([(wx - 9, base_y - h * 0.2), (wx - 9, base_y - h * 0.38), (wx, base_y - h * 0.5), (wx + 9, base_y - h * 0.38), (wx + 9, base_y - h * 0.2)], fill=(210, 60, 30, 70))
+        xx += w - r.randint(0, step // 2)
+    return layer
+
+
+def build_backdrop() -> Image.Image:
+    """A scary red place: blood moon, ruined spires, fog, hanging chains, a faint sigil, cracked lava ground and embers."""
+    rng = random.Random(11)
+    W, H = WIDTH, HEIGHT
+    img = _vertical(W, H, (126, 16, 24), (9, 3, 6), 0.62).convert("RGBA")
+    mx, my, mr = W - 250, 92, 92
+    halo = _radial(W, H, mx, my, 330, 330, 0.8)
+    img = Image.composite(Image.new("RGBA", (W, H), (176, 26, 20, 255)), img, halo)
+    glow_h = 200
+    lava = Image.linear_gradient("L").resize((W, glow_h)).point(lambda v: int(0.6 * v * v / 255))
+    lava_mask = Image.new("L", (W, H), 0)
+    lava_mask.paste(lava, (0, H - glow_h))
+    img = Image.composite(Image.new("RGBA", (W, H), (150, 40, 12, 255)), img, lava_mask)
+
+    # the moon
+    size = 2 * mr
+    noise = CORE.noise_field((size, size), 5)
+    face = ImageOps.colorize(noise, (112, 12, 14), (226, 54, 38)).convert("RGBA")
+    ring = Image.new("L", (size * 4, size * 4), 0)
+    ImageDraw.Draw(ring).ellipse([0, 0, size * 4 - 1, size * 4 - 1], fill=255)
+    img.paste(face, (mx - mr, my - mr), ring.resize((size, size), Image.Resampling.LANCZOS))
+
+    # far ruins, fog, near ruins
+    img = Image.alpha_composite(img, _skyline(HEAD + 40, (46, 8, 14, 255), 60, 150, 3, 0.7).filter(ImageFilter.GaussianBlur(1.4)))
+    fog = CORE.noise_field((W // 4, H // 4), 4).resize((W, H), Image.Resampling.BICUBIC).filter(ImageFilter.GaussianBlur(10))
+    fog = fog.point(lambda v: max(0, min(255, (v - 107) * 2)))
+    band = Image.linear_gradient("L").resize((W, H)).point(lambda v: int(255 * math.exp(-(((v / 255 * H) - (HEAD + 20)) / 90.0) ** 2)))
+    fog_mask = ImageChops.multiply(fog, band).point(lambda v: int(v * 0.6))
+    img = Image.composite(Image.new("RGBA", (W, H), (150, 30, 38, 255)), img, fog_mask)
+    img = Image.alpha_composite(img, _skyline(HEAD + 52, (14, 3, 6, 255), 70, 110, 9, 0.5))
+
+    # chains in the gaps between the slots
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    for k in range(PAGE_SIZE + 1):
+        cx = PAD // 2 + k * (SW + PAD)
+        yy = 0
+        while yy < H - FOOT - 10:
+            d.ellipse([cx - 6, yy, cx + 6, yy + 22], outline=(120, 118, 124, 220), width=3)
+            d.ellipse([cx - 3, yy + 14, cx + 3, yy + 34], outline=(80, 78, 84, 200), width=3)
+            yy += 30
+    img = Image.alpha_composite(img, layer)
+
+    # a faint sigil in the middle
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    cx, cy, r = W // 2, HEAD + SH // 2 + 20, 270
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(230, 50, 50, 120), width=5)
+    d.ellipse([cx - r + 24, cy - r + 24, cx + r - 24, cy + r - 24], outline=(230, 50, 50, 70), width=3)
+    points = [(cx + r * math.cos(math.radians(-90 + 144 * k)), cy + r * math.sin(math.radians(-90 + 144 * k))) for k in range(6)]
+    d.line(points, fill=(230, 50, 50, 110), width=5)
+    img = Image.alpha_composite(img, layer.filter(ImageFilter.GaussianBlur(1.5)))
+
+    # cracked ground with lava
+    ground = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    g = ImageDraw.Draw(ground)
+    gy = H - FOOT
+    g.rectangle([0, gy, W, H], fill=(10, 3, 5, 255))
+    for _ in range(16):
+        px, py = rng.randint(0, W), gy + rng.randint(4, 20)
+        points = [(px, py)]
+        for _ in range(rng.randint(4, 8)):
+            px += rng.randint(-50, 50)
+            py = min(H, py + rng.randint(6, 18))
+            points.append((px, py))
+        g.line(points, fill=(255, 90, 30, 255), width=3)
+        g.line(points, fill=(255, 190, 80, 255), width=1)
+    img = Image.alpha_composite(img, ground.filter(ImageFilter.GaussianBlur(7)))
+    img = Image.alpha_composite(img, ground)
+
+    # embers
+    embers = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    e = ImageDraw.Draw(embers)
+    for _ in range(150):
+        ex, ey = rng.randint(0, W), int(H - (rng.random() ** 1.7) * H)
+        s = rng.choice([2, 2, 3, 4])
+        e.ellipse([ex - s, ey - s, ex + s, ey + s], fill=rng.choice([(255, 150, 60), (255, 110, 40), (255, 200, 100)]) + (rng.randint(130, 245),))
+    img = Image.alpha_composite(img, embers.filter(ImageFilter.GaussianBlur(5)))
+    img = Image.alpha_composite(img, embers)
+
+    # dark corners
+    vignette = Image.radial_gradient("L").resize((W, H)).point(lambda v: int(0.62 * v * v / 255))
+    img = Image.composite(Image.new("RGBA", (W, H), (0, 0, 0, 255)), img, vignette)
+    return img
+
+
+def backdrop() -> Image.Image:
+    global _BACKDROP
+    if _BACKDROP is None:
+        _BACKDROP = build_backdrop()
+    return _BACKDROP.copy()
+
+
+# ------------------------------------------------------------------ the picture
+def render_market(items: list, images: dict, page: int, pages: int, total: int) -> bytes:
+    """items: [(club, tier, copies on sale, price)] for this page (up to 3). images: {club id: image bytes}."""
+    canvas = backdrop()
+    dr = ImageDraw.Draw(canvas, "RGBA")
+    title_font, small_font, name_font, price_font, stock_font, note_font = (CORE.get_font(n) for n in (62, 28, 36, 40, 28, 24))
+    dr.text((PAD, 44), "BOUNTY MARKET", font=title_font, fill=(240, 228, 210, 255), stroke_width=3, stroke_fill=(30, 0, 4, 255))
+    dr.text((WIDTH - PAD - 6, 120), f"Page {page + 1}/{pages} · {total} for sale", font=small_font, fill=(255, 190, 170, 255), anchor="rs", stroke_width=2, stroke_fill=(30, 0, 4, 255))
+    for index, (club, tier, stock, price) in enumerate(items):
+        sx = PAD + index * (SW + PAD)
+        sy = HEAD + PAD // 2
+        special = tier != "normal"
+        outline, line_width = (150, 40, 46, 255), 3
+        if special:
+            outline, line_width = CORE.TIER_OUTLINE[tier], 6
+        elif club.is_legacy:
+            outline, line_width = (255, 200, 60, 255), 6
+        panel = Image.new("RGBA", (SW, SH), (0, 0, 0, 0))
+        ImageDraw.Draw(panel).rounded_rectangle([0, 0, SW - 1, SH - 1], radius=26, fill=(18, 8, 12, 214))
+        canvas.alpha_composite(panel, (sx, sy))
+        on_art = tier in CORE.ART_TIERS
+        if on_art:
+            art = CORE.slot_art(tier, SW + 1, SH + 1, 26, (SW - 60, 330), 40 + 165, True)
+            canvas.paste(art, (sx, sy), art)
+        dr.rounded_rectangle([sx, sy, sx + SW, sy + SH], radius=26, outline=outline, width=line_width)
+        data = images.get(club.id)
+        if data:
+            try:
+                with Image.open(io.BytesIO(data)) as source:
+                    logo = ImageOps.contain(source.convert("RGBA"), (SW - 70, 330))
+                logo = CORE.apply_tier(logo, tier)
+                canvas.paste(logo, (sx + (SW - logo.width) // 2, sy + 56 + (330 - logo.height) // 2), logo)
+            except Exception:
+                log.exception("Could not draw a bounty market image")
+        if special:
+            CORE.add_sparkles(dr, (sx + 20, sy + 60, sx + SW - 20, sy + 380), 6, 8, 16, CORE.TIER_SPARKS[tier])
+        name = CORE.fit_text(dr, club.name, name_font, SW - 30)
+        name_width = dr.textlength(name, font=name_font)
+        dr.text((sx + (SW - name_width) / 2, sy + 398), name, font=name_font, fill=(250, 244, 236, 255), stroke_width=3 if on_art else 1, stroke_fill=(0, 0, 0, 230))
+        left = f"{stock} left"
+        left_width = dr.textlength(left, font=stock_font)
+        dr.rounded_rectangle([sx + 14, sy + 14, sx + 14 + left_width + 26, sy + 54], radius=14, fill=(0, 0, 0, 175))
+        dr.text((sx + 27, sy + 34), left, font=stock_font, fill=(255, 255, 255, 255), anchor="lm")
+        if special:
+            CORE.draw_tier_symbols(canvas, dr, sx + SW - 14, sy + 14, (tier,))
+        if club.is_legacy:
+            CORE.draw_star(dr, sx + SW - (74 if special else 40), sy + 34, 16, (255, 200, 60, 255))
+        dr.line([(sx + 30, sy + 458), (sx + SW - 30, sy + 458)], fill=(150, 40, 46, 255), width=2)
+        price_text = f"{price:,} coins"
+        price_width = dr.textlength(price_text, font=price_font)
+        dr.rounded_rectangle([sx + SW / 2 - price_width / 2 - 26, sy + 476, sx + SW / 2 + price_width / 2 + 26, sy + 530], radius=18, fill=(86, 14, 22, 245), outline=(214, 60, 64, 255), width=3)
+        dr.text((sx + SW / 2, sy + 504), price_text, font=price_font, fill=(255, 214, 130, 255), anchor="mm")
+        dr.text((sx + SW / 2, sy + 566), f"{TIER_WORD[tier]} copy · sacrificed", font=note_font, fill=(235, 205, 205, 255), anchor="mm", stroke_width=3 if on_art else 0, stroke_fill=(0, 0, 0, 230))
+    dr.text((WIDTH // 2, HEIGHT - 40), "Pick a club below to buy it · clubs you sacrificed yourself are hidden", font=CORE.get_font(26), fill=(255, 200, 180, 255), anchor="mm", stroke_width=2, stroke_fill=(20, 0, 4, 255))
+    out = io.BytesIO()
+    canvas.convert("RGB").save(out, format="PNG")
+    return out.getvalue()
+
+
+# ------------------------------------------------------------------ what is on sale
+async def market_entries(user_id: int) -> list:
+    """[(club, tier, copies, price)] this player can buy, newest first. A club on a running bounty is not for sale yet, and
+    the copies this player sacrificed themselves never show."""
+    blocked = {cid async for cid in Bounty.objects.filter(active=True).values_list("club_id", flat=True)}
+    groups: dict = {}
+    query = BountyStock.objects.filter(club__enabled=True, tier__in=tuple(CORE.MARKET_TIERS)).exclude(seller_id=user_id)
+    if blocked:
+        query = query.exclude(club_id__in=blocked)
+    async for club_id, tier, created in query.values_list("club_id", "tier", "created"):
+        count, newest = groups.get((club_id, tier), (0, created))
+        groups[(club_id, tier)] = (count + 1, max(newest, created))
+    if not groups:
+        return []
+    clubs = {club.id: club async for club in Club.objects.filter(id__in={key[0] for key in groups})}
+    ordered = sorted(groups.items(), key=lambda item: (-item[1][1].timestamp(), item[0][0], item[0][1]))
+    return [(clubs[club_id], tier, count, CORE.MARKET_PRICES[tier]) for (club_id, tier), (count, _newest) in ordered if club_id in clubs]
+
+
+async def buy_one(user_id: int, club_id: int, tier: str):
+    """Buy one copy. Returns (error text or None, info). You are only charged when you really get the copy."""
+    price = CORE.MARKET_PRICES.get(tier)
+    if price is None:
+        return "That version isn't sold here.", None
+    if await Bounty.objects.filter(active=True, club_id=club_id).aexists():
+        return "That club is on the bounty list again, so its copies left the market.", None
+    club = await Club.objects.filter(pk=club_id, enabled=True).afirst()
+    if club is None:
+        return "That club isn't available.", None
+    if not await CORE.charge_coins(user_id, price):
+        return f"You need **{price:,}** {CORE.money_name()} for that.", None
+    claimed = None
+    for _ in range(5):
+        stock = await BountyStock.objects.filter(club_id=club_id, tier=tier).exclude(seller_id=user_id).order_by("created", "id").afirst()
+        if stock is None:
+            break
+        deleted, _ = await BountyStock.objects.filter(pk=stock.pk).adelete()  # only one buyer can delete a row
+        if deleted:
+            claimed = stock
+            break
+    if claimed is None:
+        await CORE.pay_coins(user_id, price)
+        return "Someone just bought the last one. You were not charged.", None
+    try:
+        player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        is_new = await CORE.record_find(player, club, tier, source="market")
+    except Exception:
+        log.exception("Could not give a bounty market copy")
+        await BountyStock.objects.acreate(club=club, tier=tier, seller_id=claimed.seller_id)
+        await CORE.pay_coins(user_id, price)
+        return "Something went wrong, so nothing was bought and you were not charged.", None
+    return None, {"club": club, "tier": tier, "price": price, "new": bool(is_new)}
+
+
+async def market_files(entries: list, page: int, total: int):
+    """(picture file, number of pages, items on this page)."""
+    pages = max(1, math.ceil(len(entries) / PAGE_SIZE))
+    page = max(0, min(page, pages - 1))
+    items = entries[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+    images = {}
+    for club, *_rest in items:
+        try:
+            images[club.id] = await asyncio.to_thread(CORE.read_image, club)
+        except Exception:
+            log.warning("Could not read a club image for the bounty market", exc_info=True)
+    data = await asyncio.to_thread(render_market, items, images, page, pages, total)
+    return discord.File(io.BytesIO(data), filename="market.png"), pages, items, page
+
+
+def market_embed(items: list, page: int, pages: int, balance: int | None) -> discord.Embed:
+    lines = []
+    for number, (club, tier, stock, price) in enumerate(items, start=1):
+        lines.append(f"**{number}.** **{club.name}**{TIER_MARK[tier]} · {price:,} {CORE.money_name()} · {stock} left")
+    text = "\n".join(lines)
+    if balance is not None:
+        text += f"\n\n💰 Your balance: **{balance:,}** {CORE.money_name()}"
+    embed = discord.Embed(title="🩸 Bounty market", description=text, color=discord.Color.from_rgb(150, 20, 30))
+    embed.set_image(url="attachment://market.png")
+    embed.set_footer(text=f"Page {page + 1}/{pages} · A club goes on sale when it leaves the bounty list")
+    return embed
+
+
+class MarketView(discord.ui.View):
+    """The buttons under the market picture: Buy 1 / 2 / 3 and Previous / Next."""
+
+    def __init__(self, user_id: int, entries: list, page: int = 0):
+        super().__init__(timeout=VIEW_SECONDS)
+        self.user_id = user_id
+        self.entries = entries
+        self.page = page
+        self.items: list = []
+        self.pages = 1
+        self.balance: int | None = None
+        self.origin: discord.Interaction | None = None
+
+    def sync(self):
+        shown = len(self.items)
+        for number, button in enumerate((self.buy1, self.buy2, self.buy3)):
+            button.disabled = number >= shown
+        self.previous.disabled = self.page <= 0
+        self.next.disabled = self.page >= self.pages - 1
+
+    async def payload(self) -> dict:
+        try:
+            me, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            self.balance = int(me.money)
+        except Exception:
+            log.warning("Could not read the balance for the market", exc_info=True)
+        total = sum(entry[2] for entry in self.entries)
+        file, self.pages, self.items, self.page = await market_files(self.entries, self.page, total)
+        self.sync()
+        return {"embed": market_embed(self.items, self.page, self.pages, self.balance), "attachments": [file], "view": self}
+
+    async def reload(self):
+        self.entries = await market_entries(self.user_id)
+
+    async def refresh(self):
+        """After a purchase: show what is left."""
+        if self.origin is None:
+            return
+        try:
+            await self.reload()
+            if not self.entries:
+                await self.origin.edit_original_response(content="The market is empty now.", embed=None, attachments=[], view=None)
+                return
+            await self.origin.edit_original_response(**await self.payload())
+        except Exception:
+            log.warning("Could not refresh the bounty market", exc_info=True)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your market view. Run /bounty market yourself!", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        for child in self.children:
+            child.disabled = True
+        if self.origin is not None:
+            try:
+                await self.origin.edit_original_response(view=self)
+            except discord.HTTPException:
+                pass
+
+    async def buy(self, interaction: discord.Interaction, slot: int):
+        if slot >= len(self.items):
+            await interaction.response.send_message("There's nothing in that slot.", ephemeral=True)
+            return
+        club, tier, stock, price = self.items[slot]
+        version = "" if tier == "normal" else f" {CORE.TIER_EMOJI[tier]} {CORE.TIER_NAME[tier]}"
+        try:
+            me, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            balance = int(me.money)
+        except Exception:
+            balance = None
+        text = f"Buy **{club.name}**{version} for **{price:,}** {CORE.money_name()}?"
+        if balance is not None:
+            text += f"\nYou have **{balance:,}** {CORE.money_name()}."
+            if balance < price:
+                await interaction.response.send_message(text + f"\nYou need **{price - balance:,}** more.", ephemeral=True)
+                return
+        view_ref = self
+
+        async def do_it(button_interaction: discord.Interaction):
+            error, info = await buy_one(interaction.user.id, club.id, tier)
+            if error:
+                await button_interaction.edit_original_response(content=error)
+                await view_ref.refresh()
+                return
+            new = " ✨ **New club!**" if info["new"] else ""
+            await button_interaction.edit_original_response(content=f"🩸 You bought **{club.name}**{version} for **{info['price']:,}** {CORE.money_name()}.{new}")
+            await view_ref.refresh()
+            await CORE.fire_quest(interaction.user.id, {"kind": "market_buy", "tier": tier}, button_interaction)
+
+        await interaction.response.send_message(text, view=CORE.AuctionConfirmView(interaction.user.id, do_it, "Buy"), ephemeral=True)
+
+    @discord.ui.button(label="Buy 1", style=discord.ButtonStyle.danger, row=0)
+    async def buy1(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.buy(interaction, 0)
+
+    @discord.ui.button(label="Buy 2", style=discord.ButtonStyle.danger, row=0)
+    async def buy2(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.buy(interaction, 1)
+
+    @discord.ui.button(label="Buy 3", style=discord.ButtonStyle.danger, row=0)
+    async def buy3(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.buy(interaction, 2)
+
+    @discord.ui.button(label="Previous", emoji="◀️", style=discord.ButtonStyle.secondary, row=1)
+    async def previous(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer()
+        await self.reload()
+        self.page = max(0, self.page - 1)
+        await interaction.edit_original_response(**await self.payload())
+
+    @discord.ui.button(label="Next", emoji="▶️", style=discord.ButtonStyle.secondary, row=1)
+    async def next(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer()
+        await self.reload()
+        self.page += 1
+        await interaction.edit_original_response(**await self.payload())
+
+
+async def run_market(interaction: discord.Interaction):
+    await interaction.response.defer()
+    entries = await market_entries(interaction.user.id)
+    if not entries:
+        await interaction.followup.send(
+            "🩸 The market is empty right now. Clubs appear here after players sacrifice them to a bounty and that bounty is over.\n"
+            "Clubs you sacrificed yourself never show up for you."
+        )
+        return
+    view = MarketView(interaction.user.id, entries)
+    view.origin = interaction
+    payload = await view.payload()
+    await interaction.followup.send(embed=payload["embed"], files=payload["attachments"], view=view)
