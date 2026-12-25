@@ -6,6 +6,7 @@ middle of almost anything and several places save the whole extra_data of a play
 
 How it works
 - 24 different clubs picked completely at random from every family (secret and disabled clubs never), plus the middle square: ANY prismatic or cosmic club.
+  Every tile is a legacy club with the same chance as in spawns and packs (LEGACY_SPAWN_CHANCE), otherwise a base club.
   1 to 3 tiles are shiny tiles (a 💎 on the card): they need a SHINY copy of that club. Every other tile needs a normal copy.
   A normal copy never ticks a shiny tile, a shiny copy never ticks a normal one, and only a prismatic or cosmic copy that was CAUGHT ticks the middle (packs, lottery, picks and so on never do).
   Clubs won at an auction never tick anything.
@@ -40,7 +41,7 @@ BINGO_GROUP = "bingo"
 GRID = 5
 TILES = GRID * GRID
 CENTRE = 12
-CARD_VERSION = 2  # cards built by the old family-limited rule (version 1) are redrawn once
+CARD_VERSION = 3  # cards of an older version are redrawn once (1: family limit, 2: no legacy weighting)
 SHINY_TILES = 3  # shiny tiles on every card (always exactly this many, at random places)
 TILE_COINS = 100  # per ticked tile
 LINE_COINS = 1000  # per full row or column
@@ -66,18 +67,31 @@ def _lock(user_id: int) -> asyncio.Lock:
 # ---- the card itself (plain data, no database) --------------------------------------------------------------------------
 
 
-def build_card(families: dict, rng: random.Random, number: int = 1, avoid: set | None = None) -> dict:
-    """A fresh card: 24 clubs picked completely at random from every family. `families` is {family id (or None): [club ids]}.
+def draw_clubs(rng: random.Random, legacy_ids: list, base_ids: list, count: int, chance: float) -> list:
+    """`count` different clubs: each one is a legacy club with probability `chance` (while both kinds are left), otherwise a base club."""
+    legacy_ids, base_ids = list(legacy_ids), list(base_ids)
+    rng.shuffle(legacy_ids)
+    rng.shuffle(base_ids)
+    out = []
+    while len(out) < count and (legacy_ids or base_ids):
+        use_legacy = bool(legacy_ids) and (not base_ids or rng.random() < chance)
+        out.append((legacy_ids if use_legacy else base_ids).pop())
+    return out
+
+
+def build_card(families: dict, rng: random.Random, number: int = 1, avoid: set | None = None, legacy: set | None = None) -> dict:
+    """A fresh card: 24 clubs picked completely at random from every family, each one a legacy club with the spawn chance.
+    `families` is {family id (or None): [club ids]}. `legacy`: ids of the legacy clubs (none given: no legacy weighting).
     `avoid`: club ids to keep off the card if possible."""
     avoid = avoid or set()
+    legacy = legacy or set()
+    chance = CORE.LEGACY_SPAWN_CHANCE
     everything = list(dict.fromkeys(c for ids in families.values() for c in ids))
     fresh_clubs = [c for c in everything if c not in avoid]
-    rng.shuffle(fresh_clubs)
-    picked = fresh_clubs[: TILES - 1]
+    picked = draw_clubs(rng, [c for c in fresh_clubs if c in legacy], [c for c in fresh_clubs if c not in legacy], TILES - 1, chance)
     if len(picked) < TILES - 1:  # a small game: use clubs from the avoid list too
         rest = [c for c in everything if c in avoid]
-        rng.shuffle(rest)
-        picked += rest[: TILES - 1 - len(picked)]
+        picked += draw_clubs(rng, [c for c in rest if c in legacy], [c for c in rest if c not in legacy], TILES - 1 - len(picked), chance)
     shiny = pick_shiny_positions(rng, SHINY_TILES)
     tiles = []
     it = iter(picked)
@@ -201,6 +215,11 @@ def tile_name(index: int, card: dict, clubs: dict) -> str:
 # ---- the database -------------------------------------------------------------------------------------------------------
 
 
+async def legacy_club_ids() -> set:
+    """Ids of the legacy clubs a card can use."""
+    return {club_id async for club_id in Club.objects.filter(enabled=True, is_secret=False, is_legacy=True).values_list("id", flat=True)}
+
+
 async def family_pools() -> dict:
     """{family id or None: [club ids]} of every club a card can use."""
     pools: dict = {}
@@ -220,9 +239,9 @@ async def upgrade_card(row) -> bool:
     if not pools:
         return False
     old = {t["club"] for t in card["tiles"] if t["club"]}
-    fresh = build_card(pools, random.Random(), int(card.get("n", 1) or 1), avoid=old)
+    fresh = build_card(pools, random.Random(), int(card.get("n", 1) or 1), avoid=old, legacy=await legacy_club_ids())
     fresh["pending"] = card.get("pending") or fresh["pending"]
-    fresh["notices"] = list(card.get("notices") or []) + ["🔄 Your bingo card was redrawn with clubs from every family. Prizes already waiting in /bingo claim are kept."]
+    fresh["notices"] = list(card.get("notices") or []) + ["🔄 Your bingo card was redrawn with new clubs. Prizes already waiting in /bingo claim are kept."]
     if card.get("rerolls") is not None:
         fresh["rerolls"] = card["rerolls"]
     if card.get("stats") is not None:
@@ -242,7 +261,7 @@ async def get_card(user_id: int, create: bool = True):
         pools = await family_pools()
         if not pools:
             return None
-        row = await BingoCard.objects.acreate(player=player, data=build_card(pools, random.Random(), 1))
+        row = await BingoCard.objects.acreate(player=player, data=build_card(pools, random.Random(), 1, legacy=await legacy_club_ids()))
         _NO_CARD.discard(user_id)
     return row
 
@@ -284,7 +303,7 @@ async def on_gain(player, club_id: int, tier: str, source: str = ""):
             card["notices"] = (card.get("notices") or []) + [e for e in events if e != "FULL"]
             if full:
                 old = {t["club"] for t in card["tiles"] if t["club"]}
-                fresh = build_card(await family_pools(), random.Random(), int(card.get("n", 1)) + 1, avoid=old)
+                fresh = build_card(await family_pools(), random.Random(), int(card.get("n", 1)) + 1, avoid=old, legacy=await legacy_club_ids())
                 fresh["pending"] = card["pending"]
                 fresh["notices"] = card["notices"]
                 fresh["rerolls"] = card.get("rerolls")
@@ -358,11 +377,12 @@ async def claim(user_id: int):
 
 
 async def pick_replacement(card: dict, index: int) -> int | None:
-    """A club for a rerolled tile: any club that is not on the card already (every family, never secret)."""
+    """A club for a rerolled tile: any club that is not on the card already (every family, never secret), legacy with the spawn chance."""
     pools = await family_pools()
+    legacy = await legacy_club_ids()
     on_card = {t["club"] for t in card["tiles"] if t["club"]}
     options = [c for ids in pools.values() for c in ids if c not in on_card]
-    return random.choice(options) if options else None
+    return (draw_clubs(random, [c for c in options if c in legacy], [c for c in options if c not in legacy], 1, CORE.LEGACY_SPAWN_CHANCE) or [None])[0]
 
 
 async def reroll(user_id: int, index: int):
@@ -424,7 +444,7 @@ GAP = 10
 PAD = 30
 TOP = 120
 BOTTOM = 0  # no text under the grid: the clubs get the room
-LOGO = 130  # the biggest a club logo is drawn (square box)
+LOGO = 142  # the biggest a club logo is drawn (square box); there is no name under it
 
 
 def render_card(card: dict, clubs: dict, images: dict, name: str = "") -> bytes:
@@ -436,7 +456,6 @@ def render_card(card: dict, clubs: dict, images: dict, name: str = "") -> bytes:
     d.text((PAD, 24), "Collection Bingo", font=CORE.get_font(44), fill=(255, 255, 255))
     sub = f"Card #{card.get('n', 1)}" + (f"  ·  {name}" if name else "")
     d.text((PAD, 78), sub, font=CORE.get_font(20), fill=(160, 168, 182))
-    font_small = CORE.get_font(17)
     for index, tile in enumerate(card["tiles"]):
         r, c = divmod(index, GRID)
         x = PAD + c * (TILE + GAP)
@@ -459,17 +478,14 @@ def render_card(card: dict, clubs: dict, images: dict, name: str = "") -> bytes:
             d.text((cx, cy), "?", font=CORE.get_font(62), fill=(255, 255, 255), anchor="mm")
             d.text((x + TILE // 2, y + TILE - 16), "Wildcard", font=CORE.get_font(21), fill=(255, 255, 255), anchor="mm", stroke_width=3, stroke_fill=(20, 20, 34))
         else:
-            club = clubs.get(tile["club"])
             data = images.get(tile["club"])
             if data:
                 try:
                     logo = Image.open(io.BytesIO(data)).convert("RGBA")
                     logo.thumbnail((LOGO, LOGO), Image.LANCZOS)
-                    im.paste(logo, (x + (TILE - logo.width) // 2, y + 8 + (LOGO - logo.height) // 2), logo)
+                    im.paste(logo, (x + (TILE - logo.width) // 2, y + (TILE - logo.height) // 2), logo)
                 except Exception:
                     pass
-            label = CORE.fit_text(d, club.name if club else "?", font_small, TILE - 12)
-            d.text((x + TILE // 2, y + TILE - 14), label, font=font_small, fill=(235, 238, 245), anchor="mm", stroke_width=2, stroke_fill=(20, 22, 30))
             if kind == "shiny":
                 px, py = x + TILE - 22, y + 22
                 d.polygon([(px, py - 13), (px + 14, py), (px, py + 15), (px - 14, py)], fill=(125, 214, 245), outline=(255, 255, 255))
