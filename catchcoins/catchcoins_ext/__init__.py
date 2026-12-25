@@ -27,7 +27,7 @@ from django.utils import timezone
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from bd_models.models import BallInstance, Player
-from catchcoins.models import Auction, AuctionSettings, Bounty, Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, RedCardPrize, RedCardSettings, ShopItem, SpotlightClub
+from catchcoins.models import Auction, AuctionSettings, Bounty, BountyStock, Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, RedCardPrize, RedCardSettings, ShopItem, SpotlightClub
 from settings.models import settings
 
 CATCH_REWARD = 5  # coins for catching a ball
@@ -3801,6 +3801,8 @@ def _build_quest_pool():
     _quest("bingoline1", "medium", "bingoline", "Finish {target} row or column on your bingo card", 1, _event("bingo", amount=lambda e, q: e["lines"]), needs="bingo")
     _quest("bingoline3", "hard", "bingoline", "Finish {target} rows or columns on your bingo card", 3, _event("bingo", amount=lambda e, q: e["lines"]), needs="bingo")
     _quest("pickshiny1", "hard", "pickshiny", "Get a shiny club from /picks", 1, _event("pick", lambda e, q: e["tier"] in ("shiny", "prismatic")))
+    _quest("bountysac1", "medium", "bountysac", "Sacrifice {target} club in a bounty", 1, _event("bounty_sacrifice"))
+    _quest("marketbuy1", "hard", "marketbuy", "Buy {target} club from the bounty market", 1, _event("market_buy"))
 
 
 _build_quest_pool()
@@ -4144,7 +4146,7 @@ TRACKED_FRAMES = (
     "shiny", "legacy", "prismatic", "cosmic", "eclipse", "supernova", "questmaster", "hotstreak", "pitch", "midnight",
     "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass", "goldengloves", "cloud", "tidebound", "champion",
 )  # frames that get a "frame unlocked" pop-up
-OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle", "pack_open", "spotlight", "pass_claim", "xp", "auction_won", "find"}  # events after which you may own new clubs
+OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle", "pack_open", "spotlight", "pass_claim", "xp", "auction_won", "find", "market_buy"}  # events after which you may own new clubs
 POPUP_TIER_COLOR = {"easy": GREEN, "medium": ORANGE, "hard": RED}
 
 
@@ -11176,7 +11178,7 @@ async def load_scout_rows() -> list[tuple[int, int, int, int]]:
 # /club help: every command of the package, sorted into categories
 # ---------------------------------------------------------------------------
 
-HELP_GROUPS = ("earncoins", GUESS_GROUP, CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "season", "bank", "find", "clubtrade", "bingo", "picks", "adminclub")  # command groups that belong to the package
+HELP_GROUPS = ("earncoins", GUESS_GROUP, CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "season", "bank", "find", "clubtrade", "bingo", "picks", "bounty", "adminclub")  # command groups that belong to the package
 HELP_TOP: tuple = ()  # single commands (none left: the guess modes are all in /guess now) that belong to the package
 HELP_ADMIN = ("club resetprogress", "adminclub itemgive", "adminclub spawnchannel", "auction channel", "auction pingrole", "derbyclash grant", "bank channel")  # only shown to admins
 HELP_CATEGORIES = (
@@ -11185,7 +11187,7 @@ HELP_CATEGORIES = (
     ("🎁", "Rewards", ("earncoins daily", "earncoins weekly", "club pack-daily", "picks daily", "picks weekly", "club pass", "quests daily", "quests weekly", "club rankup")),
     ("🔍", "Guessing", tuple(f"{GUESS_GROUP} {mode}" for mode in GUESS_MODES) + ("club puzzle", "club puzzle-hard")),
     ("⚽", "Penalties & Matches", ("penalty", "club quickmatch")),
-    ("🎮", "Games", ("redcard", "find", "club lottery", "club scout", "club bounty", "club coindrop", "bingo card", "bingo claim")),
+    ("🎮", "Games", ("redcard", "find", "club lottery", "club scout", "bounty list", "bounty market", "club coindrop", "bingo card", "bingo claim")),
     ("⚔️", "Derby Clash", ("derbyclash",)),
     ("🏟️", "Season", ("season setup", "season league", "season start", "season matchday", "season table", "season fixtures", "season opponent", "season team", "season prizes", "season history", "season abandon")),
 )
@@ -11269,7 +11271,7 @@ class HelpView(discord.ui.View):
         await interaction.response.edit_message(embed=embed, view=self)
 
 
-# ===================================================================== Bounties (/club bounty)
+# ===================================================================== Bounties (/bounty list, /bounty market)
 BOUNTY_PLAN = {
     # kind: (bounties running at once, copies that fill one, coins per copy, prismatic packs per copy)
     "normal": (3, 10, 750, 0),
@@ -11278,7 +11280,10 @@ BOUNTY_PLAN = {
 }
 BOUNTY_KIND_TEXT = {"normal": "🟢 Normal copies", "shiny": "💎 Shiny copies", "special": "🌈 Prismatic, cosmic or eclipse copies"}
 BOUNTY_KIND_TIERS = {"normal": ("normal",), "shiny": ("shiny",), "special": ("prismatic", "cosmic", "eclipse")}
-BOUNTY_REFRESH_DAYS = 7  # a bounty nobody has put a single copy into is swapped for a new one after this long
+BOUNTY_REFRESH_DAYS = 5  # a bounty nobody has put a copy into for this long is swapped for a new one (its copies go to the market)
+BOUNTY_FINISH_BONUS = 500  # extra coins for the player who gives the copy that fills a bounty
+MARKET_TIERS = ("normal", "shiny", "prismatic")  # sacrificed copies of these versions are sold again in /bounty market
+MARKET_PRICES = {"normal": 500, "shiny": 2500, "prismatic": 7500}
 BOUNTY_LOCK = asyncio.Lock()  # one bounty change at a time
 
 
@@ -11292,20 +11297,23 @@ def bounty_reward_text(kind: str) -> str:
 
 async def ensure_bounties() -> list:
     """The running bounties, in order (normal, normal, normal, shiny, special). Finished ones are replaced here, and so are
-    bounties that nobody touched for a week."""
+    bounties that nobody gave a copy to for 5 days."""
     async with BOUNTY_LOCK:
         old = timezone.now() - timedelta(days=BOUNTY_REFRESH_DAYS)
-        await Bounty.objects.filter(active=True, filled=0, created__lt=old).aupdate(active=False)
+        await Bounty.objects.filter(active=True).filter(Q(last_sacrificed__lt=old) | Q(last_sacrificed__isnull=True, created__lt=old)).aupdate(active=False)
         active = [b async for b in Bounty.objects.select_related("club").filter(active=True, club__enabled=True)]
         clubs = [pk async for pk in Club.objects.filter(enabled=True, is_secret=False, is_legacy=False).values_list("id", flat=True)]  # base clubs only
         out = []
+        stocked = {cid async for cid in BountyStock.objects.values_list("club_id", flat=True).distinct()}  # clubs with copies waiting in the market
         for kind, (count, needed, _coins, _packs) in BOUNTY_PLAN.items():
             mine = [b for b in active if b.kind == kind][:count]
             while len(mine) < count and clubs:
-                taken = {b.club_id for b in mine}
-                choices = [pk for pk in clubs if pk not in taken] or clubs
+                taken = {b.club_id for b in mine} | {b.club_id for b in active}
+                choices = [pk for pk in clubs if pk not in taken and pk not in stocked] or [pk for pk in clubs if pk not in taken] or clubs  # a club with copies in the market is picked last, so they can go on sale
                 bounty = await Bounty.objects.acreate(club_id=random.choice(choices), kind=kind, needed=needed)
-                mine.append(await Bounty.objects.select_related("club").aget(pk=bounty.pk))
+                made = await Bounty.objects.select_related("club").aget(pk=bounty.pk)
+                mine.append(made)
+                active.append(made)
             out.extend(mine)
         return out
 
@@ -11361,18 +11369,75 @@ async def sacrifice_copies(user_id: int, bounty_id: int, tier: str, qty: int):
         if not await ClubOwnership.objects.filter(player=player, club_id=bounty.club_id).aexists():
             await drop_favourite(user_id, bounty.club_id)
         bounty.filled += taken
+        bounty.last_sacrificed = timezone.now()
         finished = bounty.filled >= bounty.needed
         if finished:
             bounty.active = False
-        await bounty.asave(update_fields=["filled", "active"])
+        await bounty.asave(update_fields=["filled", "active", "last_sacrificed"])
+        if tier in MARKET_TIERS:  # every sacrificed copy goes on sale in /bounty market (once the club is off the bounty list)
+            try:
+                await BountyStock.objects.abulk_create([BountyStock(club_id=bounty.club_id, tier=tier, seller_id=user_id) for _ in range(taken)])
+            except Exception:
+                log.exception("Could not put the sacrificed copies in the bounty market")
     total = coins * taken
+    bonus = BOUNTY_FINISH_BONUS if finished else 0
+    total += bonus
     if total:
         await pay_coins(user_id, total)
     if packs:
         await give_item(user_id, "prismatic_pack", packs * taken)
     if finished:
         await ensure_bounties()  # the next one is there at once
-    return None, {"club": bounty.club, "tier": tier, "qty": taken, "coins": total, "packs": packs * taken, "finished": finished, "kind": bounty.kind}
+    return None, {"club": bounty.club, "tier": tier, "qty": taken, "coins": total, "packs": packs * taken, "finished": finished, "kind": bounty.kind, "bonus": bonus}
+
+
+def bounty_done_text(info: dict) -> str:
+    """What a player is told after a sacrifice (one version or sacrifice all)."""
+    done = f"🎯 You gave **{info['qty']}x {info['club'].name}** and got **{info['coins']:,}** {money_name()}"
+    if info["packs"]:
+        done += f" and **{info['packs']}** 🌈 prismatic pack{'s' if info['packs'] != 1 else ''} (open them in /{CLUB_GROUP} inventory)"
+    done += "."
+    if info["finished"]:
+        done += f"\n✅ You filled the bounty! That includes a **+{info.get('bonus', BOUNTY_FINISH_BONUS):,}** {money_name()} bonus for the last copy. A new one took its place."
+    return done
+
+
+async def sacrifice_plan(user_id: int, bounty):
+    """([(version, copies)], ownership row): every free copy that counts for this bounty, up to what it still needs.
+    The least valuable version is used first. Copies in running auctions are left alone."""
+    player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+    row = await ClubOwnership.objects.filter(player=player, club_id=bounty.club_id).afirst()
+    listed = await listed_copies(player, bounty.club_id)
+    room = bounty.needed - bounty.filled
+    plan = []
+    for tier in BOUNTY_KIND_TIERS[bounty.kind]:
+        free = max(0, (copies_of(row, tier) if row else 0) - listed.get((bounty.club_id, tier), 0))
+        take = min(free, room)
+        if take > 0:
+            plan.append((tier, take))
+            room -= take
+        if room <= 0:
+            break
+    return plan, row
+
+
+async def sacrifice_everything(user_id: int, bounty_id: int, plan: list):
+    """Sacrifice all the (version, copies) of a plan. Returns (error text or None, summed info or None). A problem part-way stops it
+    and says what was already given."""
+    total = {"qty": 0, "coins": 0, "packs": 0, "finished": False, "bonus": 0, "club": None, "kind": None}
+    problem = None
+    for tier, qty in plan:
+        error, info = await sacrifice_copies(user_id, bounty_id, tier, qty)
+        if error:
+            problem = error
+            break
+        total["club"], total["kind"] = info["club"], info["kind"]
+        for key in ("qty", "coins", "packs", "bonus"):
+            total[key] += info[key]
+        total["finished"] = total["finished"] or info["finished"]
+    if total["club"] is None:
+        return problem, None
+    return problem, total
 
 
 def bounty_embed(bounties: list, selected: int | None, balance: int | None) -> discord.Embed:
@@ -11382,9 +11447,8 @@ def bounty_embed(bounties: list, selected: int | None, balance: int | None) -> d
         bar_len = 10
         filled = round(bar_len * b.filled / b.needed) if b.needed else 0
         bar = "█" * filled + "░" * (bar_len - filled)
-        refresh = ""
-        if b.filled == 0:
-            refresh = f" • new one <t:{int((b.created + timedelta(days=BOUNTY_REFRESH_DAYS)).timestamp())}:R> if nobody helps"
+        last = b.last_sacrificed or b.created
+        refresh = f" • replaced <t:{int((last + timedelta(days=BOUNTY_REFRESH_DAYS)).timestamp())}:R> if nobody helps"
         lines.append(
             f"{pointer}**{number}. {b.club.name}**  {BOUNTY_KIND_TEXT[b.kind]}\n"
             f"`{bar}` {b.filled}/{b.needed} • {bounty_reward_text(b.kind)}{refresh}"
@@ -11393,7 +11457,7 @@ def bounty_embed(bounties: list, selected: int | None, balance: int | None) -> d
     if balance is not None and settings.currency_name:
         text += f"\n\n💰 Your balance: **{balance:,}** {settings.currency_name}"
     embed = discord.Embed(title="🎯 Club bounties", description=text, color=GOLD)
-    embed.set_footer(text="Everyone fills the same bounties. When one is full, a new one appears. Sacrificed copies are gone for good.")
+    embed.set_footer(text=f"Everyone fills the same bounties. Whoever fills one gets +{BOUNTY_FINISH_BONUS} {money_name()}. Sacrificed copies go on sale in /bounty market.")
     return embed
 
 
@@ -11432,14 +11496,9 @@ class BountyAmountModal(discord.ui.Modal, title="Sacrifice copies"):
             if error:
                 await button_interaction.edit_original_response(content=error)
                 return
-            done = f"🎯 You gave **{info['qty']}x {info['club'].name}** and got **{info['coins']:,}** {money_name()}"
-            if info["packs"]:
-                done += f" and **{info['packs']}** 🌈 prismatic pack{'s' if info['packs'] != 1 else ''} (open them in /{CLUB_GROUP} inventory)"
-            done += "."
-            if info["finished"]:
-                done += "\n✅ You filled the bounty! A new one took its place."
-            await button_interaction.edit_original_response(content=done)
+            await button_interaction.edit_original_response(content=bounty_done_text(info))
             await self.view_ref.refresh()
+            await fire_quest(interaction.user.id, {"kind": "bounty_sacrifice", "qty": info["qty"], "finished": bool(info["finished"])}, button_interaction)
 
         await interaction.response.send_message(text, view=AuctionConfirmView(interaction.user.id, do_it, "Sacrifice"), ephemeral=True)
 
@@ -11469,7 +11528,7 @@ class BountyTierPick(discord.ui.View):
 
 
 class BountyView(discord.ui.View):
-    """/club bounty: the running bounties. Pick one, then press Sacrifice."""
+    """/bounty list: the running bounties. Pick one, then press Sacrifice."""
 
     def __init__(self, user_id: int, bounties: list):
         super().__init__(timeout=300)
@@ -11491,6 +11550,7 @@ class BountyView(discord.ui.View):
             for number, b in enumerate(self.bounties, start=1)
         ] or [discord.SelectOption(label="-", value="0")]
         self.sacrifice.disabled = not self.bounties
+        self.sacrifice_all.disabled = not self.bounties
 
     async def payload(self) -> dict:
         try:
@@ -11526,7 +11586,7 @@ class BountyView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
-            await interaction.response.send_message("This isn't your bounty board. Run /club bounty yourself!", ephemeral=True)
+            await interaction.response.send_message("This isn't your bounty board. Run /bounty list yourself!", ephemeral=True)
             return False
         return True
 
@@ -11570,11 +11630,58 @@ class BountyView(discord.ui.View):
             f"Which version of **{bounty.club.name}** do you want to give?", view=BountyTierPick(self.user_id, self, bounty, owned), ephemeral=True
         )
 
+    @discord.ui.button(label="Sacrifice all", emoji="💥", style=discord.ButtonStyle.danger, row=1)
+    async def sacrifice_all(self, interaction: discord.Interaction, button: discord.ui.Button):
+        """Give every copy (all versions this bounty takes) of the selected club, as far as the bounty still needs them."""
+        self.bounties = await ensure_bounties()
+        bounty = next((b for b in self.bounties if b.id == self.selected), None)
+        if bounty is None:
+            self.selected = self.bounties[0].id if self.bounties else None
+            self.sync()
+            await interaction.response.edit_message(**await self.payload())
+            await interaction.followup.send("That bounty is finished. A new one took its place.", ephemeral=True)
+            return
+        plan, row = await sacrifice_plan(self.user_id, bounty)
+        if not plan:
+            what = BOUNTY_KIND_TEXT[bounty.kind][2:].lower()
+            await interaction.response.send_message(f"You don't have any {what} of **{bounty.club.name}** to give.", ephemeral=True)
+            return
+        count, _needed, coins, packs = BOUNTY_PLAN[bounty.kind]
+        qty = sum(n for _, n in plan)
+        room = bounty.needed - bounty.filled
+        fills = qty >= room
+        reward_coins = coins * qty + (BOUNTY_FINISH_BONUS if fills else 0)
+        reward = f"**{reward_coins:,}** {money_name()}" + (f" and **{packs * qty}** 🌈 prismatic pack{'s' if packs * qty != 1 else ''}" if packs else "")
+        parts = "\n".join(f"• **{n}x** {'Normal' if t == 'normal' else TIER_EMOJI[t] + ' ' + TIER_NAME[t]}" for t, n in plan)
+        text = f"Sacrifice **every copy** of **{bounty.club.name}** that this bounty takes?\n{parts}\nYou'll get {reward}."
+        if fills:
+            text += f"\n✅ That fills the bounty, so it includes the **+{BOUNTY_FINISH_BONUS}** {money_name()} bonus for the last copy."
+        else:
+            text += f"\nThe bounty still needs {room - qty} more after this."
+        if row is not None and qty >= row.count:
+            text += f"\n⚠️ That's **all** your copies of {bounty.club.name}."
+        text += "\nThe copies are gone for good (they go on sale in /bounty market once the bounty is over)."
+        view_ref = self
+
+        async def do_it(button_interaction: discord.Interaction):
+            error, info = await sacrifice_everything(interaction.user.id, bounty.id, plan)
+            if info is None:
+                await button_interaction.edit_original_response(content=error or "Nothing was taken.")
+                return
+            done = bounty_done_text(info)
+            if error:
+                done += f"\n⚠️ It stopped early: {error}"
+            await button_interaction.edit_original_response(content=done)
+            await view_ref.refresh()
+            await fire_quest(interaction.user.id, {"kind": "bounty_sacrifice", "qty": info["qty"], "finished": bool(info["finished"])}, button_interaction)
+
+        await interaction.response.send_message(text, view=AuctionConfirmView(interaction.user.id, do_it, "Sacrifice all"), ephemeral=True)
+
 
 LAST_SOURCE_TEXT = {
     "catch": "(caught)", "pack": "(from a pack)", "club pass": "(from the club pass)", "shop": "(bought in the shop)",
     "spotlight token": "(spotlight token)", "puzzle": "(won in a puzzle)", "lottery": "(won in the lottery)",
-    "scouting": "(found scouting)", "auction": "(won at auction)", "trade": "(from a trade)",
+    "scouting": "(found scouting)", "auction": "(won at auction)", "trade": "(from a trade)", "market": "(bought in the bounty market)",
 }
 
 
@@ -12365,22 +12472,6 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         view = InventoryView(interaction.user.id, player.money, player.extra_data)
         await interaction.response.send_message(embed=await view.make_embed(), view=view)
         view.origin = interaction
-
-    @app_commands.command(name="bounty")
-    async def bounty(self, interaction: discord.Interaction):
-        """Sacrifice clubs to the running bounties for coins. When one is full, a new one appears."""
-        if not settings.currency_name:
-            await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
-            return
-        await interaction.response.defer()
-        bounties = await ensure_bounties()
-        if not bounties:
-            await interaction.followup.send("There are no bounties right now.")
-            return
-        view = BountyView(interaction.user.id, bounties)
-        view.origin = interaction
-        payload = await view.payload()
-        await interaction.followup.send(embed=payload["embed"], view=view, files=payload["attachments"])
 
     @app_commands.command(name="favourite")
     @app_commands.describe(slot="Which favourite slot to fill (1-3)", club="One of the clubs you have found")
@@ -16475,6 +16566,36 @@ class TradeEditView(discord.ui.View):
         await interaction.response.edit_message(content="Done. Press **Confirm** under the trade when you're happy with it.", embed=None, view=None)
 
 
+class BountyGroup(commands.GroupCog, name="bounty"):
+    """Sacrifice clubs to the bounties, and buy back the sacrificed ones in the market."""
+
+    def __init__(self, bot):
+        self.bot = bot
+
+    @app_commands.command(name="list", description="Sacrifice clubs to the running bounties for coins")
+    async def list_bounties(self, interaction: discord.Interaction):
+        """Sacrifice clubs to the running bounties for coins. When one is full, a new one appears."""
+        if not settings.currency_name:
+            await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
+            return
+        await interaction.response.defer()
+        bounties = await ensure_bounties()
+        if not bounties:
+            await interaction.followup.send("There are no bounties right now.")
+            return
+        view = BountyView(interaction.user.id, bounties)
+        view.origin = interaction
+        payload = await view.payload()
+        await interaction.followup.send(embed=payload["embed"], view=view, files=payload["attachments"])
+
+    @app_commands.command(name="market", description="Buy back clubs that players sacrificed (not the ones you gave)")
+    async def market(self, interaction: discord.Interaction):
+        if not settings.currency_name:
+            await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
+            return
+        await load_sibling("market").run_market(interaction)
+
+
 class TradeGroup(commands.GroupCog, name="clubtrade"):
     """Trade clubs with another player: up to 10 per side, and you can negotiate."""
 
@@ -16690,7 +16811,7 @@ async def setup(bot):
         await bot.add_cog(Scudettini(bot))
     except Exception:
         log.exception("Could not add the daily coins commands")
-    for cog in (ClubGroup, ClubGame, PenaltyGroup, ScoutTrips, AuctionGroup, RedCardGroup, QuestsGroup, AdminClubGroup, TradeGroup):
+    for cog in (ClubGroup, ClubGame, PenaltyGroup, ScoutTrips, AuctionGroup, RedCardGroup, QuestsGroup, AdminClubGroup, TradeGroup, BountyGroup):
         try:
             await bot.add_cog(cog(bot))
         except Exception:
