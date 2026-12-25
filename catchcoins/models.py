@@ -1015,3 +1015,14 @@ class Bounty(models.Model):
 
     def __str__(self):
         return f"{self.club} ({self.kind}, {self.filled}/{self.needed})"
+
+
+class BingoCard(models.Model):
+    """A player's Collection Bingo card (/bingo card): the 25 tiles, what is ticked, and the prizes waiting for /bingo claim."""
+
+    player = models.OneToOneField("bd_models.Player", on_delete=models.CASCADE, related_name="bingo_card")
+    data = models.JSONField(default=dict, blank=True, help_text="The card, its ticks, the waiting prizes and the reroll count. Better not to edit by hand.")
+    updated = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Bingo card of {self.player_id}"
