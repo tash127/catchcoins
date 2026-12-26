@@ -12,7 +12,7 @@ How it works
   Clubs won at an auction never tick anything.
 - Any club that goes through record_find ticks a tile (catches, guess games, packs, scouting, picks, rewards ...), except copies from
   a trade or an auction and copies that are only given back.
-- Each tick pays 100 coins. Each full row or column pays 1,000 coins and a club pack (diagonals don't count). A full card pays
+- Each tick pays 100 coins (a shiny tile pays 250 and the wildcard 500). Each full row or column pays 1,000 coins and a club pack (diagonals don't count). A full card pays
   5,000 coins, an attack chest and a prismatic pack, and a new card starts at once. Everything waits for /bingo claim.
 - Rerolls: replace one unticked tile (not the middle) with another club of the same kind. 1 free a week, then 2 more at 500 coins
   (the week starts on Monday, UK time).
@@ -44,6 +44,8 @@ CENTRE = 12
 CARD_VERSION = 3  # cards of an older version are redrawn once (1: family limit, 2: no legacy weighting)
 SHINY_TILES = 3  # shiny tiles on every card (always exactly this many, at random places)
 TILE_COINS = 100  # per ticked tile
+SHINY_TILE_COINS = 250  # a ticked shiny tile pays this instead of TILE_COINS
+WILD_TILE_COINS = 500  # the ticked wildcard (middle) pays this instead of TILE_COINS
 LINE_COINS = 1000  # per full row or column
 LINE_PACKS = 1  # club packs per full row or column
 FULL_COINS = 5000  # for the whole card
@@ -101,7 +103,7 @@ def build_card(families: dict, rng: random.Random, number: int = 1, avoid: set |
             continue
         club = next(it, None)
         tiles.append({"club": club, "kind": "shiny" if index in shiny else "normal", "done": False})
-    return {"v": CARD_VERSION, "n": number, "tiles": tiles, "lines_paid": [], "pending": {"tiles": 0, "lines": 0, "full": 0}, "notices": []}
+    return {"v": CARD_VERSION, "n": number, "tiles": tiles, "lines_paid": [], "pending": {"tiles": 0, "shiny": 0, "wild": 0, "lines": 0, "full": 0}, "notices": []}
 
 
 def pick_shiny_positions(rng: random.Random, count: int) -> set:
@@ -130,6 +132,20 @@ def tile_matches(tile: dict, club_id: int, tier: str, catch: bool = True) -> boo
     return tier == ("shiny" if tile["kind"] == "shiny" else "normal")
 
 
+def fix_pending(card: dict) -> None:
+    """Prizes waiting from before the shiny and wildcard tiles paid more only know how many tiles were ticked. Work out how many of
+    them were shiny or wildcard ticks from the card itself (once), so they are paid at the new amounts too."""
+    pending = card.setdefault("pending", {"tiles": 0, "lines": 0, "full": 0})
+    if "shiny" in pending and "wild" in pending:
+        return
+    total = int(pending.get("tiles", 0) or 0)
+    wild = sum(1 for t in card.get("tiles", []) if t.get("done") and t.get("kind") == "prismatic")
+    shiny = sum(1 for t in card.get("tiles", []) if t.get("done") and t.get("kind") == "shiny")
+    wild = min(wild, total)
+    shiny = min(shiny, total - wild)
+    pending["shiny"], pending["wild"] = shiny, wild
+
+
 def done_lines(card: dict) -> list:
     return [i for i, line in enumerate(LINES) if all(card["tiles"][t]["done"] for t in line)]
 
@@ -142,10 +158,15 @@ def apply_gain(card: dict, club_id: int, tier: str, catch: bool = True):
     """Tick what this copy ticks. Returns (True when a tile was ticked, notice texts for finished lines and the full card ("FULL" first)).
     Prizes are added to card["pending"]; a full card is NOT replaced here."""
     ticked = False
+    fix_pending(card)
     for tile in card["tiles"]:
         if tile_matches(tile, club_id, tier, catch):
             tile["done"] = True
             card["pending"]["tiles"] += 1
+            if tile["kind"] == "shiny":
+                card["pending"]["shiny"] += 1
+            elif tile["kind"] == "prismatic":
+                card["pending"]["wild"] += 1
             ticked = True
             break
     if not ticked:
@@ -166,9 +187,10 @@ def apply_gain(card: dict, club_id: int, tier: str, catch: bool = True):
 
 
 def prize_totals(pending: dict) -> dict:
-    tiles, lines, full = (int(pending.get(k, 0) or 0) for k in ("tiles", "lines", "full"))
+    tiles, lines, full, shiny, wild = (int(pending.get(k, 0) or 0) for k in ("tiles", "lines", "full", "shiny", "wild"))
+    plain = max(0, tiles - shiny - wild)
     return {
-        "coins": tiles * TILE_COINS + lines * LINE_COINS + full * FULL_COINS,
+        "coins": plain * TILE_COINS + shiny * SHINY_TILE_COINS + wild * WILD_TILE_COINS + lines * LINE_COINS + full * FULL_COINS,
         "club_pack": lines * LINE_PACKS,
         "attack_chest": full * FULL_CHESTS,
         "prismatic_pack": full * FULL_PRISMATIC_PACKS,
@@ -240,6 +262,8 @@ async def upgrade_card(row) -> bool:
         return False
     old = {t["club"] for t in card["tiles"] if t["club"]}
     fresh = build_card(pools, random.Random(), int(card.get("n", 1) or 1), avoid=old, legacy=await legacy_club_ids())
+    if card.get("pending"):
+        fix_pending(card)  # the old card's shiny and wildcard ticks are still known here
     fresh["pending"] = card.get("pending") or fresh["pending"]
     fresh["notices"] = list(card.get("notices") or []) + ["🔄 Your bingo card was redrawn with new clubs. Prizes already waiting in /bingo claim are kept."]
     if card.get("rerolls") is not None:
@@ -343,10 +367,12 @@ async def claim(user_id: int):
     """Pay out everything waiting. Returns (totals dict, coins really paid) or (None, 0) when nothing is waiting."""
     async with _lock(user_id):
         row = await get_card(user_id, create=False)
+        if row is not None:
+            fix_pending(row.data)
         if row is None or not has_prizes(row.data["pending"]):
             return None, 0
         pending = dict(row.data["pending"])
-        row.data["pending"] = {"tiles": 0, "lines": 0, "full": 0}
+        row.data["pending"] = {"tiles": 0, "shiny": 0, "wild": 0, "lines": 0, "full": 0}
         await row.asave(update_fields=["data", "updated"])
     totals = prize_totals(pending)
     paid = 0
@@ -369,7 +395,7 @@ async def claim(user_id: int):
                 row = await get_card(user_id, create=False)
                 if row is not None:
                     back = row.data["pending"]
-                    for key in ("tiles", "lines", "full"):
+                    for key in ("tiles", "shiny", "wild", "lines", "full"):
                         back[key] = int(back.get(key, 0) or 0) + int(pending.get(key, 0) or 0)
                     await row.asave(update_fields=["data", "updated"])
             return None, -1
@@ -480,7 +506,8 @@ def card_embed(card: dict, clubs: dict) -> discord.Embed:
     if shiny:
         lines.append(f"{SHINY_MARK} Shiny tiles: " + ", ".join(f"{'~~' if t['done'] else ''}{clubs[t['club']].name if t['club'] in clubs else '?'}{'~~' if t['done'] else ''}" for _, t in shiny) + " (they need a **shiny** copy)")
     lines.append(f"🌈 Wildcard (the middle): any prismatic or cosmic club you catch{' ✅' if card['tiles'][CENTRE]['done'] else ''}")
-    lines.append(f"Each tile +{TILE_COINS} coins · each row or column +{LINE_COINS:,} coins and a club pack · full card +{FULL_COINS:,} coins, an attack chest and a prismatic pack")
+    lines.append(f"Each tile +{TILE_COINS} coins (shiny tile +{SHINY_TILE_COINS}, wildcard +{WILD_TILE_COINS}) · each row or column +{LINE_COINS:,} coins and a club pack · full card +{FULL_COINS:,} coins, an attack chest and a prismatic pack")
+    fix_pending(card)
     pending = card.get("pending") or {}
     if has_prizes(pending):
         totals = prize_totals(pending)
