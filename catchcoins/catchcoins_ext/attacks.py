@@ -217,7 +217,7 @@ ATTACK_LIST = (
     _a("fridge", "Lucky Fridge", "rare", "0 damage, their rare attacks do nothing to your clubs for 2 turns", fridge=2),
     _a("frostbite", "Frostbite", "rare", "5 to every club, their clubs can't heal in any way for 3 turns", all_each=5, frost=3),
     _a("freshlegs", "Fresh Legs", "rare", "0 damage, all your rare and legendary attacks are ready again", fresh=True),
-    _a("threepeater", "Threepeater", "rare", "3 hits of 15 on random clubs of theirs", random_hit=15, random_times=3),
+    _a("threepeater", "Threepeater", "rare", "3 hits of 20 on random clubs of theirs", random_hit=20, random_times=3),
     _a("pincer", "Pincer Press", "rare", "30 to the club with the most HP and 30 to the club with the least HP", pincer=30),
     # legendary: cooldown 3
     _a("fort", "Aerial Fort", "legendary", "Their next attack does 0 damage to all your clubs, 30 to the active club", active=30, guard="fort"),
