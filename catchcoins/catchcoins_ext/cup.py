@@ -33,6 +33,7 @@ D = S.D
 A = S.A
 log = logging.getLogger("catchcoins")
 
+OLD_WEIGHT = 2.0  # the oldest club is this many times as likely as the newest to be picked for the cup
 TEAMS = 32
 ROUNDS = ("Preliminary round", "Round of 16", "Quarter-final", "Semi-final", "Final")
 ROUND_LABELS = ("Preliminary", "Round of 16", "Quarter-final", "Semi-final", "Final")
@@ -77,12 +78,39 @@ def blank_tie(a=None, b=None) -> dict:
 
 
 def build_cup(entries: list, total: int, rng) -> dict:
-    """A cup from 32 team entries (exactly one with lg == 0, you). The draw is random."""
+    """A cup from 32 team entries (exactly one with lg == 0, you). The Preliminary round is a seeded draw: every outside club (lg None) is paired
+    with a league club (you included), the league clubs left over are paired with each other, and the 16 ties are then shuffled across the bracket."""
     teams = [dict(t) for t in entries]
-    rng.shuffle(teams)
+    league = [t for t in teams if t.get("lg") is not None]
+    outside = [t for t in teams if t.get("lg") is None]
+    if len(outside) <= len(league) and (len(league) - len(outside)) % 2 == 0:
+        rng.shuffle(league)
+        rng.shuffle(outside)
+        pairs = [[league[i], outside[i]] for i in range(len(outside))]
+        rest = league[len(outside):]
+        pairs += [[rest[i], rest[i + 1]] for i in range(0, len(rest), 2)]
+        rng.shuffle(pairs)
+        for pair in pairs:
+            rng.shuffle(pair)
+        teams = [t for pair in pairs for t in pair]
+    else:
+        rng.shuffle(teams)
     me = next(i for i, t in enumerate(teams) if t.get("lg") == 0)
     ties = [[blank_tie(2 * i, 2 * i + 1) for i in range(TIES[0])]] + [[blank_tie() for _ in range(n)] for n in TIES[1:]]
     return {"teams": teams, "me": me, "ties": ties, "slots": slots_for(total), "round": 0, "out": None, "winner": None, "weather": None}
+
+
+def older_first(pool: list, count: int, rng) -> list:
+    """`count` clubs from the pool without repeats. Clubs added earlier (a lower id: your top divisions) are somewhat more likely: the oldest weigh
+    OLD_WEIGHT times the newest, on a smooth slope, so every club can still be picked."""
+    ordered = sorted(pool, key=lambda c: c.pk)
+    n = len(ordered)
+    keyed = []
+    for rank, club in enumerate(ordered):
+        weight = 1.0 + (OLD_WEIGHT - 1.0) * (1 - rank / max(1, n - 1))
+        keyed.append((rng.random() ** (1.0 / weight), club))  # weighted draw without replacement
+    keyed.sort(key=lambda kc: -kc[0])
+    return [club for _, club in keyed[:count]]
 
 
 async def make_cup(cur: dict, squad: list, s: dict, rng=None) -> dict | None:
@@ -105,7 +133,7 @@ async def make_cup(cur: dict, squad: list, s: dict, rng=None) -> dict | None:
         return None
     outsiders = [
         {"club": c.pk, "name": c.name, "diff": "easy", "legacy": False, "lg": None, "rate": round(S.TIER_RATING["easy"] + rng.gauss(0, S.RATING_SPREAD), 1)}
-        for c in rng.sample(pool, need)
+        for c in older_first(pool, need, rng)
     ]
     me = {"club": first_club, "name": "You", "diff": None, "legacy": False, "lg": 0, "rate": None}
     return build_cup([me] + league + outsiders, S.matchdays_for(S.size_of(cur)), rng)
@@ -858,7 +886,7 @@ class CupMatch(S.SeasonMatch):
 
 async def show_cup(interaction: discord.Interaction, whole: bool):
     """/season brackets (whole=True: every tie with all 32 logos) and /season cup (your own tie and path)."""
-    await interaction.response.defer(ephemeral=True)
+    await interaction.response.defer(ephemeral=not whole)  # the whole cup is public like the league table, your own tie is private
     s = await S.load_settings()
     _player, season = await S.load_season(interaction.user.id)
     cur = season["current"]
@@ -888,4 +916,4 @@ async def show_cup(interaction: discord.Interaction, whole: bool):
     embed = discord.Embed(description=text, color=CORE.GOLD)
     embed.set_image(url=f"attachment://{name}")
     embed.set_footer(text=prize_line(s))
-    await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename=name), ephemeral=True)
+    await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename=name), ephemeral=not whole)
