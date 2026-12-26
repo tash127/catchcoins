@@ -696,7 +696,8 @@ async def club_pictures(owned: dict, ids) -> dict:
 
 PW, PH = 1280, 720
 TILE_W, TILE_H = 142, 154  # a bench club at full size
-BENCH_SCALE = 1.0  # how big the bench clubs are drawn
+BENCH_SCALE = 1.0
+HP_BOX_ALPHA = 77  # 30% of 255  # how big the bench clubs are drawn
 ACTIVE_SCALE = 1.55 / 0.82
 GOLD_RGB = (240, 200, 60)
 _PITCH_CACHE: dict = {}
@@ -963,10 +964,8 @@ def render_pitch(snap: dict, cache: dict) -> bytes:
         tx = px + size + 14 if not right else px - 14
         anchor = "lm" if not right else "rm"
         name = CORE.fit_text(d, side["name"], f_mid, 330)
-        d.text((tx, 22), name, font=f_mid, fill=theme["text"], anchor=anchor)
-        if side["boost"]:
-            d.text((tx, 46), CORE.fit_text(d, side["boost"], f_xs, 330), font=f_xs, fill=(225, 225, 235), anchor=anchor)
-        d.text((tx, 68), f"Total HP: {side['hp']} / {side['max']}", font=f_sm, fill=(255, 255, 255), anchor=anchor)
+        d.text((tx, 30), name, font=f_mid, fill=theme["text"], anchor=anchor)  # no manager line any more: name and total HP, centred on the picture
+        d.text((tx, 58), f"Total HP: {side['hp']} / {side['max']}", font=f_sm, fill=(255, 255, 255), anchor=anchor)
 
     chip(snap["sides"][0], 24, False)
     chip(snap["sides"][1], PW - 24, True)
@@ -993,8 +992,10 @@ def render_pitch(snap: dict, cache: dict) -> bytes:
         colour_text = (230, 120, 120) if club["hp"] <= 0 else (255, 255, 255)
         lw, lh = (200, 48) if active else (w + 4, 40)  # the same dark pill as always, just bigger, with big numbers
         ly = y0 + h + 8
-        d.rounded_rectangle([cx - lw / 2, ly, cx + lw / 2, ly + lh], radius=11, fill=(15, 18, 26), outline=(70, 76, 96), width=2)
-        d.text((cx, ly + lh / 2), label, font=f_hp_big if active else f_hp, fill=colour_text, anchor="mm")
+        pill = Image.new("RGBA", bg.size, (0, 0, 0, 0))  # a see-through dark box (30%) so the arena skin shows through
+        ImageDraw.Draw(pill).rounded_rectangle([cx - lw / 2, ly, cx + lw / 2, ly + lh], radius=11, fill=(10, 12, 20, HP_BOX_ALPHA), outline=(150, 158, 180, 150), width=2)
+        bg.paste(pill, (0, 0), pill)
+        d.text((cx, ly + lh / 2), label, font=f_hp_big if active else f_hp, fill=colour_text, anchor="mm", stroke_width=2, stroke_fill=(8, 10, 16))
         name = CORE.fit_text(d, club["name"], f_xs, 170 if not active else 240)
         d.text((cx, y0 - (24 if active else 14)), name, font=f_xs, fill=(235, 245, 235), anchor="mm", **outline)
 
