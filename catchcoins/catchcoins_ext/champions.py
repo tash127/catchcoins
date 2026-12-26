@@ -46,6 +46,9 @@ GROUPS = 8
 MAX_FAMILY = 6  # clubs of one family in the draw (your own family sends up to 6)
 MAX_GAMES = 13  # 6 group games, 2 legs in each of 3 rounds, and the final
 EXCLUDED_FAMILIES = ("National",)  # their clubs never come from these families (unless it is your own)
+BIG_FAMILIES = ("Italy", "England", "Spain", "Germany", "France")  # each sends PER_FAMILY clubs to the draw (your own family sends your qualifiers instead)
+PER_FAMILY = 5
+POOL_SIZE = 15  # a family's clubs for the draw are picked at random from its earliest POOL_SIZE eligible clubs (the lowest ids)
 GAME_COINS = {"W": 100, "D": 50, "L": 25}
 WIN_PRIZE = {"coins": 10000, "fragments": 2, "packs": 2}
 RUNNER_PRIZE = {"coins": 5000, "fragments": 1, "packs": 1}
@@ -158,6 +161,7 @@ def _clean(raw) -> dict | None:
             "out": raw.get("out") if raw.get("out") in STAGE_CODES else None,
             "winner": _opt(raw.get("winner"), 0, TEAMS - 1), "runner": _opt(raw.get("runner"), 0, TEAMS - 1),
             "coins": _int(raw.get("coins") or 0, 0, 10**9),
+            "redrawn": bool(raw.get("redrawn")),
         }
     )
     return out
@@ -226,32 +230,47 @@ def qualify(cur: dict, position: int, first_club) -> dict | None:
     }
 
 
+def split_needs(u: dict, need: int) -> tuple:
+    """(the big families that send clubs, how many 'Other' clubs). Your own family sends your qualifiers instead of PER_FAMILY clubs, so the
+    draw is always 32 clubs: your league's 5 (or 6), 5 from each other big family and the rest from 'Other' (7, or 6 with a sixth qualifier).
+    A league of the Other or National family has all five big families send clubs and 'Other' only fills the last 1 or 2 places."""
+    big = [f for f in BIG_FAMILIES if f != u["family"]]
+    return big, max(0, need - PER_FAMILY * len(big))
+
+
 async def pick_others(u: dict, need: int, rng) -> list | None:
-    """`need` clubs from the other families for the draw (older clubs likelier, at most MAX_FAMILY per family, never a legacy or secret club)."""
+    """`need` clubs from the other families for the draw: PER_FAMILY from each other big family and the rest from 'Other', each picked at random
+    from that family's earliest POOL_SIZE eligible clubs (never a legacy or secret club). Short of clubs, the gap is filled from the earliest
+    clubs left in the other families, then from your own family. None when there still aren't enough."""
     taken = {t["club"] for t in u["qual"] if t["club"]}
-    clubs = [c async for c in Club.objects.filter(enabled=True, is_secret=False).select_related("family")]
-    pool = [c for c in clubs if not c.is_legacy and c.pk not in taken and D.family_of(c) != u["family"] and D.family_of(c) not in EXCLUDED_FAMILIES]
-    ordered = K.older_first(pool, len(pool), rng)
+    clubs = sorted([c async for c in Club.objects.filter(enabled=True, is_secret=False).select_related("family")], key=lambda c: c.pk)
+    eligible = [c for c in clubs if not c.is_legacy and c.pk not in taken]
+    by_family: dict = {}
+    for club in eligible:
+        by_family.setdefault(D.family_of(club), []).append(club)
+    big, other_n = split_needs(u, need)
     chosen: list = []
-    counts: dict = {}
-    for club in ordered:
-        fam = D.family_of(club)
-        if counts.get(fam, 0) >= MAX_FAMILY:
-            continue
-        counts[fam] = counts.get(fam, 0) + 1
-        chosen.append(club)
-        if len(chosen) == need:
-            return chosen
-    # not enough clubs under the limits: relax them, then take your own family's other clubs
-    rest = [c for c in ordered if c not in chosen]
-    rest += [c for c in clubs if not c.is_legacy and c.pk not in taken and D.family_of(c) == u["family"]]
-    for club in rest:
-        if club in chosen:
-            continue
-        chosen.append(club)
-        if len(chosen) == need:
-            return chosen
-    return None
+
+    def take(family: str, count: int):
+        pool = by_family.get(family, [])[:POOL_SIZE]
+        chosen.extend(rng.sample(pool, min(count, len(pool))))
+
+    for family in big:
+        take(family, PER_FAMILY)
+    take("Other", other_n)
+    if len(chosen) < need:  # a family ran short: the earliest clubs left in the other families (never National or your own family)
+        left = [c for c in eligible if c not in chosen and D.family_of(c) != u["family"] and D.family_of(c) not in EXCLUDED_FAMILIES]
+        for club in left:
+            chosen.append(club)
+            if len(chosen) == need:
+                break
+    if len(chosen) < need:  # still short: your own family's other clubs
+        for club in eligible:
+            if club not in chosen and D.family_of(club) == u["family"]:
+                chosen.append(club)
+                if len(chosen) == need:
+                    break
+    return chosen if len(chosen) == need else None
 
 
 def blank_tie() -> dict:
@@ -299,7 +318,7 @@ def build_draw(u: dict, others: list, rng) -> dict:
         "id": u["id"], "state": "playing", "family": u["family"], "pos": u["pos"], "date": u["date"], "qual": u["qual"],
         "teams": teams, "me": me, "groups": groups, "table": blank_table(), "tb": [rng.random() for _ in range(TEAMS)],
         "ko": [[blank_tie() for _ in range(n)] for n in (8, 4, 2, 1)], "log": [], "weather": None,
-        "md": 0, "stage": 0, "leg": 1, "out": None, "winner": None, "runner": None, "coins": 0,
+        "md": 0, "stage": 0, "leg": 1, "out": None, "winner": None, "runner": None, "coins": 0, "redrawn": False,
     }
 
 
@@ -1101,6 +1120,122 @@ async def start_run(uid: int, run_id: str) -> str | None:
     return None if await S.season_edit(uid, save) else "This Champions League place isn't there any more."
 
 
+def can_redraw(u: dict) -> bool:
+    """One free redraw per run, until the first game is played (nothing played, nothing paid, no weather rolled)."""
+    return bool(
+        u["state"] == "playing" and not u.get("redrawn") and u["md"] == 0 and u["stage"] == 0 and not u["log"] and u["out"] is None
+        and u["weather"] is None and u["coins"] == 0
+    )
+
+
+async def redraw_run(uid: int, run_id: str) -> str | None:
+    """Throw the draw away and make a new one (same qualifiers, same run). Returns None when it worked, or the reason it didn't."""
+    if uid in D.MATCHES or uid in D.PENDING:
+        return "You're in a match right now. Finish it first."
+    _player, season = await S.load_season(uid)
+    u = season["ucl"]
+    if u is None or u["id"] != run_id or u["state"] != "playing":
+        return "This Champions League isn't there any more."
+    if u.get("redrawn"):
+        return "You already used your free redraw."
+    if not can_redraw(u):
+        return "You can only redraw before you play your first game."
+    rng = random.Random()
+    others = await pick_others(u, TEAMS - len(u["qual"]), rng)
+    if others is None:
+        return "There aren't enough clubs for a new draw."
+    drawn = build_draw(u, others, rng)
+    drawn["redrawn"] = True
+
+    def save(data, p, extra):
+        now = data.get("ucl")
+        if now is None or now["id"] != run_id or not can_redraw(now):
+            return False
+        data["ucl"] = drawn
+        return True
+
+    return None if await S.season_edit(uid, save) else "You can only redraw before you play your first game, and only once."
+
+
+class RedrawConfirmView(discord.ui.View):
+    """'Are you sure?' for the free redraw (it can't be undone and there is only one)."""
+
+    def __init__(self, user_id: int, run_id: str, parent=None):
+        super().__init__(timeout=120)
+        self.user_id = user_id
+        self.run_id = run_id
+        self.parent = parent  # the groups message that has the Redraw button
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your Champions League.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Yes, redraw", emoji="🔄", style=discord.ButtonStyle.danger)
+    async def yes_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        await interaction.response.edit_message(content="🔄 Making a new draw...", view=None)
+        problem = await redraw_run(self.user_id, self.run_id)
+        if problem:
+            await interaction.edit_original_response(content=problem)
+            return
+        await interaction.edit_original_response(content="🔄 Done! Here is your new draw. Your free redraw is used up.")
+        if self.parent is not None:  # the old picture can't be redrawn again
+            try:
+                await self.parent.edit(view=None)
+            except discord.HTTPException:
+                pass
+        _player, season = await S.load_season(self.user_id)
+        u = season["ucl"]
+        logos = await logos_for(u)
+        data = await asyncio.to_thread(render_groups, u, logos, "The new draw")
+        embed = discord.Embed(title="🔄 The new draw", description=f"You are in **Group {chr(65 + group_of(u, u['me']))}**. This is your draw now.", color=CORE.GOLD)
+        embed.set_image(url="attachment://groups.png")
+        await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename="groups.png"))
+
+    @discord.ui.button(label="Keep this draw", style=discord.ButtonStyle.secondary)
+    async def no_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        await interaction.response.edit_message(content="👍 Kept. Your free redraw is still there.", view=None)
+
+
+class RedrawView(discord.ui.View):
+    """Under /champions groups until the first game is played: one free redraw of the whole draw."""
+
+    def __init__(self, user_id: int, run_id: str):
+        super().__init__(timeout=900)
+        self.user_id = user_id
+        self.run_id = run_id
+        self.message = None
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This isn't your Champions League.", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        if self.message is not None:
+            try:
+                await self.message.edit(view=None)
+            except discord.HTTPException:
+                pass
+
+    @discord.ui.button(label="Redraw (free, once)", emoji="🔄", style=discord.ButtonStyle.primary)
+    async def redraw_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        _player, season = await S.load_season(self.user_id)
+        u = season["ucl"]
+        if u is None or u["id"] != self.run_id or not can_redraw(u):
+            await interaction.response.send_message("You can only redraw before you play your first game, and only once.", ephemeral=True)
+            return
+        await interaction.response.send_message(
+            "🔄 **Redraw the whole draw?**\nYou get one free redraw per run. The new draw replaces this one, and you can't go back to it.",
+            view=RedrawConfirmView(self.user_id, self.run_id, self.message),
+            ephemeral=True,
+        )
+
+
 class InviteView(discord.ui.View):
     """The first time: play the Champions League (the draw is made) or skip it."""
 
@@ -1209,6 +1344,11 @@ async def show_groups(interaction: discord.Interaction):
     data = await asyncio.to_thread(render_groups, u, logos, note_for(u))
     embed = discord.Embed(description=f"You are in **Group {chr(65 + group_of(u, u['me']))}**.", color=CORE.GOLD)
     embed.set_image(url="attachment://groups.png")
+    if can_redraw(u):
+        embed.set_footer(text="You haven't played yet, so you can redraw once for free.")
+        view = RedrawView(interaction.user.id, u["id"])
+        view.message = await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename="groups.png"), view=view, wait=True)
+        return
     await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename="groups.png"))
 
 
