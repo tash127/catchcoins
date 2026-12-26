@@ -1069,7 +1069,7 @@ ROW_YOU = (61, 66, 87)
 
 
 def _fonts():
-    return {size: CORE.get_font(size) for size in (15, 16, 17, 18, 20, 26, 28, 52)}
+    return {size: CORE.get_font(size) for size in (15, 16, 17, 18, 20, 22, 24, 26, 28, 52)}
 
 
 def _pill(d: ImageDraw.ImageDraw, x: int, y: int, w: int, h: int, rgb, label: str, font, text=(255, 255, 255)):
@@ -1080,33 +1080,40 @@ def _pill(d: ImageDraw.ImageDraw, x: int, y: int, w: int, h: int, rgb, label: st
 ARROW_UP, ARROW_DOWN, ARROW_SAME = (64, 184, 102), (204, 77, 77), (140, 146, 160)
 
 
-def draw_arrow(d, x: float, mid: float, kind: int):
-    """A small green triangle up, a red one down, or a grey line (a shape, so no font is needed). x is its left side."""
+def draw_arrow(d, x: float, mid: float, kind: int, k: float = 1.0):
+    """A small green triangle up, a red one down, or a grey line (a shape, so no font is needed). x is its left side; k makes it bigger."""
+    w, h = 11 * k, 5 * k
     if kind > 0:
-        d.polygon([(x, mid + 5), (x + 11, mid + 5), (x + 5.5, mid - 5)], fill=ARROW_UP)
+        d.polygon([(x, mid + h), (x + w, mid + h), (x + w / 2, mid - h)], fill=ARROW_UP)
     elif kind < 0:
-        d.polygon([(x, mid - 5), (x + 11, mid - 5), (x + 5.5, mid + 5)], fill=ARROW_DOWN)
+        d.polygon([(x, mid - h), (x + w, mid - h), (x + w / 2, mid + h)], fill=ARROW_DOWN)
     else:
-        d.rounded_rectangle([x, mid - 1.5, x + 11, mid + 1.5], radius=1, fill=ARROW_SAME)
+        d.rounded_rectangle([x, mid - 1.5 * k, x + w, mid + 1.5 * k], radius=1, fill=ARROW_SAME)
+
+
+def table_row_height(size: int) -> int:
+    """Tall rows with big text: the table is the whole picture (the prize list and the key are in the message under it)."""
+    return 54 if size <= 16 else 52 if size <= 18 else 50 if size <= 20 else 48 if size <= 22 else 46
 
 
 def render_table(cur: dict, s: dict, you: str = "Your squad", arrows: list | None = None) -> bytes:
-    """The league table: a coloured stripe for every prize zone, your row highlighted, the club difficulty as a dot, and an arrow for how it moved."""
+    """The league table: a coloured stripe for every prize zone, your row highlighted, the club difficulty as a dot, and an arrow for how it moved.
+    Only the table is in the picture; the prizes and the key to the dots and arrows are in the message (table_embed)."""
     f = _fonts()
     order = standings(cur["table"])
     size = size_of(cur)
-    row_h = 42 if size <= 20 else 38 if size <= 22 else 35  # bigger leagues are squeezed a little so the picture stays a sensible size
+    row_h = table_row_height(size)
     width = 1000
-    height = 150 + row_h * size + 165
+    y0 = 134
+    height = y0 + row_h * size + 56
     arrows = arrows if arrows is not None else [0] * size
     img = Image.new("RGB", (width, height), BG)
     d = ImageDraw.Draw(img)
     d.rounded_rectangle([30, 24, width - 30, height - 24], radius=14, fill=CARD)
     d.text((66, 72), f"Season table - {family_label(cur['family'])} - Matchday {cur['day']} of {matchdays_for(size)}", font=f[26], fill=TEXT, anchor="ls")
-    heads = ((66, "#"), (120, "Club"), (560, "P"), (620, "W"), (680, "D"), (740, "L"), (810, "Pts"))
+    heads = ((66, "#"), (120, "Club"), (596, "P"), (662, "W"), (728, "D"), (794, "L"), (866, "Pts"))
     for x, label in heads:
-        d.text((x, 118), label, font=f[15], fill=SOFT, anchor="ls")
-    y0 = 134
+        d.text((x, 118), label, font=f[18], fill=SOFT, anchor="ls")
     for i, team in enumerate(order):
         pos = i + 1
         y = y0 + i * row_h
@@ -1115,49 +1122,51 @@ def render_table(cur: dict, s: dict, you: str = "Your squad", arrows: list | Non
             d.rounded_rectangle([52, y, width - 52, y + row_h - 4], radius=8, fill=ROW_YOU)
         zone = zone_of(pos, size)
         if zone:
-            d.rounded_rectangle([56, y + 4, 63, y + row_h - 8], radius=3, fill=ZONE_RGB[zone])
+            d.rounded_rectangle([56, y + 4, 64, y + row_h - 8], radius=3, fill=ZONE_RGB[zone])
         colour = (250, 250, 255) if you_row else (216, 220, 232)
         p, w, dr, lo, pts = cur["table"][team]
-        name = CORE.fit_text(d, team_name(cur, team, you), f[18], 380)
+        name = CORE.fit_text(d, team_name(cur, team, you), f[24], 400)
         mid = y + (row_h - 4) / 2
-        d.text((76, mid), str(pos), font=f[17], fill=colour, anchor="lm")
-        d.text((120, mid), name, font=f[18], fill=colour, anchor="lm")
+        d.text((76, mid), str(pos), font=f[22], fill=colour, anchor="lm")
+        d.text((120, mid), name, font=f[24], fill=colour, anchor="lm")
         diff = team_diff(cur, team)
-        width_name = d.textlength(name, font=f[18])
-        arrow_x = 128 + width_name
+        width_name = d.textlength(name, font=f[24])
+        arrow_x = 130 + width_name
         if diff:
-            d.ellipse([128 + width_name, mid - 5, 138 + width_name, mid + 5], fill=DIFF_RGB[diff])
-            arrow_x += 18
-        draw_arrow(d, arrow_x, mid, arrows[team])
-        for x, value in ((560, p), (620, w), (680, dr), (740, lo)):
-            d.text((x, mid), str(value), font=f[17], fill=colour, anchor="lm")
-        d.text((810, mid), str(pts), font=f[18], fill=colour, anchor="lm")
-    ly = y0 + size * row_h + 30
-    prizes = season_prizes(1, s)
-    legend = (
-        ("gold", f"1st: {s['first_place_coins']:,} coins"),
-        ("green", f"Top 3: {s['top3_prismatic_packs']} prismatic pack{'s' if s['top3_prismatic_packs'] != 1 else ''}"),
-        ("blue", f"Top 6: {s['top6_chest_plus']} Attack Chest Plus"),
-        ("purple", f"Top 10: {s['top10_shiny_packs']} shiny packs"),
-        ("red", f"Bottom {relegation_spots(size)}: replaced next season"),
-    )
-    del prizes
-    for k, (zone, label) in enumerate(legend):
-        x = 66 + (k % 3) * 300
-        yy = ly + (k // 3) * 32
-        d.rounded_rectangle([x, yy - 12, x + 10, yy + 6], radius=3, fill=ZONE_RGB[zone])
-        d.text((x + 18, yy - 3), label, font=f[15], fill=(190, 196, 212), anchor="lm")
-    d.text((66, ly + 70), "Dots: opponent difficulty (green easy, yellow medium, orange hard, red extreme)", font=f[15], fill=SOFT, anchor="lm")
-    ay = ly + 100
-    x = 66
-    for kind, label in ((1, "moved up"), (-1, "moved down"), (0, "same")):
-        draw_arrow(d, x, ay, kind)
-        d.text((x + 18, ay), label, font=f[15], fill=SOFT, anchor="lm")
-        x += 18 + int(d.textlength(label, font=f[15])) + 24
-    d.text((x, ay), "since the last matchday you looked at the table", font=f[15], fill=SOFT, anchor="lm")
+            d.ellipse([arrow_x, mid - 7, arrow_x + 14, mid + 7], fill=DIFF_RGB[diff])
+            arrow_x += 24
+        draw_arrow(d, arrow_x, mid, arrows[team], 1.3)
+        for x, value in ((596, p), (662, w), (728, dr), (794, lo)):
+            d.text((x, mid), str(value), font=f[22], fill=colour, anchor="lm")
+        d.text((866, mid), str(pts), font=f[24], fill=colour, anchor="lm")
     out = io.BytesIO()
     img.save(out, format="PNG")
     return out.getvalue()
+
+
+def table_embed(cur: dict, s: dict) -> discord.Embed:
+    """The prize list and the key to the dots and arrows (they used to be drawn in the picture, which made the table small)."""
+    size = size_of(cur)
+    plural = lambda n, word: f"{n} {word}{'s' if n != 1 else ''}"
+    prizes = "\n".join(
+        (
+            f"🟨 **1st:** {s['first_place_coins']:,} coins",
+            f"🟩 **Top 3:** {plural(s['top3_prismatic_packs'], 'prismatic pack')}",
+            f"🟦 **Top 6:** {s['top6_chest_plus']} Attack Chest Plus",
+            f"🟪 **Top 10:** {plural(s['top10_shiny_packs'], 'shiny pack')}",
+            f"🟥 **Bottom {relegation_spots(size)}:** replaced next season",
+        )
+    )
+    embed = discord.Embed(colour=discord.Colour.dark_grey())
+    embed.add_field(name="Prizes (the coloured stripe)", value=prizes, inline=False)
+    embed.add_field(
+        name="Dots and arrows",
+        value="Dots show the opponent's difficulty: 🟢 easy, 🟡 medium, 🟠 hard, 🔴 extreme.\n"
+        "Arrows show how a club moved since the last time you looked at the table: green up, red down, grey line = the same.",
+        inline=False,
+    )
+    embed.set_image(url="attachment://table.png")
+    return embed
 
 
 def next_fixture_text(cur: dict) -> str:
@@ -1689,7 +1698,7 @@ async def show_table(interaction: discord.Interaction, snapshot: dict | None = N
         return
     cur, arrows = got
     data = await asyncio.to_thread(render_table, cur, s, interaction.user.display_name, arrows)
-    await interaction.followup.send(content=table_line(cur, interaction.user.display_name), file=discord.File(io.BytesIO(data), filename="table.png"), ephemeral=True,
+    await interaction.followup.send(content=table_line(cur, interaction.user.display_name), embed=table_embed(cur, s), file=discord.File(io.BytesIO(data), filename="table.png"), ephemeral=True,
                                     allowed_mentions=discord.AllowedMentions.none())
 
 
@@ -3188,7 +3197,7 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         cur, arrows = got
         data = await asyncio.to_thread(render_table, cur, s, interaction.user.display_name, arrows)
         text = table_line(cur, interaction.user.display_name)
-        await interaction.followup.send(content=text, file=discord.File(io.BytesIO(data), filename="table.png"), allowed_mentions=discord.AllowedMentions.none())
+        await interaction.followup.send(content=text, embed=table_embed(cur, s), file=discord.File(io.BytesIO(data), filename="table.png"), allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(name="fixtures", description="Your last results and your next matches")
     async def fixtures(self, interaction: discord.Interaction):
