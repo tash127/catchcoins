@@ -16058,7 +16058,7 @@ TRADE_SESSIONS: dict = {}  # player id -> the trade window that player started (
 
 def trade_label(club, tier: str) -> str:
     """For example: (⭐) **Juventus** 💎 Shiny. The version is always written out."""
-    marks = f"{LEGACY_MARK} " if club.is_legacy else ""
+    marks = (f"{LEGACY_MARK} " if club.is_legacy else "") + (f"{SECRET_MARK} " if club.is_secret else "")
     return f"{marks}**{club.name}** {TRADE_EMOJI[tier]} {tier_label(tier)}"
 
 
@@ -16070,7 +16070,7 @@ async def trade_check(user_id: int, club_id: int, tier: str):
     player = await Player.objects.filter(discord_id=user_id).afirst()
     row = None
     if player is not None:
-        row = await ClubOwnership.objects.filter(player=player, club_id=club_id, club__enabled=True, club__is_secret=False).select_related("club").afirst()
+        row = await ClubOwnership.objects.filter(player=player, club_id=club_id, club__enabled=True).select_related("club").afirst()
     if row is None or copies_of(row, tier) < 1:
         return "missing", row
     listed = await listed_copies(player, club_id)
@@ -16099,7 +16099,7 @@ async def trade_choices(user_id: int, tier: str, current: str):
     player = await Player.objects.filter(discord_id=user_id).afirst()
     if player is None:
         return []
-    rows = ClubOwnership.objects.filter(player=player, club__enabled=True, club__is_secret=False, count__gte=2)  # you need 2 copies in total
+    rows = ClubOwnership.objects.filter(player=player, club__enabled=True, count__gte=2)  # you need 2 copies in total
     if tier == "normal":
         rows = rows.filter(count__gt=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count"))
     else:
@@ -16113,7 +16113,7 @@ async def trade_choices(user_id: int, tier: str, current: str):
             continue  # copies already in an auction don't count
         if copies_of(row, tier) - listed.get((row.club_id, tier), 0) < 1:
             continue
-        mark = f"{LEGACY_MARK.strip('()')} " if row.club.is_legacy else ""
+        mark = (f"{LEGACY_MARK.strip('()')} " if row.club.is_legacy else "") + (f"{SECRET_MARK.strip('()')} " if row.club.is_secret else "")
         choices.append(app_commands.Choice(name=f"{mark}{row.club.name} {TRADE_EMOJI[tier]} · x{row.count}"[:100], value=str(row.club_id)))
         if len(choices) >= 25:
             break
@@ -16163,7 +16163,7 @@ async def trade_offerable(user_id: int, tier: str, search: str = "") -> list:
     player = await Player.objects.filter(discord_id=user_id).afirst()
     if player is None:
         return []
-    rows = ClubOwnership.objects.filter(player=player, club__enabled=True, club__is_secret=False, count__gte=2)
+    rows = ClubOwnership.objects.filter(player=player, club__enabled=True, count__gte=2)
     if tier == "normal":
         rows = rows.filter(count__gt=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count"))
     else:
@@ -16187,7 +16187,7 @@ def trade_lines(side: dict, clubs: dict) -> str:
     lines = []
     for club_id, qty in sorted(side.items(), key=lambda kv: clubs[kv[0]].name.lower()):
         club = clubs[club_id]
-        mark = f"{LEGACY_MARK} " if club.is_legacy else ""
+        mark = (f"{LEGACY_MARK} " if club.is_legacy else "") + (f"{SECRET_MARK} " if club.is_secret else "")
         lines.append(f"• {mark}**{club.name}**" + (f" ×{qty}" if qty > 1 else ""))
     return "\n".join(lines)
 
@@ -16516,7 +16516,7 @@ class TradeEditView(discord.ui.View):
             options = []
             for row, most in shown:
                 have = side.get(row.club_id, 0)
-                mark = "⭐ " if row.club.is_legacy else ""
+                mark = ("⭐ " if row.club.is_legacy else "") + ("🟣 " if row.club.is_secret else "")
                 options.append(discord.SelectOption(
                     label=f"{mark}{row.club.name}"[:100], value=str(row.club_id),
                     description=f"can give up to {most} · offering {have}"[:100],
