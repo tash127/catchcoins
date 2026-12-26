@@ -183,7 +183,7 @@ PENALTY_PERFECT_PACK = 5  # clubs in the pack for a perfect /penalty bot game (a
 PENALTY_ENDLESS_COINS = 10  # coins per goal in /penalty endless
 PENALTY_ENDLESS_PACK = 3  # clubs in the pack for a long enough /penalty endless run
 PENALTY_ENDLESS_PACK_STREAK = 10  # goals in a row needed for that pack
-PENALTY_FRIEND_PACK = 3  # clubs in the pack for winning /penalty friend
+PENALTY_FRIEND_PACK = 5  # clubs in the pack for winning /penalty friend
 PENALTY_PASS_COINS = 5  # Penalty Pass: extra coins for every win in /penalty bot, friend, endless and goalkeeper
 PENALTY_PASS_PANENKA = 1 / 18  # Penalty Pass: Panenka chance per kick (instead of PANENKA_CHANCE)
 FREEPLAY_PACK_CHANCE_PASS = 1 / 30  # Penalty Pass: lucky club chance per goal in /penalty freeplay
@@ -202,11 +202,22 @@ STREAK_REVIVE_PRICE = 1000  # price of the Streak Revive Token in /club shop (yo
 FRAME_GLASS_LOGOS = 2  # whole logos you must finish to unlock the Stained glass frame
 XP_BOOST_KEY = "catchcoins_xp_boost"  # saved per player: when their club pass XP Boost ends
 XP_BOOST_PRICE = 3000  # price of the XP Boost in /club shop (used the moment it is bought)
-ENERGY_REFILL_PRICE = 3000  # price of the Season Energy Refill in /derbyclash shop (fills the Season energy at once, no limit)
+ENERGY_REFILL_PRICE = 3000  # price of the Season Energy Refill in /derbyclash shop (fills the Season energy at once, 1 a day)
 ENERGY_PACK_PRICE = 750  # price of the Small Energy Pack (+ENERGY_PACK_AMOUNT Season energy at once, at most ENERGY_PACK_DAILY a day)
 ENERGY_PACK_AMOUNT = 5
 ENERGY_PACK_DAILY = 2  # most packs a player can buy per UK day
 ENERGY_PACK_KEY = "catchcoins_energy_pack"  # per player: {"day": UK date, "n": packs bought that day}
+BIG_PACK_PRICE = 1250  # price of the Big Energy Pack
+BIG_PACK_AMOUNT = 10
+BIG_PACK_DAILY = 1
+BIG_PACK_KEY = "catchcoins_big_energy_pack"  # same shape as ENERGY_PACK_KEY
+ENERGY_REFILL_DAILY = 1  # the Season Energy Refill can be bought this many times a UK day
+ENERGY_REFILL_KEY = "catchcoins_energy_refill"  # same shape as ENERGY_PACK_KEY
+PACK_SPECS = {  # the energy items with a daily limit: item key -> (energy given, most a day, where today's count is kept)
+    "energy_pack": (ENERGY_PACK_AMOUNT, ENERGY_PACK_DAILY, ENERGY_PACK_KEY),
+    "big_energy_pack": (BIG_PACK_AMOUNT, BIG_PACK_DAILY, BIG_PACK_KEY),
+    "energy_refill": (None, ENERGY_REFILL_DAILY, ENERGY_REFILL_KEY),  # fills to the max, so no amount
+}
 XP_BOOST_HOURS = 1  # how long a boost lasts
 XP_BOOST_FACTOR = 2  # club pass XP is multiplied by this while a boost runs
 PASS_KEY = "catchcoins_pass"  # saved per player: {"xp": {pass id: xp}, "claimed": {pass id: [tier ids]}}
@@ -533,12 +544,14 @@ SHOP_ITEMS = {
         "emoji": "🎫",
         "price": LOTTERY_PRICE,
         "info": f"1 play in /club lottery: {LOTTERY_BOXES} boxes, 1 club",
+        "noshop": True,  # no longer sold (tickets you already hold still work)
     },
     "gold_ticket": {
         "name": "Gold Lottery Ticket",
         "emoji": "🥇",
         "price": GOLD_TICKET_PRICE,
         "info": f"1 gold play in /club lottery: {GOLD_BOXES} boxes, all clubs, one always shiny",
+        "noshop": True,  # no longer sold (tickets you already hold still work)
     },
     "quest_reroll": {
         "name": "Quest Reroll",
@@ -660,9 +673,9 @@ SHOP_ITEMS = {
     },
     "energy_refill": {
         "name": "Season Energy Refill",
-        "emoji": "🔋",
+        "emoji": "⚡",
         "price": ENERGY_REFILL_PRICE,
-        "info": "Fills your Season energy to the max right away. No limit, and you aren't charged if it's already full",
+        "info": f"Fills your Season energy to the max right away, max {ENERGY_REFILL_DAILY} a day. You aren't charged if it's already full",
         "instant": True,
         "refill": True,
         "shop": "derby",
@@ -673,6 +686,16 @@ SHOP_ITEMS = {
         "emoji": "🪫",
         "price": ENERGY_PACK_PRICE,
         "info": f"Gives {ENERGY_PACK_AMOUNT} Season energy right away (never above the max), max {ENERGY_PACK_DAILY} a day. You aren't charged if it's already full",
+        "instant": True,
+        "pack": True,
+        "shop": "derby",
+        "group": "SEASON",
+    },
+    "big_energy_pack": {
+        "name": "Big Energy Pack",
+        "emoji": "🔋",
+        "price": BIG_PACK_PRICE,
+        "info": f"Gives {BIG_PACK_AMOUNT} Season energy right away, max {BIG_PACK_DAILY} a day. Energy over the max is wasted. You aren't charged if it's already full",
         "instant": True,
         "pack": True,
         "shop": "derby",
@@ -702,6 +725,7 @@ SHOP_ITEMS = {
         "info": "Start a normal Red Card Run right now, no cooldown wait (max 5 a day)",
         "run_mode": "normal",
         "limit_day": 5,
+        "noshop": True,  # no longer sold
     },
     "redcard_extreme": {
         "name": "Extreme Extra Try",
@@ -710,6 +734,7 @@ SHOP_ITEMS = {
         "info": "Start an extra EXTREME Red Card Run right now (max 1 a day)",
         "run_mode": "extreme",
         "limit_day": 1,
+        "noshop": True,  # no longer sold
     },
     "rc_ticket": {
         "name": "Red Card Run Ticket",
@@ -5734,7 +5759,7 @@ def win_text(user, club: Club, tier: str, is_new: bool, label: str = "") -> str:
     if is_new:
         text += " (New)"
     if club.featured:
-        text += " (You caught today's featured club)"
+        text += " (Featured Club🔥)"
     if club.is_secret:
         text += " ||Secret Club||"
     if tier != "normal":
@@ -6887,8 +6912,8 @@ def build_shop_catalog(rows: dict, now: datetime | None = None, shop: str = "clu
                 default = RC_SHOP_LIMITS["normal" if key == "redcard_run" else "extreme"]
                 item["info"] = item["info"].replace(f"max {default} a day", f"max {int(limit)} a day")
                 item["limit_day"] = int(limit)
-            if limit is not None and key == "energy_pack":
-                item["info"] = item["info"].replace(f"max {ENERGY_PACK_DAILY} a day", f"max {int(limit)} a day")
+            if limit is not None and key in PACK_SPECS:
+                item["info"] = item["info"].replace(f"max {PACK_SPECS[key][1]} a day", f"max {int(limit)} a day")
             if limit is not None and key in ("family_fragment", "quest_reroll"):
                 default = FRAGMENT_SHOP_LIMIT if key == "family_fragment" else QUEST_REROLL_LIMIT
                 item["info"] = item["info"].replace(f"max {default} a week", f"max {int(limit)} a week")
@@ -6938,7 +6963,7 @@ class ShopView(discord.ui.View):
         self.items = dict(catalog if catalog is not None else {k: v for k, v in SHOP_ITEMS.items() if not v.get("noshop") and v.get("shop", "club") == self.shop})
         self.derby = self.derby_data(extra_data)  # the buy limits and what you already unlocked in Derby Clash (only the Derby shop needs it)
         self.run_left = {mode: rc_buys_left(extra_data, mode) for mode in RC_SHOP_KEYS}
-        self.pack_left = pack_buys_left(extra_data)
+        self.pack_left = {k: pack_buys_left(extra_data, k) for k in PACK_SPECS}
         self.caps: dict = {}  # attack chests / shard boxes worth holding (filled in by /club shop)
         if self.selected not in self.items:
             self.selected = next(iter(self.items), "club_pack")
@@ -6985,11 +7010,13 @@ class ShopView(discord.ui.View):
                 button.disabled = True
                 button.label = "Club pass only" if qty == 1 else f"Buy x{qty}"
             elif item.get("pack"):  # the Small Energy Pack: used the moment it is bought, one at a time, a few a day
-                button.disabled = qty != 1 or self.pack_left <= 0 or self.money < item["price"]
-                button.label = ("Sold out today" if self.pack_left <= 0 else f"Buy ({item['price']})") if qty == 1 else f"Buy x{qty}"
-            elif item.get("refill"):  # the Season Energy Refill: used the moment it is bought, one at a time, as often as you like
-                button.disabled = qty != 1 or self.money < item["price"]
-                button.label = f"Refill ({item['price']})" if qty == 1 else f"Buy x{qty}"
+                left = self.pack_left.get(self.selected, 0)
+                button.disabled = qty != 1 or left <= 0 or self.money < item["price"]
+                button.label = ("Sold out today" if left <= 0 else f"Buy ({item['price']})") if qty == 1 else f"Buy x{qty}"
+            elif item.get("refill"):  # the Season Energy Refill: used the moment it is bought, one at a time, a few a day
+                left = self.pack_left.get(self.selected, 0)
+                button.disabled = qty != 1 or left <= 0 or self.money < item["price"]
+                button.label = ("Sold out today" if left <= 0 else f"Refill ({item['price']})") if qty == 1 else f"Buy x{qty}"
             elif item.get("instant"):  # used the moment it is bought (the XP Boost): one at a time, not while one runs
                 active = self.boost_until is not None and self.boost_until > timezone.now()
                 button.disabled = qty != 1 or active or self.money < item["price"]
@@ -7083,8 +7110,8 @@ class ShopView(discord.ui.View):
                 owned = f" ({self.fragment_left}/{item['limit_week']} left this week)"
             if item.get("limit_day"):
                 owned = f" ({self.run_left.get(item['run_mode'], 0)}/{item['limit_day']} left today)"
-            if item.get("pack"):
-                owned = f" ({self.pack_left}/{shop_limit(key, ENERGY_PACK_DAILY)} left today)"
+            if item.get("pack") or item.get("refill"):
+                owned = f" ({self.pack_left.get(key, 0)}/{shop_limit(key, PACK_SPECS.get(key, (0, ENERGY_PACK_DAILY))[1])} left today)"
             if item.get("buy_limit"):
                 owned = f" ({self.derby['bought'].get(key, 0)}/{item['buy_limit']} bought)"
             line = f"{pointer}{item['emoji']} **{item['name']}**: {shop_price_text(item)}{owned}\n{item['info']}"
@@ -7098,9 +7125,6 @@ class ShopView(discord.ui.View):
         if spotlight_lines:
             text += f"\n\n🌟 **SPOTLIGHT CLUBS** 🌟\nLimited picks, max {SPOTLIGHT_LIMIT} copies each.\n" + "\n".join(spotlight_lines)
         text += f"\n\n💰 Balance: **{self.money} {settings.currency_name}**"
-        inventory = inventory_line({INVENTORY_KEY: self.inventory})
-        if inventory:
-            text += f"\n{inventory}"
         embed = discord.Embed(title=self.title, description=text, color=GOLD)
         embed.set_footer(text=self.footer)
         return embed
@@ -7218,10 +7242,13 @@ class ShopView(discord.ui.View):
             data = season_file.get_season(player.extra_data)
             value, _wait = season_file.energy_state(data, s)
             cap = max(1, int(s["energy_max"]))
+            limit = shop_limit("energy_refill", ENERGY_REFILL_DAILY)
             if qty != 1:
                 error = "You can only buy one Energy Refill at a time."
             elif value >= cap:
                 error = f"Your Season energy is already full ({value}/{cap}). You weren't charged."
+            elif pack_buys_today(player.extra_data, "energy_refill") >= limit:
+                error = f"You've already bought your Season Energy Refill{'s' if limit != 1 else ''} for today ({limit} a day). You can buy more after UK midnight."
             else:
                 try:
                     await player.remove_money(cost)
@@ -7232,15 +7259,17 @@ class ShopView(discord.ui.View):
                         data["energy"] = {"value": None, "stamp": None}  # None = full
                         extra = dict(player.extra_data or {})
                         extra[season_file.SEASON_KEY] = data
+                        extra[ENERGY_REFILL_KEY] = {"day": uk_today(), "n": pack_buys_today(player.extra_data, "energy_refill") + 1}
                         player.extra_data = extra
                         await player.asave(update_fields=["extra_data"])
-                        text = f"🔋 Your Season energy is full: {cap}/{cap} (it was {value}/{cap})."
+                        text = f"⚡ Your Season energy is full: {cap}/{cap} (it was {value}/{cap})."
                     except Exception:
                         log.exception("Could not refill the Season energy")
                         await player.add_money(cost)
                         error = "Something went wrong, so you were refunded."
             self.money = player.money
             self.inventory = get_inventory(player.extra_data)
+            self.pack_left = {k: pack_buys_left(player.extra_data, k) for k in PACK_SPECS}
         self.sync()
         await interaction.response.edit_message(**await self.payload())
         if error:
@@ -7249,9 +7278,52 @@ class ShopView(discord.ui.View):
         await interaction.followup.send(f"{text}\nSpent {cost} {settings.currency_name}.", ephemeral=True)
         await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost}, interaction)
 
-    async def buy_pack(self, interaction: discord.Interaction, qty: int):
-        """The Small Energy Pack: adds a few Season energy the moment it is bought (never above the max). A few a day; nothing is charged if the energy is already full."""
-        cost = self.items["energy_pack"]["price"]
+    async def buy_pack(self, interaction: discord.Interaction, qty: int, key: str = "energy_pack"):
+        """The Small and Big Energy Packs: add Season energy the moment they are bought (never above the max). A few a day; nothing is
+        charged if the energy is already full. Energy over the max is wasted, so the Big pack asks first when that would happen."""
+        amount, _daily, _store = PACK_SPECS[key]
+        if key == "big_energy_pack" and qty == 1:
+            season_file = load_sibling("season")
+            s = await season_file.load_settings()
+            player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            value, _wait = season_file.energy_state(season_file.get_season(player.extra_data), s)
+            cap = max(1, int(s["energy_max"]))
+            if value < cap and value + amount > cap and pack_buys_left(player.extra_data, key) > 0:
+                lost = value + amount - cap
+
+                async def do_it(i2: discord.Interaction):
+                    error, text, cost = await self.pack_purchase(key, qty, confirmed=True)
+                    if self.origin is not None:
+                        try:
+                            self.sync()
+                            await self.origin.edit_original_response(**await self.payload())
+                        except discord.HTTPException:
+                            log.warning("Could not refresh the shop after a pack", exc_info=True)
+                    await i2.edit_original_response(content=error or f"{text}\nSpent {cost} {settings.currency_name}.", view=None)
+                    if not error:
+                        await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost}, i2)
+
+                await interaction.response.send_message(
+                    f"You have {value}/{cap} energy, so **{lost}** of the {amount} energy would be wasted. Buy it anyway for {self.items[key]['price']} {settings.currency_name}?",
+                    view=AuctionConfirmView(self.user_id, do_it, "Buy anyway"),
+                    ephemeral=True,
+                )
+                return
+        error, text, cost = await self.pack_purchase(key, qty)
+        self.sync()
+        await interaction.response.edit_message(**await self.payload())
+        if error:
+            await interaction.followup.send(error, ephemeral=True)
+            return
+        await interaction.followup.send(f"{text}\nSpent {cost} {settings.currency_name}.", ephemeral=True)
+        await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost}, interaction)
+
+    async def pack_purchase(self, key: str, qty: int, confirmed: bool = False):
+        """Charge for an energy pack and add the energy. Returns (error text or None, success text, price)."""
+        item = self.items[key]
+        cost = item["price"]
+        amount, _daily, store = PACK_SPECS[key]
+        name = item["name"]
         season_file = load_sibling("season")
         s = await season_file.load_settings()
         error = None
@@ -7261,13 +7333,13 @@ class ShopView(discord.ui.View):
             data = season_file.get_season(player.extra_data)
             value, _wait = season_file.energy_state(data, s)
             cap = max(1, int(s["energy_max"]))
-            limit = shop_limit("energy_pack", ENERGY_PACK_DAILY)
+            limit = shop_limit(key, PACK_SPECS[key][1])
             if qty != 1:
-                error = "You can only buy one Small Energy Pack at a time."
+                error = f"You can only buy one {name} at a time."
             elif value >= cap:
                 error = f"Your Season energy is already full ({value}/{cap}). You weren't charged."
-            elif pack_buys_today(player.extra_data) >= limit:
-                error = f"You've already bought all {limit} Small Energy Packs for today. You can buy more after UK midnight."
+            elif pack_buys_today(player.extra_data, key) >= limit:
+                error = f"You've already bought all {limit} {name}{'s' if limit != 1 else ''} for today. You can buy more after UK midnight."
             else:
                 try:
                     await player.remove_money(cost)
@@ -7275,28 +7347,22 @@ class ShopView(discord.ui.View):
                     error = f"That costs {cost} {settings.currency_name}, and you have {player.money}."
                 else:
                     try:
-                        season_file.give_energy(data, s, ENERGY_PACK_AMOUNT)
+                        season_file.give_energy(data, s, amount)
                         extra = dict(player.extra_data or {})
                         extra[season_file.SEASON_KEY] = data
-                        extra[ENERGY_PACK_KEY] = {"day": uk_today(), "n": pack_buys_today(player.extra_data) + 1}
+                        extra[store] = {"day": uk_today(), "n": pack_buys_today(player.extra_data, key) + 1}
                         player.extra_data = extra
                         await player.asave(update_fields=["extra_data"])
                         now_value, _wait = season_file.energy_state(data, s)
-                        text = f"🪫 +{now_value - value} Season energy: {now_value}/{cap} (it was {value}/{cap})."
+                        text = f"{item['emoji']} +{now_value - value} Season energy: {now_value}/{cap} (it was {value}/{cap})."
                     except Exception:
                         log.exception("Could not add Season energy")
                         await player.add_money(cost)
                         error = "Something went wrong, so you were refunded."
             self.money = player.money
             self.inventory = get_inventory(player.extra_data)
-            self.pack_left = pack_buys_left(player.extra_data)
-        self.sync()
-        await interaction.response.edit_message(**await self.payload())
-        if error:
-            await interaction.followup.send(error, ephemeral=True)
-            return
-        await interaction.followup.send(f"{text}\nSpent {cost} {settings.currency_name}.", ephemeral=True)
-        await fire_quest(self.user_id, {"kind": "shop_spend", "amount": cost}, interaction)
+            self.pack_left = {k: pack_buys_left(player.extra_data, k) for k in PACK_SPECS}
+        return error, text, cost
 
     async def buy_boost(self, interaction: discord.Interaction, qty: int):
         """The XP Boost: starts the moment it is bought and doubles club pass XP for XP_BOOST_HOURS hours."""
@@ -7547,7 +7613,7 @@ class ShopView(discord.ui.View):
             await self.buy_refill(interaction, qty)
             return
         if item.get("pack"):
-            await self.buy_pack(interaction, qty)
+            await self.buy_pack(interaction, qty, self.selected)
             return
         if item.get("instant"):
             await self.buy_boost(interaction, qty)
@@ -9432,11 +9498,8 @@ class LotteryMenuView(discord.ui.View):
             f"🎁 Free play: **{'ready' if self.free_left > 0 else f'used (back <t:{reset}:R>)'}**",
             f"💰 Balance: **{self.money} {settings.currency_name}**",
         ]
-        inventory = inventory_line({INVENTORY_KEY: self.inventory})
-        if inventory:
-            lines.append(inventory)
         embed = discord.Embed(title="🎰 Club lottery", description="\n".join(lines), color=GOLD)
-        embed.set_footer(text=f"Tickets are sold in /{CLUB_GROUP} shop. The club you open goes straight into your collection.")
+        embed.set_footer(text="The club you open goes straight into your collection.")
         return embed
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -11189,7 +11252,7 @@ HELP_CATEGORIES = (
     ("⚽", "Penalties & Matches", ("penalty", "club quickmatch")),
     ("🎮", "Games", ("redcard", "find", "club lottery", "club scout", "bounty list", "bounty market", "club coindrop", "bingo card", "bingo claim")),
     ("⚔️", "Derby Clash", ("derbyclash",)),
-    ("🏟️", "Season", ("season setup", "season league", "season start", "season matchday", "season table", "season fixtures", "season opponent", "season team", "season prizes", "season history", "season abandon")),
+    ("🏟️", "Season", ("season setup", "season league", "season start", "season matchday", "season table", "season fixtures", "season brackets", "season cup", "season opponent", "season team", "season prizes", "season history", "season abandon")),
 )
 
 
@@ -11447,13 +11510,12 @@ def bounty_embed(bounties: list, selected: int | None, balance: int | None) -> d
         bar_len = 10
         filled = round(bar_len * b.filled / b.needed) if b.needed else 0
         bar = "█" * filled + "░" * (bar_len - filled)
-        last = b.last_sacrificed or b.created
-        refresh = f" • replaced <t:{int((last + timedelta(days=BOUNTY_REFRESH_DAYS)).timestamp())}:R> if nobody helps"
         lines.append(
             f"{pointer}**{number}. {b.club.name}**  {BOUNTY_KIND_TEXT[b.kind]}\n"
-            f"`{bar}` {b.filled}/{b.needed} • {bounty_reward_text(b.kind)}{refresh}"
+            f"`{bar}` {b.filled}/{b.needed} • {bounty_reward_text(b.kind)}"
         )
-    text = "\n\n".join(lines) if lines else "No bounties right now."
+    text = f"-# A bounty nobody gives a copy to for {BOUNTY_REFRESH_DAYS} days is replaced by a new one. Its sacrificed copies go on sale in /bounty market.\n\n"
+    text += "\n\n".join(lines) if lines else "No bounties right now."
     if balance is not None and settings.currency_name:
         text += f"\n\n💰 Your balance: **{balance:,}** {settings.currency_name}"
     embed = discord.Embed(title="🎯 Club bounties", description=text, color=GOLD)
@@ -11844,7 +11906,6 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             len(legacy_ids),
             "Club collection" if mode == "all" else f"Club collection - {show.name}",
         )
-        view.inventory = inventory_line(player.extra_data)
         summary = fragment_summary(player.extra_data, album.logos)
         if summary:
             view.progress += "\n" + summary
@@ -15597,9 +15658,9 @@ RC_SHOP_KEYS = {"normal": "redcard_run", "extreme": "redcard_extreme"}  # the sh
 RC_TICKET_KEYS = {"normal": "rc_ticket", "extreme": "rc_extreme_ticket"}  # the stored tickets
 
 
-def pack_buys_today(extra_data) -> int:
-    """Small Energy Packs a player bought today (UK time)."""
-    raw = (extra_data or {}).get(ENERGY_PACK_KEY)
+def pack_buys_today(extra_data, key: str = "energy_pack") -> int:
+    """Energy packs (the small or the big one) a player bought today (UK time)."""
+    raw = (extra_data or {}).get(PACK_SPECS[key][2])
     if isinstance(raw, dict) and raw.get("day") == uk_today():
         try:
             return max(0, int(raw.get("n", 0) or 0))
@@ -15608,8 +15669,8 @@ def pack_buys_today(extra_data) -> int:
     return 0
 
 
-def pack_buys_left(extra_data) -> int:
-    return max(0, shop_limit("energy_pack", ENERGY_PACK_DAILY) - pack_buys_today(extra_data))
+def pack_buys_left(extra_data, key: str = "energy_pack") -> int:
+    return max(0, shop_limit(key, PACK_SPECS[key][1]) - pack_buys_today(extra_data, key))
 
 
 def rc_shop_limit(mode: str) -> int:
