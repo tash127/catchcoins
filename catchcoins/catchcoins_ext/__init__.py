@@ -3820,6 +3820,7 @@ def _build_quest_pool():
     _quest("dclaimpick", "easy", "dailypick", "Claim your /picks daily", 1, _event("pick", lambda e, q: e["pick"] == "daily"), daily_only=True)
 
     # ---- bingo and picks (the bingo ones are only handed out to players who have opened their bingo card)
+    _quest("agentbuy1", "hard", "agent", "Buy 1 item from the Transfer Agent", 1, _event("agent_buy"), luck=True, needs="agent")  # luck: his stock can run out
     _quest("bingotick1", "easy", "bingotick", "Tick {target} tile on your bingo card", 1, _event("bingo", amount=lambda e, q: e["ticks"]), needs="bingo")
     _quest("bingotick3", "medium", "bingotick", "Tick {target} tiles on your bingo card", 3, _event("bingo", amount=lambda e, q: e["ticks"]), needs="bingo")
     _quest("bingotick5", "hard", "bingotick", "Tick {target} tiles on your bingo card", 5, _event("bingo", amount=lambda e, q: e["ticks"]), needs="bingo")
@@ -3946,6 +3947,12 @@ async def quest_eligibility(player: Player, daily: bool = False) -> set[str]:
         log.exception("Could not check for a bingo card")
         has_bingo = False
 
+    try:
+        has_agent = await load_sibling("agent").is_active()
+    except Exception:
+        log.exception("Could not check for the Transfer Agent")
+        has_agent = False
+
     allowed = set()
     for qid, spec in QUEST_POOL.items():
         if daily:
@@ -3960,6 +3967,8 @@ async def quest_eligibility(player: Player, daily: bool = False) -> set[str]:
         if spec.get("needs") == "fragments" and fragments_left < spec["target"]:
             continue
         if spec.get("needs") == "bingo" and not has_bingo:
+            continue
+        if spec.get("needs") == "agent" and not has_agent:
             continue
         if spec.get("family") and sizes[spec["family"]] < 10:
             continue
@@ -9484,6 +9493,8 @@ class LotteryMenuView(discord.ui.View):
         self.ticket_button.disabled = tickets <= 0
         self.gold_button.label = f"Use a gold ticket ({golds})"
         self.gold_button.disabled = golds <= 0
+        self.gold_coin_button.label = f"Gold play ({GOLD_TICKET_PRICE} {settings.currency_name})"[:80]
+        self.gold_coin_button.disabled = self.money < GOLD_TICKET_PRICE
 
     def make_embed(self) -> discord.Embed:
         reset = int(lottery_reset().timestamp())
@@ -9492,7 +9503,7 @@ class LotteryMenuView(discord.ui.View):
             f"Costs **{LOTTERY_PRICE} {settings.currency_name}**, or use a 🎫 Lottery Ticket.",
             f"🎁 Everyone gets **{LOTTERY_FREE_DAILY} free play** a day. Paid and ticket plays have no limit.",
             "",
-            f"🥇 **Gold lottery:** use a Gold Lottery Ticket. **{GOLD_BOXES}** boxes, every box has a club "
+            f"🥇 **Gold lottery:** **{GOLD_TICKET_PRICE} {settings.currency_name}** or a Gold Lottery Ticket. **{GOLD_BOXES}** boxes, every box has a club "
             "and one of them is always shiny or better!",
             "",
             f"🎁 Free play: **{'ready' if self.free_left > 0 else f'used (back <t:{reset}:R>)'}**",
@@ -9530,6 +9541,10 @@ class LotteryMenuView(discord.ui.View):
     async def coin_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.start(interaction, "coins")
 
+    @discord.ui.button(label="Gold play", emoji="🥇", style=discord.ButtonStyle.success, row=0)
+    async def gold_coin_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.start(interaction, "goldcoins")
+
     @discord.ui.button(label="Use a ticket", emoji="🎫", style=discord.ButtonStyle.primary, row=0)
     async def ticket_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.start(interaction, "ticket")
@@ -9545,8 +9560,8 @@ class LotteryBoxView(discord.ui.View):
     def __init__(self, user, mode: str):
         super().__init__(timeout=120)
         self.user = user
-        self.mode = mode  # "coins", "ticket", "free" (the free daily play) or "gold"
-        self.gold = mode == "gold"
+        self.mode = mode  # "coins", "ticket", "free" (the free daily play), "gold" (a Gold Lottery Ticket) or "goldcoins" (a gold play paid in coins)
+        self.gold = mode in ("gold", "goldcoins")
         self.count = GOLD_BOXES if self.gold else LOTTERY_BOXES
         self.message = None
         self.done = False
@@ -9568,6 +9583,8 @@ class LotteryBoxView(discord.ui.View):
             return "a 🎫 Lottery Ticket"
         if self.mode == "free":
             return "your 🎁 free daily play"
+        if self.mode == "goldcoins":
+            return f"{GOLD_TICKET_PRICE} {settings.currency_name}"
         return f"{LOTTERY_PRICE} {settings.currency_name}"
 
     def make_embed(self) -> discord.Embed:
@@ -9620,12 +9637,13 @@ class LotteryBoxView(discord.ui.View):
             state = lottery_day(extra)
             inventory = get_inventory(extra)
             key = "gold_ticket" if self.mode == "gold" else "lottery_ticket"
+            price = GOLD_TICKET_PRICE if self.mode == "goldcoins" else LOTTERY_PRICE
             if self.mode == "free" and lottery_free_left(extra) <= 0:
                 error = f"You've already used your free play today. It's back <t:{int(lottery_reset().timestamp())}:R>."
             elif self.mode in ("ticket", "gold") and not inventory.get(key):
                 error = "You don't have one of those tickets."
-            elif self.mode == "coins" and player.money < LOTTERY_PRICE:
-                error = f"That costs {LOTTERY_PRICE} {settings.currency_name}, and you have {player.money}."
+            elif self.mode in ("coins", "goldcoins") and player.money < price:
+                error = f"That costs {price} {settings.currency_name}, and you have {player.money}."
             if error is None:
                 boxes = await roll_lottery(self.gold)
                 if boxes is None:
@@ -9633,8 +9651,8 @@ class LotteryBoxView(discord.ui.View):
             if error is None:
                 paid = saved = False
                 try:
-                    if self.mode == "coins":
-                        await player.remove_money(LOTTERY_PRICE)
+                    if self.mode in ("coins", "goldcoins"):
+                        await player.remove_money(price)
                         paid = True
                     elif self.mode != "free":
                         inventory[key] -= 1
@@ -9655,7 +9673,7 @@ class LotteryBoxView(discord.ui.View):
                     error = "Something went wrong, so you weren't charged."
                     try:
                         if paid:
-                            await player.add_money(LOTTERY_PRICE)
+                            await player.add_money(price)
                         if saved:
                             fresh = dict(player.extra_data or {})
                             fresh_inventory = get_inventory(fresh)
@@ -9722,8 +9740,8 @@ class LotteryBoxView(discord.ui.View):
             except Exception:
                 log.exception("Could not send the lottery result")
                 await interaction.followup.send(f"{self.user.mention} got {lottery_box_text(club, tier)}!")
-        if self.mode == "coins":  # paying the lottery price is the same as buying a ticket and using it
-            await fire_quest(self.user.id, {"kind": "buy_ticket", "gold": False, "n": 1}, interaction)
+        if self.mode in ("coins", "goldcoins"):  # paying the lottery price is the same as buying a ticket and using it
+            await fire_quest(self.user.id, {"kind": "buy_ticket", "gold": self.mode == "goldcoins", "n": 1}, interaction)
         if picked is not None:
             await fire_quest(self.user.id, {"kind": "pack_open"}, interaction)  # so frames that need clubs are checked
 
@@ -9739,6 +9757,8 @@ class LotteryAgainView(discord.ui.View):
         inventory = get_inventory(extra_data)
         if mode == "coins":
             label, ok = f"Play again ({LOTTERY_PRICE} {settings.currency_name})", money >= LOTTERY_PRICE
+        elif mode == "goldcoins":
+            label, ok = f"Play again ({GOLD_TICKET_PRICE} {settings.currency_name})", money >= GOLD_TICKET_PRICE
         elif mode == "ticket":
             label, ok = f"Play again ({inventory.get('lottery_ticket', 0)} 🎫 left)", inventory.get("lottery_ticket", 0) > 0
         elif mode == "gold":
@@ -11241,9 +11261,9 @@ async def load_scout_rows() -> list[tuple[int, int, int, int]]:
 # /club help: every command of the package, sorted into categories
 # ---------------------------------------------------------------------------
 
-HELP_GROUPS = ("earncoins", GUESS_GROUP, CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "season", "bank", "find", "clubtrade", "bingo", "picks", "bounty", "adminclub")  # command groups that belong to the package
+HELP_GROUPS = ("earncoins", GUESS_GROUP, CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "season", "bank", "find", "clubtrade", "bingo", "picks", "bounty", "transferagent", "champions", "adminclub")  # command groups that belong to the package
 HELP_TOP: tuple = ()  # single commands (none left: the guess modes are all in /guess now) that belong to the package
-HELP_ADMIN = ("club resetprogress", "adminclub itemgive", "adminclub spawnchannel", "auction channel", "auction pingrole", "derbyclash grant", "bank channel")  # only shown to admins
+HELP_ADMIN = ("club resetprogress", "adminclub itemgive", "adminclub spawnchannel", "auction channel", "auction pingrole", "derbyclash grant", "bank channel", "transferagent channel", "transferagent postnow")  # only shown to admins
 HELP_CATEGORIES = (
     ("📚", "Your collection", ("club gallery", "club collection", "club info", "club last", "clubtrade", "club showcase", "club favourite", "club theme", "club frame", "club title", "club leaderboards", "club inventory", "club help")),
     ("🪙", "Economy", ("club shop", "bank", "auction")),
@@ -11744,6 +11764,7 @@ LAST_SOURCE_TEXT = {
     "catch": "(caught)", "pack": "(from a pack)", "club pass": "(from the club pass)", "shop": "(bought in the shop)",
     "spotlight token": "(spotlight token)", "puzzle": "(won in a puzzle)", "lottery": "(won in the lottery)",
     "scouting": "(found scouting)", "auction": "(won at auction)", "trade": "(from a trade)", "market": "(bought in the bounty market)",
+    "agent": "(signed from the Transfer Agent)",
 }
 
 
@@ -16889,6 +16910,14 @@ async def setup(bot):
         await load_sibling("spawn").setup(bot)
     except Exception:
         log.exception("Could not add the natural club spawns")
+    try:
+        await load_sibling("agent").setup(bot)
+    except Exception:
+        log.exception("Could not add the Transfer Agent")
+    try:
+        await load_sibling("champions").setup(bot)
+    except Exception:
+        log.exception("Could not add the Champions League")
     try:
         await load_sibling("bank").setup(bot)
     except Exception:
