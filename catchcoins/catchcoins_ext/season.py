@@ -3026,11 +3026,10 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         if cur is None:
             await interaction.followup.send(f"You don't have a season going. Start one with /{GROUP} start.", ephemeral=True)
             return
-        dots = {"W": "🟢", "D": "🟡", "L": "🔴"}
         past = []
         for entry in cur["log"][-5:]:
             team = cur["teams"][entry["opp"] - 1]
-            past.append(f"{dots[entry['res']]} MD{entry['day']}: {team['name']} ({'H' if entry['home'] else 'A'}) - {RESULT_WORD[entry['res']]}")
+            past.append(f"{D.DIFF_EMOJI[team['diff']]} MD{entry['day']}: {team['name']} ({'H' if entry['home'] else 'A'}) - {RESULT_WORD[entry['res']]}")
         coming = []
         for day in range(cur["day"] + 1, min(matchdays_for(size_of(cur)), cur["day"] + 5) + 1):
             opponent, home = fixture_of(day, 0, size_of(cur))
