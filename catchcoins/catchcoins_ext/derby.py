@@ -943,7 +943,7 @@ def render_pitch(snap: dict, cache: dict) -> bytes:
     outline = {"stroke_width": 3, "stroke_fill": (16, 28, 40)} if light else {}  # names and BENCH stay readable on a pale pitch
     theme = CORE.THEMES[CORE.DEFAULT_THEME]
     f_big, f_mid, f_sm, f_xs = CORE.get_font(34), CORE.get_font(26), CORE.get_font(23), CORE.get_font(19)
-    f_hp, f_hp_big = CORE.get_font(28), CORE.get_font(34)
+    f_hp, f_hp_big = CORE.get_font(26), CORE.get_font(32)
     py0, py1 = 96, PH - 32
     cy = (py0 + py1) // 2
     d.rectangle([0, 0, PW, 86], fill=theme["bg"])
@@ -990,14 +990,11 @@ def render_pitch(snap: dict, cache: dict) -> bytes:
         if club["drain"]:
             draw_droplet(bg, x0 + w - 14, y0 + 26, club["drain"])
         label = "FAINTED" if club["hp"] <= 0 else f"{club['hp']} / {club['max']}"
-        frac = 0.0 if club["hp"] <= 0 else max(0.0, min(1.0, club["hp"] / max(1, club["max"])))
-        bar = (70, 220, 100) if frac > 0.5 else ((250, 200, 50) if frac > 0.25 else (240, 70, 70))
-        lw, lh = (230, 56) if active else (w + 10, 46)
+        colour_text = (230, 120, 120) if club["hp"] <= 0 else (255, 255, 255)
+        lw, lh = (200, 48) if active else (w + 4, 40)  # the same dark pill as always, just bigger, with big numbers
         ly = y0 + h + 8
-        d.rounded_rectangle([cx - lw / 2, ly, cx + lw / 2, ly + lh], radius=12, fill=(15, 18, 26), outline=(120, 128, 150), width=3)  # the HP bar: big, with the numbers on it
-        if frac > 0:
-            d.rounded_rectangle([cx - lw / 2 + 4, ly + 4, cx - lw / 2 + 4 + (lw - 8) * frac, ly + lh - 4], radius=9, fill=bar + (255,))
-        d.text((cx, ly + lh / 2), label, font=f_hp_big if active else f_hp, fill=(255, 255, 255) if club["hp"] > 0 else (240, 140, 140), anchor="mm", stroke_width=3, stroke_fill=(10, 12, 18))
+        d.rounded_rectangle([cx - lw / 2, ly, cx + lw / 2, ly + lh], radius=11, fill=(15, 18, 26), outline=(70, 76, 96), width=2)
+        d.text((cx, ly + lh / 2), label, font=f_hp_big if active else f_hp, fill=colour_text, anchor="mm")
         name = CORE.fit_text(d, club["name"], f_xs, 170 if not active else 240)
         d.text((cx, y0 - (24 if active else 14)), name, font=f_xs, fill=(235, 245, 235), anchor="mm", **outline)
 
