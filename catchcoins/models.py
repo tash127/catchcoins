@@ -194,6 +194,7 @@ SHOP_ITEM_CHOICES = [
     ("arena_skin", "Arena Skin"),
     ("energy_refill", "Season Energy Refill"),
     ("energy_pack", "Small Energy Pack"),
+    ("big_energy_pack", "Big Energy Pack"),
 ]
 
 
@@ -223,7 +224,7 @@ class ShopItem(models.Model):
     limit = models.PositiveIntegerField(
         null=True,
         blank=True,
-        help_text="Only for the League Fragment and the Quest Reroll (how many a player can buy / use per week) and the Red Card Run, Extreme Extra Try and Small Energy Pack (how many a player can buy per day). Leave blank for the normal limit.",
+        help_text="Only for the League Fragment and the Quest Reroll (how many a player can buy / use per week) and the Red Card Run, Extreme Extra Try, Small Energy Pack, Big Energy Pack and Season Energy Refill (how many a player can buy per day). Leave blank for the normal limit.",
     )
     sale_price = models.PositiveIntegerField(
         null=True,
@@ -539,7 +540,7 @@ class SeasonSettings(models.Model):
         validators=[MinValueValidator(10)],
         help_text="The HP of every opponent club as a percent of normal (100 = no change, 110 = +10%). Opponents never get managers or tokens.",
     )
-    energy_max = models.PositiveIntegerField(default=25, validators=[MinValueValidator(1)], help_text="The most Season energy a player can hold.")
+    energy_max = models.PositiveIntegerField(default=30, validators=[MinValueValidator(1)], help_text="The most Season energy a player can hold.")
     energy_cost = models.PositiveIntegerField(default=5, help_text="Season energy a match costs (taken when it starts).")
     energy_minutes = models.PositiveIntegerField(default=5, validators=[MinValueValidator(1)], help_text="Minutes it takes to get 1 energy back.")
     win_coins = models.PositiveIntegerField(default=50, help_text="Coins for winning a match you play.")
@@ -584,6 +585,14 @@ class SeasonSettings(models.Model):
     wind_damage_cut = models.PositiveSmallIntegerField(default=5, help_text="Wind: attacks that hit several clubs do this much less damage to each club.")
     frost_extra_cooldown = models.PositiveSmallIntegerField(default=1, help_text="Frost: legendary attacks wait this many more turns.")
     heat_hp_loss = models.PositiveSmallIntegerField(default=10, help_text="Heat: every club starts the match with this much less HP.")
+    cup_enabled = models.BooleanField(default=True, help_text="Untick to stop new seasons from getting a cup. Seasons that already have one finish it.")
+    cup_energy_cost = models.PositiveIntegerField(default=5, help_text="Season energy a cup match costs (taken when it starts).")
+    cup_round_coins = models.PositiveIntegerField(default=500, help_text="Coins for winning a cup round (every round except the final).")
+    cup_round_packs = models.PositiveIntegerField(default=1, help_text="Club packs for winning a cup round (every round except the final).")
+    cup_loss_coins = models.PositiveIntegerField(default=100, help_text="Coins for losing a cup match (and so leaving the cup, the final included).")
+    cup_win_coins = models.PositiveIntegerField(default=3500, help_text="Coins for winning the cup (the final). This replaces the round prize.")
+    cup_win_chests = models.PositiveIntegerField(default=1, help_text="Attack Chest Plus for winning the cup.")
+    cup_win_prismatic_packs = models.PositiveIntegerField(default=1, help_text="Prismatic packs for winning the cup.")
 
     class Meta:
         verbose_name = "season settings"
