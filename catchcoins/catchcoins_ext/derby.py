@@ -733,8 +733,8 @@ def _blank() -> Image.Image:
     return Image.new("RGBA", (PW, PH), (0, 0, 0, 0))
 
 
-def draw_skin(skin: str) -> Image.Image:
-    """The empty pitch in one arena skin."""
+def draw_skin_plain(skin: str) -> Image.Image:
+    """The plain empty pitch in one arena skin (the detail is added by skins.py)."""
     rng = random.Random(7)  # the same dots every time
     bg = Image.new("RGB", (PW, PH), (20, 24, 34))
     d = ImageDraw.Draw(bg)
@@ -876,6 +876,16 @@ def draw_skin(skin: str) -> Image.Image:
         _stripes(d, (34, 120, 56), (38, 130, 62))
         _lines(d, (225, 240, 225))
     return bg
+
+
+def draw_skin(skin: str) -> Image.Image:
+    """The empty pitch in one arena skin, with all its detail. If the detail can't be drawn the plain pitch is used."""
+    base = draw_skin_plain(skin)
+    try:
+        return CORE.load_sibling("skins").draw_detailed(skin, base)
+    except Exception:
+        log.exception("Could not draw the detail of the %s arena skin", skin)
+        return base
 
 
 def pitch_background(skin: str = "classic") -> Image.Image:
