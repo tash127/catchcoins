@@ -867,12 +867,22 @@ class CupMatch(S.SeasonMatch):
                     embeds.append(bracket)
             except Exception:
                 log.exception("Could not draw the cup bracket after a match")
-        again = S.NextMatchView(uid, cup=True) if result is not None else None
+        next_cup = None
+        window_open = False
+        if result is not None:
+            try:
+                _p2, season2 = await S.load_season(uid)
+                if season2["current"] is not None:
+                    next_cup = S.cup_due_name(season2["current"])
+                    window_open = season2["current"].get("window") == "open"
+            except Exception:
+                log.exception("Could not look up the next cup round")
+        again = S.NextMatchView(uid, cup=True, next_cup=next_cup) if result is not None else None
         try:
             if self.message is None:
-                self.message = await self.channel.send(embeds=embeds, files=files, **({"view": again} if again else {}))
+                self.message = await self.channel.send(content=S.cup_next_line(next_cup, window_open), embeds=embeds, files=files, **({"view": again} if again else {}))
             else:
-                await self.message.edit(content=None, embeds=embeds, attachments=files, view=again)
+                await self.message.edit(content=S.cup_next_line(next_cup, window_open), embeds=embeds, attachments=files, view=again)
             if again is not None:
                 again.message = self.message
         except discord.HTTPException:
