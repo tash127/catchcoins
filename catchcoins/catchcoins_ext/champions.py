@@ -48,7 +48,9 @@ MAX_GAMES = 13  # 6 group games, 2 legs in each of 3 rounds, and the final
 EXCLUDED_FAMILIES = ("National",)  # their clubs never come from these families (unless it is your own)
 BIG_FAMILIES = ("Italy", "England", "Spain", "Germany", "France")  # each sends PER_FAMILY clubs to the draw (your own family sends your qualifiers instead)
 PER_FAMILY = 5
-POOL_SIZE = 15  # a family's clubs for the draw are picked at random from its earliest POOL_SIZE eligible clubs (the lowest ids)
+REDRAW_COST = 1000  # the first redraw of a run is free, the second costs this many coins (and there is no third)
+MAX_REDRAWS = 2
+POOL_SIZE = 10  # a family's clubs for the draw are picked at random from its earliest POOL_SIZE eligible clubs (the lowest ids)
 GAME_COINS = {"W": 100, "D": 50, "L": 25}
 WIN_PRIZE = {"coins": 10000, "fragments": 2, "packs": 2}
 RUNNER_PRIZE = {"coins": 5000, "fragments": 1, "packs": 1}
@@ -161,7 +163,7 @@ def _clean(raw) -> dict | None:
             "out": raw.get("out") if raw.get("out") in STAGE_CODES else None,
             "winner": _opt(raw.get("winner"), 0, TEAMS - 1), "runner": _opt(raw.get("runner"), 0, TEAMS - 1),
             "coins": _int(raw.get("coins") or 0, 0, 10**9),
-            "redrawn": bool(raw.get("redrawn")),
+            "redraws": _int(raw.get("redraws", 1 if raw.get("redrawn") else 0), 0, MAX_REDRAWS),
         }
     )
     return out
@@ -318,7 +320,7 @@ def build_draw(u: dict, others: list, rng) -> dict:
         "id": u["id"], "state": "playing", "family": u["family"], "pos": u["pos"], "date": u["date"], "qual": u["qual"],
         "teams": teams, "me": me, "groups": groups, "table": blank_table(), "tb": [rng.random() for _ in range(TEAMS)],
         "ko": [[blank_tie() for _ in range(n)] for n in (8, 4, 2, 1)], "log": [], "weather": None,
-        "md": 0, "stage": 0, "leg": 1, "out": None, "winner": None, "runner": None, "coins": 0, "redrawn": False,
+        "md": 0, "stage": 0, "leg": 1, "out": None, "winner": None, "runner": None, "coins": 0, "redraws": 0,
     }
 
 
@@ -1120,10 +1122,15 @@ async def start_run(uid: int, run_id: str) -> str | None:
     return None if await S.season_edit(uid, save) else "This Champions League place isn't there any more."
 
 
+def redraw_price(u: dict) -> int:
+    """0 for the first redraw of a run, REDRAW_COST for the second."""
+    return 0 if u.get("redraws", 0) == 0 else REDRAW_COST
+
+
 def can_redraw(u: dict) -> bool:
-    """One free redraw per run, until the first game is played (nothing played, nothing paid, no weather rolled)."""
+    """Up to MAX_REDRAWS redraws per run (the first free, the second REDRAW_COST), until the first game is played (nothing played, nothing paid, no weather rolled)."""
     return bool(
-        u["state"] == "playing" and not u.get("redrawn") and u["md"] == 0 and u["stage"] == 0 and not u["log"] and u["out"] is None
+        u["state"] == "playing" and u.get("redraws", 0) < MAX_REDRAWS and u["md"] == 0 and u["stage"] == 0 and not u["log"] and u["out"] is None
         and u["weather"] is None and u["coins"] == 0
     )
 
@@ -1136,29 +1143,37 @@ async def redraw_run(uid: int, run_id: str) -> str | None:
     u = season["ucl"]
     if u is None or u["id"] != run_id or u["state"] != "playing":
         return "This Champions League isn't there any more."
-    if u.get("redrawn"):
-        return "You already used your free redraw."
+    if u.get("redraws", 0) >= MAX_REDRAWS:
+        return "You already used both redraws."
     if not can_redraw(u):
         return "You can only redraw before you play your first game."
+    price = redraw_price(u)
+    used = u.get("redraws", 0)
     rng = random.Random()
     others = await pick_others(u, TEAMS - len(u["qual"]), rng)
     if others is None:
         return "There aren't enough clubs for a new draw."
     drawn = build_draw(u, others, rng)
-    drawn["redrawn"] = True
+    drawn["redraws"] = used + 1
+    if price and not await CORE.charge_coins(uid, price):
+        return f"A second redraw costs {CORE.coins_text(price)} and you don't have enough."
 
     def save(data, p, extra):
         now = data.get("ucl")
-        if now is None or now["id"] != run_id or not can_redraw(now):
+        if now is None or now["id"] != run_id or not can_redraw(now) or now.get("redraws", 0) != used:
             return False
         data["ucl"] = drawn
         return True
 
-    return None if await S.season_edit(uid, save) else "You can only redraw before you play your first game, and only once."
+    if await S.season_edit(uid, save):
+        return None
+    if price:  # it didn't go through: the coins come back
+        await CORE.pay_coins(uid, price)
+    return "You can only redraw before you play your first game, and only twice."
 
 
 class RedrawConfirmView(discord.ui.View):
-    """'Are you sure?' for the free redraw (it can't be undone and there is only one)."""
+    """'Are you sure?' for a redraw (it can't be undone; the second one costs coins)."""
 
     def __init__(self, user_id: int, run_id: str, parent=None):
         super().__init__(timeout=120)
@@ -1180,7 +1195,10 @@ class RedrawConfirmView(discord.ui.View):
         if problem:
             await interaction.edit_original_response(content=problem)
             return
-        await interaction.edit_original_response(content="🔄 Done! Here is your new draw. Your free redraw is used up.")
+        _p, season = await S.load_season(self.user_id)
+        used = season["ucl"]["redraws"]
+        paid = f" {CORE.coins_text(REDRAW_COST)} taken." if used == 2 else ""
+        await interaction.edit_original_response(content="🔄 Done! Here is your new draw. " + ("That was your last redraw." + paid if used >= MAX_REDRAWS else "You can still redraw once more for " + CORE.coins_text(REDRAW_COST) + " with /champions groups."))
         if self.parent is not None:  # the old picture can't be redrawn again
             try:
                 await self.parent.edit(view=None)
@@ -1197,17 +1215,18 @@ class RedrawConfirmView(discord.ui.View):
     @discord.ui.button(label="Keep this draw", style=discord.ButtonStyle.secondary)
     async def no_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.stop()
-        await interaction.response.edit_message(content="👍 Kept. Your free redraw is still there.", view=None)
+        await interaction.response.edit_message(content="👍 Kept. Nothing changed and nothing was taken.", view=None)
 
 
 class RedrawView(discord.ui.View):
     """Under /champions groups until the first game is played: one free redraw of the whole draw."""
 
-    def __init__(self, user_id: int, run_id: str):
+    def __init__(self, user_id: int, run_id: str, price: int = 0):
         super().__init__(timeout=900)
         self.user_id = user_id
         self.run_id = run_id
         self.message = None
+        self.redraw_button.label = "Redraw (free)" if not price else f"Redraw ({CORE.coins_text(REDRAW_COST)})"
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
@@ -1222,15 +1241,21 @@ class RedrawView(discord.ui.View):
             except discord.HTTPException:
                 pass
 
-    @discord.ui.button(label="Redraw (free, once)", emoji="🔄", style=discord.ButtonStyle.primary)
+    @discord.ui.button(label="Redraw (free)", emoji="🔄", style=discord.ButtonStyle.primary)
     async def redraw_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         _player, season = await S.load_season(self.user_id)
         u = season["ucl"]
         if u is None or u["id"] != self.run_id or not can_redraw(u):
-            await interaction.response.send_message("You can only redraw before you play your first game, and only once.", ephemeral=True)
+            await interaction.response.send_message("You can only redraw before you play your first game, and only twice per run.", ephemeral=True)
             return
+        price = redraw_price(u)
+        balance = int(_player.money)
+        if price:
+            cost = f"This is your **second** redraw, so it costs **{CORE.coins_text(price)}** (you have {CORE.coins_text(balance)}). It's the last one."
+        else:
+            cost = f"This one is **free**. You can do one more after it for {CORE.coins_text(REDRAW_COST)}."
         await interaction.response.send_message(
-            "🔄 **Redraw the whole draw?**\nYou get one free redraw per run. The new draw replaces this one, and you can't go back to it.",
+            f"🔄 **Redraw the whole draw?**\n{cost}\nThe new draw replaces this one, and you can't go back to it.",
             view=RedrawConfirmView(self.user_id, self.run_id, self.message),
             ephemeral=True,
         )
@@ -1345,8 +1370,8 @@ async def show_groups(interaction: discord.Interaction):
     embed = discord.Embed(description=f"You are in **Group {chr(65 + group_of(u, u['me']))}**.", color=CORE.GOLD)
     embed.set_image(url="attachment://groups.png")
     if can_redraw(u):
-        embed.set_footer(text="You haven't played yet, so you can redraw once for free.")
-        view = RedrawView(interaction.user.id, u["id"])
+        embed.set_footer(text="You haven't played yet, so you can redraw once for free." if not redraw_price(u) else f"You haven't played yet, so you can redraw once more for {CORE.coins_text(REDRAW_COST)}.")
+        view = RedrawView(interaction.user.id, u["id"], redraw_price(u))
         view.message = await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename="groups.png"), view=view, wait=True)
         return
     await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(data), filename="groups.png"))
