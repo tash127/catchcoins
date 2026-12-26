@@ -768,7 +768,7 @@ SPOTLIGHT_MAX = min(SPOTLIGHT_MAX, 25 - len([item for item in SHOP_ITEMS.values(
 CLUB_GROUP = "club"  # the /club command group
 QUESTS_GROUP = "quests"  # the /quests command group (weekly and daily quests)
 GUESS_GROUP = "guess"  # the /guess command group: club, piece, blur, palette, silhouette, zoom, scramble
-GUESS_MODES = ("club", "piece", "blur", "palette", "silhouette", "zoom", "scramble")  # the subcommands of /guess, in the order the help shows them
+GUESS_MODES = ("club", "piece", "blur", "palette", "silhouette", "zoom", "scramble", "marathon")  # the subcommands of /guess, in the order the help shows them
 GUESS_COMMAND = "club"
 
 
@@ -3829,6 +3829,9 @@ def _build_quest_pool():
     _quest("pickshiny1", "hard", "pickshiny", "Get a shiny club from /picks", 1, _event("pick", lambda e, q: e["tier"] in ("shiny", "prismatic")))
     _quest("bountysac1", "medium", "bountysac", "Sacrifice {target} club in a bounty", 1, _event("bounty_sacrifice"))
     _quest("marketbuy1", "hard", "marketbuy", "Buy {target} club from the bounty market", 1, _event("market_buy"))
+    _quest("marathon1", "easy", "marathon", "Do /guess marathon {target} time", 1, _event("marathon"), needs="marathon")
+    _quest("marathon3", "medium", "marathon", "Do /guess marathon {target} times", 3, _event("marathon"), needs="marathon")
+    _quest("marathon_perfect3", "hard", "marathon", "Get all 10 clubs right in /guess marathon {target} times", 3, _event("marathon", lambda e, q: e["perfect"]), needs="marathon")
 
 
 _build_quest_pool()
@@ -3837,9 +3840,9 @@ _build_quest_pool()
 DAILY_POOL = {
     # easy
     "dclaim", "dclaimpack", "dclaimpick", "dcatch5", "hard3", "twin", "puzzle_e3", "hardpuzzle_e1", "winbot1", "freeplay5", "featured1", "spend250", "goals20",
-    "playbot5", "gkwin1", "gksaves2", "buyticket1", "new5", "speed5", "perfect_any", "modes3", "winlong1", "palette3", "derby_play1", "odyssey_play1", "roulette_play1",
+    "playbot5", "gkwin1", "gksaves2", "buyticket1", "new5", "speed5", "perfect_any", "modes3", "winlong1", "palette3", "derby_play1", "odyssey_play1", "roulette_play1", "marathon1",
     # medium
-    "bank500", "bank1000", "dcatch15", "derby_win3", "derby_friend1", "roulette_win3", "endless5", "rankup_shiny", "hardpuzzle_m2", "directions", "speed4", "perfect_friend", "buyticket5", "winbot3",
+    "bank500", "bank1000", "dcatch15", "derby_win3", "derby_friend1", "roulette_win3", "endless5", "rankup_shiny", "hardpuzzle_m2", "directions", "speed4", "perfect_friend", "buyticket5", "winbot3", "marathon3",
 }
 
 
@@ -3963,6 +3966,8 @@ async def quest_eligibility(player: Player, daily: bool = False) -> set[str]:
         if spec.get("needs") == "unowned" and unowned < spec["target"] + 5:
             continue
         if spec.get("needs") == "families" and any(size == 0 for size in sizes.values()):
+            continue
+        if spec.get("needs") == "marathon" and len(clubs) < 10:  # a marathon needs 10 different clubs
             continue
         if spec.get("needs") == "fragments" and fragments_left < spec["target"]:
             continue
@@ -9963,6 +9968,59 @@ class Scudettini(commands.GroupCog, name="earncoins"):
             f"Come back <t:{int((now + WEEKLY_COOLDOWN).timestamp())}:R> for the next one."
         )
 
+    @app_commands.command(name="club")
+    @app_commands.describe(club="One of your clubs", version="Which version earns (if empty: your best version of it)")
+    @app_commands.choices(
+        version=[app_commands.Choice(name="Best version I own", value="best")]
+        + [app_commands.Choice(name=("Normal" if t == "normal" else TIER_NAME[t]), value=t) for t in ("normal", "shiny", "prismatic", "cosmic", "eclipse", "supernova")]
+    )
+    async def income_club(self, interaction: discord.Interaction, club: str, version: Optional[app_commands.Choice[str]] = None):
+        """Pick the club that earns you coins every hour, even while you are away."""
+        await load_sibling("income").equip(interaction, club, version.value if version else "best")
+
+    @income_club.autocomplete("club")
+    async def income_club_autocomplete(self, interaction: discord.Interaction, current: str):
+        return await load_sibling("income").club_choices(interaction, current)
+
+    @app_commands.command(name="income")
+    async def income_show(self, interaction: discord.Interaction):
+        """See what your income club has earned and claim it."""
+        await load_sibling("income").show(interaction)
+
+    @app_commands.command(name="admin")
+    @app_commands.describe(
+        normal="Coins per hour of a normal club",
+        shiny="Coins per hour of a shiny club",
+        prismatic="Coins per hour of a prismatic club",
+        cosmic="Coins per hour of a cosmic club",
+        eclipse="Coins per hour of an eclipse club",
+        supernova="Coins per hour of a supernova club",
+        bonus="Extra coins per hour for a legacy or secret club",
+        cap="Most coins that can be stored before claiming",
+        wait_hours="Hours a player must wait before changing their income club",
+        enabled="Turn club income on or off",
+    )
+    async def income_admin(
+        self,
+        interaction: discord.Interaction,
+        normal: Optional[app_commands.Range[int, 0, 1000000]] = None,
+        shiny: Optional[app_commands.Range[int, 0, 1000000]] = None,
+        prismatic: Optional[app_commands.Range[int, 0, 1000000]] = None,
+        cosmic: Optional[app_commands.Range[int, 0, 1000000]] = None,
+        eclipse: Optional[app_commands.Range[int, 0, 1000000]] = None,
+        supernova: Optional[app_commands.Range[int, 0, 1000000]] = None,
+        bonus: Optional[app_commands.Range[int, 0, 1000000]] = None,
+        cap: Optional[app_commands.Range[int, 1, 100000000]] = None,
+        wait_hours: Optional[app_commands.Range[int, 0, 720]] = None,
+        enabled: Optional[bool] = None,
+    ):
+        """Admins: see or change the club income settings (leave everything empty to just see them)."""
+        values = {
+            "rate_normal": normal, "rate_shiny": shiny, "rate_prismatic": prismatic, "rate_cosmic": cosmic,
+            "rate_eclipse": eclipse, "rate_supernova": supernova, "bonus": bonus, "cap": cap, "cooldown": wait_hours, "enabled": enabled,
+        }
+        await load_sibling("income").admin(interaction, values)
+
 
 # ---------------------------------------------------------------------------
 # /club inventory, /club leaderboards and /adminclub itemgive
@@ -11263,16 +11321,16 @@ async def load_scout_rows() -> list[tuple[int, int, int, int]]:
 
 HELP_GROUPS = ("earncoins", GUESS_GROUP, CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "season", "bank", "find", "clubtrade", "bingo", "picks", "bounty", "transferagent", "champions", "adminclub")  # command groups that belong to the package
 HELP_TOP: tuple = ()  # single commands (none left: the guess modes are all in /guess now) that belong to the package
-HELP_ADMIN = ("club resetprogress", "adminclub itemgive", "adminclub spawnchannel", "auction channel", "auction pingrole", "derbyclash grant", "bank channel", "transferagent channel", "transferagent postnow")  # only shown to admins
+HELP_ADMIN = ("club resetprogress", "adminclub itemgive", "adminclub spawnchannel", "auction channel", "auction pingrole", "derbyclash grant", "bank channel", "transferagent channel", "transferagent postnow", "transferagent role", "earncoins admin")  # only shown to admins
 HELP_CATEGORIES = (
     ("📚", "Your collection", ("club gallery", "club collection", "club info", "club last", "clubtrade", "club showcase", "club favourite", "club theme", "club frame", "club title", "club leaderboards", "club inventory", "club help")),
     ("🪙", "Economy", ("club shop", "bank", "auction")),
-    ("🎁", "Rewards", ("earncoins daily", "earncoins weekly", "club pack-daily", "picks daily", "picks weekly", "club pass", "quests daily", "quests weekly", "club rankup")),
+    ("🎁", "Rewards", ("earncoins daily", "earncoins weekly", "earncoins club", "earncoins income", "club pack-daily", "picks daily", "picks weekly", "club pass", "quests daily", "quests weekly", "club rankup")),
     ("🔍", "Guessing", tuple(f"{GUESS_GROUP} {mode}" for mode in GUESS_MODES) + ("club puzzle", "club puzzle-hard")),
     ("⚽", "Penalties & Matches", ("penalty", "club quickmatch")),
     ("🎮", "Games", ("redcard", "find", "club lottery", "club scout", "bounty list", "bounty market", "club coindrop", "bingo card", "bingo claim")),
     ("⚔️", "Derby Clash", ("derbyclash",)),
-    ("🏟️", "Season", ("season setup", "season league", "season start", "season matchday", "season table", "season fixtures", "season brackets", "season cup", "season opponent", "season team", "season prizes", "season history", "season abandon")),
+    ("🏟️", "Season", ("season setup", "season league", "season start", "season matchday", "season table", "season fixtures", "season brackets", "season cup", "season opponent", "season team", "season prizes", "season history", "season abandon", "champions matchday", "champions groups", "champions bracket", "champions tie", "champions abandon")),
 )
 
 
@@ -13536,6 +13594,10 @@ class ClubGame(commands.GroupCog, name=GUESS_GROUP):
         if pick is None:
             return
         await self.start_zoom(interaction, pick[0], now)
+
+    @app_commands.command(name="marathon", description="10 clubs in a row (30 seconds each). The last one is a shiny or better. One miss ends it.")
+    async def guess_marathon(self, interaction: discord.Interaction):
+        await load_sibling("marathon").start(interaction)
 
     @app_commands.command(name=SCRAMBLE_COMMAND, description="The logo is cut into 16 tiles and shuffled. Which club is it?")
     async def guess_the_club_scramble(self, interaction: discord.Interaction):
