@@ -625,6 +625,43 @@ class FindSettings(models.Model):
         return "Find settings"
 
 
+class AgentSettings(models.Model):
+    """The Transfer Agent (/transferagent channel): once a day he visits one channel with 3 clubs for sale. There is only one row.
+    The prices, odds and stock below are copied into each visit when it is posted, so a change here shows up from the next visit."""
+
+    channel_id = models.BigIntegerField(
+        null=True,
+        blank=True,
+        help_text="The channel the Transfer Agent visits once a day. Set it in Discord with /transferagent channel (run it with no channel to turn him off), or type the channel's ID here.",
+    )
+    next_due = models.DateTimeField(null=True, blank=True, help_text="When the next visit is due. The bot fills this in by itself.")
+    expires_at = models.DateTimeField(null=True, blank=True, help_text="When the current visit ends. The bot fills this in by itself.")
+    message_id = models.BigIntegerField(null=True, blank=True, help_text="The current visit's message. The bot fills this in by itself.")
+    offers = models.JSONField(default=list, blank=True, help_text="The 3 clubs of the current visit, their prices and what is left. The bot fills this in by itself.")
+    earliest_hour = models.PositiveIntegerField(default=8, validators=[MaxValueValidator(23)], help_text="He may arrive from this hour (UK time, 0 to 23).")
+    latest_hour = models.PositiveIntegerField(default=12, validators=[MinValueValidator(1), MaxValueValidator(24)], help_text="...until this hour (UK time, 1 to 24). The arrival time is random in between.")
+    open_minutes = models.PositiveIntegerField(default=120, validators=[MinValueValidator(1)], help_text="How many minutes he stays before he leaves.")
+    stock_shiny = models.PositiveIntegerField(default=3, validators=[MinValueValidator(1)], help_text="How many copies the shiny card has (every player can still buy it once).")
+    stock_other = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)], help_text="How many copies every other card has (prismatic, cosmic, eclipse, supernova).")
+    price_shiny = models.PositiveIntegerField(default=1000, help_text="Coins for a shiny club.")
+    price_prismatic = models.PositiveIntegerField(default=2000, help_text="Coins for a prismatic club.")
+    price_cosmic = models.PositiveIntegerField(default=3000, help_text="Coins for a cosmic club.")
+    price_eclipse = models.PositiveIntegerField(default=5000, help_text="Coins for an eclipse club.")
+    price_supernova = models.PositiveIntegerField(default=10000, help_text="Coins for a supernova club.")
+    odds_shiny = models.PositiveIntegerField(default=450, help_text="How likely a card is shiny. The 5 numbers are weights: only how big they are compared to each other matters (450 of 960 is about 47%). A visit has at most 1 shiny card.")
+    odds_prismatic = models.PositiveIntegerField(default=300, help_text="Weight for prismatic.")
+    odds_cosmic = models.PositiveIntegerField(default=170, help_text="Weight for cosmic.")
+    odds_eclipse = models.PositiveIntegerField(default=25, help_text="Weight for eclipse (much rarer).")
+    odds_supernova = models.PositiveIntegerField(default=15, help_text="Weight for supernova (the rarest).")
+
+    class Meta:
+        verbose_name = "Transfer Agent settings"
+        verbose_name_plural = "Transfer Agent settings"
+
+    def __str__(self):
+        return "Transfer Agent settings"
+
+
 class SpawnSettings(models.Model):
     """The settings of the natural club spawns (/adminclub spawnchannel). There is only one row."""
 
