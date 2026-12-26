@@ -5667,7 +5667,7 @@ def build_filtered_gallery(album: Album, key: str):
                     True,
                     key if key in GALLERY_TIER_SLOTS else album.tier_of(club.id),
                     album.numbers[club.id],
-                    album.counts.get(club.id, 0),
+                    album.tiers.get(club.id, (0, 0, 0, 0, 0))[GALLERY_TIER_SLOTS[key]] if key in GALLERY_TIER_SLOTS else album.counts.get(club.id, 0),  # a version filter counts only that version's copies
                     owned_tiers(*album.tiers.get(club.id, (0, 0, 0, 0, 0))),
                 )
             )
