@@ -695,7 +695,8 @@ async def club_pictures(owned: dict, ids) -> dict:
 # ---------------------------------------------------------------------------
 
 PW, PH = 1280, 720
-TILE_W, TILE_H = 142, 154  # a bench club
+TILE_W, TILE_H = 142, 154  # a bench club at full size
+BENCH_SCALE = 1.0  # how big the bench clubs are drawn
 ACTIVE_SCALE = 1.55 / 0.82
 GOLD_RGB = (240, 200, 60)
 _PITCH_CACHE: dict = {}
@@ -941,7 +942,8 @@ def render_pitch(snap: dict, cache: dict) -> bytes:
     light = skin in LIGHT_SKINS
     outline = {"stroke_width": 3, "stroke_fill": (16, 28, 40)} if light else {}  # names and BENCH stay readable on a pale pitch
     theme = CORE.THEMES[CORE.DEFAULT_THEME]
-    f_big, f_mid, f_sm, f_xs = CORE.get_font(34), CORE.get_font(23), CORE.get_font(19), CORE.get_font(16)
+    f_big, f_mid, f_sm, f_xs = CORE.get_font(34), CORE.get_font(26), CORE.get_font(23), CORE.get_font(19)
+    f_hp, f_hp_big = CORE.get_font(28), CORE.get_font(34)
     py0, py1 = 96, PH - 32
     cy = (py0 + py1) // 2
     d.rectangle([0, 0, PW, 86], fill=theme["bg"])
@@ -988,27 +990,30 @@ def render_pitch(snap: dict, cache: dict) -> bytes:
         if club["drain"]:
             draw_droplet(bg, x0 + w - 14, y0 + 26, club["drain"])
         label = "FAINTED" if club["hp"] <= 0 else f"{club['hp']} / {club['max']}"
-        colour_text = (230, 120, 120) if club["hp"] <= 0 else (255, 255, 255)
-        font = f_mid if active else f_xs
-        lw, lh = (140, 34) if active else (108, 28)
-        d.rounded_rectangle([cx - lw / 2, y0 + h + 6, cx + lw / 2, y0 + h + 6 + lh], radius=9, fill=(15, 18, 26), outline=(70, 76, 96), width=2)
-        d.text((cx, y0 + h + 6 + lh / 2), label, font=font, fill=colour_text, anchor="mm")
-        name = CORE.fit_text(d, club["name"], f_xs, 150 if not active else 220)
-        d.text((cx, y0 - (24 if active else 12)), name, font=f_xs, fill=(235, 245, 235), anchor="mm", **outline)
+        frac = 0.0 if club["hp"] <= 0 else max(0.0, min(1.0, club["hp"] / max(1, club["max"])))
+        bar = (70, 220, 100) if frac > 0.5 else ((250, 200, 50) if frac > 0.25 else (240, 70, 70))
+        lw, lh = (230, 56) if active else (w + 10, 46)
+        ly = y0 + h + 8
+        d.rounded_rectangle([cx - lw / 2, ly, cx + lw / 2, ly + lh], radius=12, fill=(15, 18, 26), outline=(120, 128, 150), width=3)  # the HP bar: big, with the numbers on it
+        if frac > 0:
+            d.rounded_rectangle([cx - lw / 2 + 4, ly + 4, cx - lw / 2 + 4 + (lw - 8) * frac, ly + lh - 4], radius=9, fill=bar + (255,))
+        d.text((cx, ly + lh / 2), label, font=f_hp_big if active else f_hp, fill=(255, 255, 255) if club["hp"] > 0 else (240, 140, 140), anchor="mm", stroke_width=3, stroke_fill=(10, 12, 18))
+        name = CORE.fit_text(d, club["name"], f_xs, 170 if not active else 240)
+        d.text((cx, y0 - (24 if active else 14)), name, font=f_xs, fill=(235, 245, 235), anchor="mm", **outline)
 
     images = snap["images"]
     for index, side in enumerate(snap["sides"]):
         sgn = 1 if index == 0 else -1
         base = 0 if index == 0 else PW
-        ax, bx = base + sgn * 416, base + sgn * 152
+        ax, bx = base + sgn * 430, base + sgn * 138
         clubs = side["clubs"]
         active = side["active"]
         if active is not None:
             place(index, clubs[active], ax, cy - 12, ACTIVE_SCALE, True, images)
         bench = [c for i, c in enumerate(clubs) if i != active]
-        spots = [cy - 140, cy + 112]
+        spots = [cy - 136, cy + 146]
         for club, spot in zip(bench, spots):
-            place(index, club, bx, spot, 0.82, False, images)
+            place(index, club, bx, spot, BENCH_SCALE, False, images)
         d.text((bx, py0 + 22), "BENCH", font=f_xs, fill=(210, 230, 210), anchor="mm", **outline)
     out = io.BytesIO()
     bg.save(out, format="PNG")
@@ -1110,8 +1115,6 @@ class Match:
         lines = []
         for slot, key in enumerate(club.attacks):
             if key is None:
-                if slot == A.SLOTS - 1:
-                    lines.append("🔒 Slot 4: empty")
                 continue
             a = A.ATTACKS[key]
             wait = club.cd.get(key, 0)
@@ -1772,31 +1775,63 @@ async def busy(interaction: discord.Interaction) -> bool:
     return False
 
 
-def attack_list_messages(owned: set) -> list:
-    """Every attack by rarity, with a check next to the ones you own: a list of messages, each a list of embeds (a message holds 6000 characters)."""
-    embeds = []
-    for tier in A.TIERS:
-        items = [a for a in A.ATTACK_LIST if a.tier == tier]
-        have = sum(1 for a in items if a.key in owned)
-        lines = [f"{'✅' if a.key in owned else '▫️'} **{a.name}**: {a.info}" for a in items]
-        embeds.append(
-            discord.Embed(
-                title=f"{A.TIER_DOT[tier]} {A.TIER_NAME[tier]} attacks ({have}/{len(items)})",
-                description="\n".join(lines),
-                color=discord.Color.from_rgb(*A.TIER_RGB[tier]),
-            )
-        )
-    embeds[-1].set_footer(text=f"✅ = you own it. Rare attacks can be used every {A.TIER_COOLDOWN['rare']} turns, legendaries every {A.TIER_COOLDOWN['legendary']}, ultimates every {A.TIER_COOLDOWN['ultimate']}. Pick yours with /{GROUP} setup.")
-    messages: list = [[]]
-    size = 0
-    for embed in embeds:
-        length = len(embed) if hasattr(embed, "__len__") else len(embed.title or "") + len(embed.description or "")
-        if messages[-1] and size + length > 5500:
-            messages.append([])
-            size = 0
-        messages[-1].append(embed)
-        size += length
-    return messages
+def attack_tier_embed(tier: str, owned: set, tokens: set) -> discord.Embed:
+    """One rarity of the attack list: a check next to the ones you own, and (⭐) in front of the ones that carry your Attack Token."""
+    items = [a for a in A.ATTACK_LIST if a.tier == tier]
+    have = sum(1 for a in items if a.key in owned)
+    lines = [f"{'(⭐) ' if a.key in tokens else ''}{'✅' if a.key in owned else '▫️'} **{a.name}**: {a.info}" for a in items]
+    embed = discord.Embed(title=f"{A.TIER_DOT[tier]} {A.TIER_NAME[tier]} attacks ({have}/{len(items)})", description="\n".join(lines), color=discord.Color.from_rgb(*A.TIER_RGB[tier]))
+    embed.set_footer(text=f"✅ = you own it. (⭐) = carries your Attack Token. Rare attacks can be used every {A.TIER_COOLDOWN['rare']} turns, legendaries every {A.TIER_COOLDOWN['legendary']}, ultimates every {A.TIER_COOLDOWN['ultimate']}.")
+    return embed
+
+
+class AttackListView(discord.ui.View):
+    """/derbyclash attacks: one public message, one rarity at a time, a button for each. Only the person who ran the command can switch pages."""
+
+    def __init__(self, user_id: int, owned: set, tokens: set, tier: str = "starter"):
+        super().__init__(timeout=300)
+        self.user_id = user_id
+        self.owned = owned
+        self.tokens = tokens
+        self.tier = tier
+        self.message = None
+        for name in A.TIERS:
+            button = discord.ui.Button(label=A.TIER_NAME[name], emoji=A.TIER_DOT[name], style=discord.ButtonStyle.secondary, custom_id=f"atklist:{name}")
+            button.callback = self.make_callback(name)
+            self.add_item(button)
+        self.sync()
+
+    def sync(self):
+        for button in self.children:
+            picked = button.custom_id == f"atklist:{self.tier}"
+            button.style = discord.ButtonStyle.primary if picked else discord.ButtonStyle.secondary
+            button.disabled = picked
+
+    def embed(self) -> discord.Embed:
+        return attack_tier_embed(self.tier, self.owned, self.tokens)
+
+    def make_callback(self, name: str):
+        async def callback(interaction: discord.Interaction):
+            self.tier = name
+            self.sync()
+            await interaction.response.edit_message(embed=self.embed(), view=self)
+
+        return callback
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("This is someone else's list. Use /derbyclash attacks to open yours.", ephemeral=True)
+            return False
+        return True
+
+    async def on_timeout(self):
+        for button in self.children:
+            button.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except discord.HTTPException:
+                pass
 
 
 # ---------------------------------------------------------------------------
@@ -2758,10 +2793,13 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
     @app_commands.command(name="attacks", description="See every Derby Clash attack and which ones you own")
     async def attack_list(self, interaction: discord.Interaction):
         _, derby = await load_derby(interaction.user.id)  # only looks: it doesn't hand out the free attack box
-        groups = attack_list_messages(owned_attacks(derby))
-        await interaction.response.send_message(embeds=groups[0])
-        for rest in groups[1:]:
-            await interaction.followup.send(embeds=rest)
+        owned = owned_attacks(derby)
+        view = AttackListView(interaction.user.id, owned, {k for k in derby["atk_tokens"] if k in owned})
+        await interaction.response.send_message(embed=view.embed(), view=view)
+        try:
+            view.message = await interaction.original_response()
+        except discord.HTTPException:
+            pass
 
     @app_commands.command(name="setup", description="Choose the 4 attacks of each club in your squad")
     async def setup_attacks(self, interaction: discord.Interaction):
