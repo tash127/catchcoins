@@ -37,11 +37,39 @@ LOCK = asyncio.Lock()  # one buy (or visit change) at a time, so the shared stoc
 # ---- the settings and the odds ----------------------------------------------------------------------------------------
 
 
+OLD_PRICES = {"shiny": 1000, "prismatic": 2000, "cosmic": 3000, "eclipse": 5000, "supernova": 10000}  # what the settings row was made with at first
+NEW_PRICES = {"shiny": 1000, "prismatic": 2500, "cosmic": 3500, "eclipse": 10000, "supernova": 20000}  # the prices now (a row that still has the old ones is moved up once)
+PRISMATIC_STOCK = 2  # copies of a prismatic card per visit (shiny and the rest come from the admin settings)
+ROLE_KEY = "_role"  # the ping role is kept in the offers list as {"_role": id} (so it needs no database change)
+
+
 async def load_settings() -> AgentSettings:
     row = await AgentSettings.objects.afirst()
     if row is None:
         row = await AgentSettings.objects.acreate()
+    if all(int(getattr(row, f"price_{t}")) == OLD_PRICES[t] for t in TIERS):  # nobody changed the prices: use the new ones
+        for tier, price in NEW_PRICES.items():
+            setattr(row, f"price_{tier}", price)
+        await row.asave(update_fields=[f"price_{t}" for t in TIERS])
     return row
+
+
+def cards_of(row) -> list:
+    """The cards of the visit (the saved list without the role entry)."""
+    return [o for o in (row.offers or []) if isinstance(o, dict) and "club" in o]
+
+
+def role_of(row) -> int | None:
+    for o in row.offers or []:
+        if isinstance(o, dict) and isinstance(o.get(ROLE_KEY), int):
+            return o[ROLE_KEY]
+    return None
+
+
+def with_role(row, cards: list, role: int | None = None, keep: bool = True) -> list:
+    """The offers list to save: the cards plus the ping role (kept from the row unless `role` is given or keep is False)."""
+    wanted = role_of(row) if keep and role is None else role
+    return list(cards) + ([{ROLE_KEY: wanted}] if wanted else [])
 
 
 async def is_active() -> bool:
@@ -55,6 +83,8 @@ def price_of(row, tier: str) -> int:
 
 
 def stock_of(row, tier: str) -> int:
+    if tier == "prismatic":
+        return PRISMATIC_STOCK
     return int(row.stock_shiny if tier == "shiny" else row.stock_other)
 
 
@@ -348,13 +378,30 @@ class AgentView(discord.ui.View):
 
 async def edit_visit(message, row, closed: bool = False):
     """Redraw the visit's message (the picture, the list, the buttons) after a sale or when he leaves."""
-    offers = row.offers
+    offers = cards_of(row)
     picture = await make_picture(offers, closed)
     embed = make_embed(offers, row.expires_at, closed, await marks_for(offers))
     await message.edit(embed=embed, attachments=[discord.File(io.BytesIO(picture), filename="agent.png")], view=AgentView(offers, closed))
 
 
 # ---- buying -----------------------------------------------------------------------------------------------------------
+
+
+async def announce_sale(message, uid: int, club, tier: str, price: int, left: int):
+    """Tell the channel who signed what (pings the buyer, nobody else). A failure is logged and ignored."""
+    text = f"{CORE.TIER_EMOJI[tier]} {CORE.club_mark(club)}**{club.name}** ({CORE.TIER_NAME[tier]}) for {price:,} {CORE.settings.currency_name}!" + (" **That was the last copy!**" if left <= 0 else "")
+    embed = discord.Embed(description=f"🤝 <@{uid}> signed {text}", color=CORE.GOLD)
+    files = []
+    try:
+        data = await asyncio.to_thread(CORE.read_image, club)
+        files.append(discord.File(io.BytesIO(data), filename="signed.png"))
+        embed.set_thumbnail(url="attachment://signed.png")
+    except Exception:
+        log.warning("Could not read the signed club's picture", exc_info=True)
+    try:
+        await message.channel.send(content=f"<@{uid}>", embed=embed, files=files, allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=uid)], roles=False, everyone=False))
+    except Exception:
+        log.warning("Could not announce a Transfer Agent sale", exc_info=True)
 
 
 async def buy(interaction: discord.Interaction, index: int):
@@ -367,7 +414,7 @@ async def buy(interaction: discord.Interaction, index: int):
     async with LOCK:
         row = await load_settings()
         now = timezone.now()
-        offers = list(row.offers or [])
+        offers = cards_of(row)
         if not row.message_id or message is None or message.id != row.message_id or row.expires_at is None or now >= row.expires_at:
             error = "The Transfer Agent has left. He'll be back tomorrow!"
         elif index >= len(offers):
@@ -400,9 +447,9 @@ async def buy(interaction: discord.Interaction, index: int):
                         else:
                             offer["left"] -= 1
                             offer["buyers"].append(uid)
-                            row.offers = offers
+                            row.offers = with_role(row, offers)
                             await row.asave(update_fields=["offers"])
-                            done = (club, offer["tier"], is_new, price)
+                            done = (club, offer["tier"], is_new, price, offer["left"])
         if done is not None:
             try:
                 await edit_visit(message, row)
@@ -411,11 +458,12 @@ async def buy(interaction: discord.Interaction, index: int):
     if error is not None:
         await interaction.followup.send(error, ephemeral=True)
         return
-    club, tier, is_new, price = done
+    club, tier, is_new, price, left = done
     await interaction.followup.send(
         f"✅ You signed {CORE.TIER_EMOJI[tier]} {CORE.club_mark(club)}**{club.name}** ({CORE.TIER_NAME[tier]}) for {price:,} {CORE.settings.currency_name}! {'(New)' if is_new else '(Duplicate)'}",
         ephemeral=True,
     )
+    await announce_sale(message, uid, club, tier, price, left)
     await CORE.fire_quest(uid, {"kind": "agent_buy", "tier": tier}, interaction)
     await CORE.fire_quest(uid, {"kind": "pack_open"}, interaction)  # so frames that need clubs are checked
 
@@ -470,11 +518,11 @@ class AgentCog(commands.GroupCog, name=GROUP):
                     log.exception("Could not close the Transfer Agent's message")
         row.message_id = None
         row.expires_at = None
-        row.offers = []
+        row.offers = with_role(row, [])
         await row.asave(update_fields=["message_id", "expires_at", "offers"])
 
-    async def post_visit(self, row) -> bool:
-        """Post a new visit now. False when it could not be posted."""
+    async def post_visit(self, row, ping: bool = True) -> bool:
+        """Post a new visit now (pinging the role, if there is one and `ping`). False when it could not be posted."""
         if not row.channel_id:
             return False
         channel = await self.get_channel(row.channel_id)
@@ -488,14 +536,22 @@ class AgentCog(commands.GroupCog, name=GROUP):
             log.warning("The Transfer Agent has no clubs to sell")
             return False
         expires = timezone.now() + timedelta(minutes=int(row.open_minutes))
-        row.offers, row.expires_at = offers, expires
+        role = role_of(row)
+        row.offers, row.expires_at = with_role(row, offers), expires
         picture = await make_picture(offers)
         embed = make_embed(offers, expires, False, await marks_for(offers))
         try:
-            message = await channel.send(embed=embed, file=discord.File(io.BytesIO(picture), filename="agent.png"), view=AgentView(offers))
+            ping_role = role if (ping and role) else None
+            message = await channel.send(
+                content=f"<@&{ping_role}> 🕴️ The Transfer Agent has arrived!" if ping_role else None,
+                embed=embed,
+                file=discord.File(io.BytesIO(picture), filename="agent.png"),
+                view=AgentView(offers),
+                allowed_mentions=discord.AllowedMentions(roles=[discord.Object(id=ping_role)] if ping_role else False, users=False, everyone=False),
+            )
         except (discord.HTTPException, OSError):
             log.exception("Could not post the Transfer Agent")
-            row.offers, row.expires_at = [], None
+            row.offers, row.expires_at = with_role(row, [], role), None
             return False
         row.message_id = message.id
         await row.asave(update_fields=["offers", "expires_at", "message_id"])
@@ -557,6 +613,25 @@ class AgentCog(commands.GroupCog, name=GROUP):
         due = await self.set_channel(channel.id)
         await interaction.response.send_message(f"✅ The Transfer Agent will visit {channel.mention} once a day. His first visit is <t:{int(due.timestamp())}:R> (a random time in the morning, UK time).", ephemeral=True)
 
+    @app_commands.command(name="role", description="Admins: the role pinged when the Transfer Agent arrives (no role = no ping)")
+    @app_commands.describe(role="The role to ping. Leave empty to stop pinging")
+    async def role_command(self, interaction: discord.Interaction, role: discord.Role | None = None):
+        if not await self.allowed(interaction, "set the Transfer Agent's ping role"):
+            return
+        async with LOCK:
+            row = await load_settings()
+            row.offers = with_role(row, cards_of(row), role.id if role else None, keep=role is not None)
+            await row.asave(update_fields=["offers"])
+        if role is None:
+            await interaction.response.send_message("✅ The Transfer Agent won't ping a role any more.", ephemeral=True)
+            return
+        note = ""
+        channel = interaction.guild.get_channel(row.channel_id) if (interaction.guild is not None and row.channel_id) else None
+        me = interaction.guild.me if interaction.guild is not None else None
+        if not role.mentionable and not (channel is not None and me is not None and channel.permissions_for(me).mention_everyone):
+            note = f"\n⚠️ {role.mention} isn't mentionable and I don't have the Mention All Roles permission in his channel, so the ping won't notify anyone. Make the role mentionable or give me that permission."
+        await interaction.response.send_message(f"✅ {role.mention} will be pinged when the Transfer Agent arrives (not by /{GROUP} postnow).{note}", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
     @app_commands.command(name="postnow", description="Admins: send the Transfer Agent to the channel right now (for testing)")
     async def postnow(self, interaction: discord.Interaction):
         if not await self.allowed(interaction, "send the Transfer Agent"):
@@ -567,7 +642,7 @@ class AgentCog(commands.GroupCog, name=GROUP):
             if not row.channel_id:
                 await interaction.followup.send(f"Set his channel first with /{GROUP} channel.", ephemeral=True)
                 return
-            posted = await self.post_visit(row)
+            posted = await self.post_visit(row, ping=False)
         await interaction.followup.send("✅ He's here." if posted else "I couldn't post him. Check the channel and the logs.", ephemeral=True)
 
 
