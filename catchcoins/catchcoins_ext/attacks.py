@@ -232,7 +232,7 @@ ATTACK_LIST = (
     _a("lastman", "Last Man", "legendary", "60 to the active club, 150 if all your other clubs have fainted", active=60, bonus=90, bonus_if="last"),
     _a("xfactor", "X Factor", "legendary", "90 to a random club of theirs", random_hit=90),
     _a("irish", "Super Sub", "legendary", "Your club faints, the next comes in at full HP and uses any 2 attacks at once, no cooldowns (1 turn)", goodbye=True),
-    _a("amigo", "Amigo", "legendary", "60 to the active club, 120 if another living club of yours is from the same family", active=60, bonus=60, bonus_if="friend"),
+    _a("amigo", "Amigo", "legendary", "60 to the active club, 90 with one other living club of the same family, 120 with two", active=60, bonus=30, bonus_if="friend"),
     _a("derbydex", "Derby Dexterity", "legendary", "75 to the active club, 125 if it didn't start the match as their active club", active=75, bonus=50, bonus_if="sub"),
     _a("hattrick", "Hat-Trick", "legendary", "3 hits on the active club: 20, 30 and 40", seq=(20, 30, 40)),
     _a("goldengoal", "Golden Goal", "legendary", "60 to the active club, if it is knocked out you attack again straight away", active=60, golden=True),
@@ -981,7 +981,7 @@ class Battle:
             if atk.per_shiny:
                 active_base += atk.per_shiny * sum(1 for s in self.sides for c in s.clubs if c.tier == "shiny")
             if atk.bonus and self._bonus_applies(atk, steal_from, me, club, hurt):
-                active_base += atk.bonus
+                active_base += atk.bonus * (min(2, self._friends(me, club)) if atk.bonus_if == "friend" else 1)  # Amigo: +30 per living friend, up to two
             if atk.per_special:  # Gravity Wall: every cosmic, eclipse or supernova club in the match, both sides, fainted ones too
                 active_base += atk.per_special * sum(1 for s_ in self.sides for c_ in s_.clubs if c_.tier in SPECIAL_TIERS)
             if atk.per_alive:  # Team Spirit
@@ -1274,6 +1274,11 @@ class Battle:
         return guard_set, bool(guard_set or (atk.bench_turns and not missed))
 
     @staticmethod
+    def _friends(side, attacker) -> int:
+        """How many other living clubs on the attacker's side are from its family (Amigo)."""
+        return sum(1 for c in side.clubs if c.alive and c is not attacker and c.family == attacker.family)
+
+    @staticmethod
     def _bonus_applies(atk: Attack, target: BClub, side: BSide | None = None, attacker: BClub | None = None, hurt: BSide | None = None) -> bool:
         if atk.bonus_if == "sub":  # the target did not start the match as its side's active club (Derby Dexterity)
             return hurt is not None and hurt.starter is not None and target is not hurt.clubs[hurt.starter]
@@ -1286,7 +1291,7 @@ class Battle:
         if atk.bonus_if == "last":  # all the attacker's other clubs have fainted
             return side is not None and not any(c.alive for c in side.clubs if c is not attacker)
         if atk.bonus_if == "friend":  # another living club of the attacker's side is from the same family
-            return side is not None and attacker is not None and any(c.alive and c is not attacker and c.family == attacker.family for c in side.clubs)
+            return side is not None and attacker is not None and Battle._friends(side, attacker) > 0
         if atk.bonus_if == "stronger":  # the target has more HP than the attacker (Underdog)
             return attacker is not None and target.hp > attacker.hp
         return False
