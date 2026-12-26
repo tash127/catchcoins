@@ -221,7 +221,7 @@ ATTACK_LIST = (
     _a("pincer", "Pincer Press", "rare", "30 to the club with the most HP and 30 to the club with the least HP", pincer=30),
     # legendary: cooldown 3
     _a("fort", "Aerial Fort", "legendary", "Their next attack does 0 damage to all your clubs, 30 to the active club", active=30, guard="fort"),
-    _a("dribble", "Momentum Dribbling", "legendary", "25 to the active club, then 10 to that club on each of their next 5 turns", active=25, drain=10, drain_turns=5),
+    _a("dribble", "Momentum Dribbling", "legendary", "50 to the active club, then 10 to that club on each of their next 5 turns", active=50, drain=10, drain_turns=5),
     _a("finishing", "Phenomenal Finishing", "legendary", "90 to the active club", active=90),
     _a("blitz", "Blitz Curler", "legendary", "50 to the active club, 20 to each other club", active=50, bench_each=20),
     _a("header", "Bullet Header", "legendary", "100 to the active club, your active club loses 10 HP", active=100, recoil=10),
