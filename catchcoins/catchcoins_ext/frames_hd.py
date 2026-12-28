@@ -9,7 +9,6 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 # ---- fx ----
 """Toolkit for refined showcase frames: supersampled layers, metal ramps, beads, gems, filigree."""
-import numpy as np
 
 S = 3  # supersample
 
@@ -40,12 +39,27 @@ def grad(size, stops, angle=45.0, bbox=None, region=None):
         rx1, ry1 = min(w, int(region[2] * S) + 1), min(h, int(region[3] * S) + 1)
         if rx1 <= rx0 or ry1 <= ry0:
             return Image.new("RGB", (w, h), (0, 0, 0))
-    ys, xs = np.mgrid[ry0:ry1, rx0:rx1].astype(np.float32)
-    t = ((xs * dx + ys * dy) - lo) / max(1e-6, hi - lo)
-    t = np.clip(t, 0, 1)
-    ts = [s_[0] for s_ in stops]
-    out = np.stack([np.interp(t, ts, [s_[1][c] for s_ in stops]) for c in range(3)], axis=-1)
-    piece = Image.fromarray(out.astype(np.uint8), "RGB")
+    # a 1D ramp (flat, then the colours from t=0 to t=1, then flat) stretched along the angle with an affine transform (Pillow only, no numpy)
+    K = 3072
+    span = max(1e-6, hi - lo)
+    ts_ = [(x_ * dx + y_ * dy - lo) / span for x_ in (rx0, rx1) for y_ in (ry0, ry1)]
+    left = min(int(math.ceil(max(0.0, -min(ts_)) * K)) + 4, 60000)
+    right = min(int(math.ceil(max(0.0, max(ts_) - 1) * K)) + 4, 60000)
+    row = []
+    for k in range(K):
+        t = (k + 0.5) / K
+        for j in range(len(stops) - 1):
+            if t <= stops[j + 1][0] or j == len(stops) - 2:
+                t0, c0 = stops[j]; t1, c1 = stops[j + 1]
+                f = 0 if t1 <= t0 else min(1.0, max(0.0, (t - t0) / (t1 - t0)))
+                row.append(tuple(int(c0[c] + (c1[c] - c0[c]) * f) for c in range(3)))
+                break
+    mid = Image.new("RGB", (K, 4)); mid.putdata(row * 4)
+    ramp = Image.new("RGB", (left + K + right, 4), tuple(stops[0][1]))
+    ramp.paste(Image.new("RGB", (right, 4), tuple(stops[-1][1])), (left + K, 0))
+    ramp.paste(mid, (left, 0))
+    c = left + K * ((rx0 - 0.5) * dx + (ry0 - 0.5) * dy - lo) / span
+    piece = ramp.transform((rx1 - rx0, ry1 - ry0), Image.Transform.AFFINE, (K * dx / span, K * dy / span, c, 0, 0, 2), Image.Resampling.BILINEAR)
     if region is None:
         return piece
     full = Image.new("RGB", (w, h), (0, 0, 0))
