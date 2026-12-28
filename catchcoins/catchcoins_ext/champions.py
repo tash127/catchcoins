@@ -10,8 +10,8 @@ How it works
   then goals scored, then luck decide the order. The top two go through: group winners meet runners-up of another group in the Round of 16.
 - Knockout ties have two legs (the group winner hosts the second); a tie level on aggregate is settled by a played penalty shootout. The final is one game.
 - Every game costs 5 Season energy and uses your Season squad. Clubs from your league keep their league difficulty, the other clubs get the stage's
-  difficulty: groups 2 medium and 1 hard, Round of 16 medium, quarter-final, semi-final and final hard.
-- Prizes: every game pays 100 (win), 50 (draw) or 25 (loss) coins. The winner gets 10,000 coins, 2 league fragments and 2 prismatic packs, the runner-up
+  difficulty: groups 2 medium and 1 hard, Round of 16 medium, quarter-final, semi-final and final hard. The final opponent's squad is 1 eclipse and 2 prismatic clubs.
+- Prizes: every game pays 100 (win), 50 (draw) or 25 (loss) coins. The winner gets 10,000 coins, 2 league fragments, 2 prismatic packs and a random cosmic club, the runner-up
   5,000 coins, 1 fragment and 1 prismatic pack.
 - Starting a new season while you have a place (or a run) is blocked, unless you skip it (lose the rewards) or /champions abandon.
 - Everything is saved in the player's Season data under "ucl".
@@ -56,6 +56,7 @@ WIN_PRIZE = {"coins": 10000, "fragments": 2, "packs": 2}
 RUNNER_PRIZE = {"coins": 5000, "fragments": 1, "packs": 1}
 STAGES = ("Group stage", "Round of 16", "Quarter-final", "Semi-final", "Final")
 STAGE_CODES = ("group", "r16", "qf", "sf", "final")
+FINAL_TIERS = ("eclipse", "prismatic", "prismatic")  # the squad of the final opponent: 1 eclipse and 2 prismatic clubs
 KO_DIFF = {1: "medium", 2: "hard", 3: "hard", 4: "hard"}  # what a club that isn't from your league plays at in each knockout round
 GROUP_DIFFS = ("medium", "medium", "hard")
 # the 6 group matchdays of a group of 4 (positions in the group): (home, away) pairs
@@ -438,13 +439,13 @@ def next_game(u: dict) -> dict | None:
             mine, theirs = (tie["l1"][0], tie["l1"][1]) if tie["a"] == u["me"] else (tie["l1"][1], tie["l1"][0])
             note = f"First leg: you {mine}-{theirs}. A tie that is level after this game goes to penalties."
         elif stage == 4:
-            note = "A draw goes to a penalty shootout."
+            note = "A draw goes to a penalty shootout. The opposition fields 1 eclipse and 2 prismatic clubs."
         team = u["teams"][opp]
         diff = team["diff"] if team["src"] == "league" else KO_DIFF[stage]
     team = u["teams"][opp]
     return {
         "no": no, "stage": stage, "leg": u["leg"], "label": label, "opp": opp, "home": home, "note": note,
-        "team": {"club": team["club"], "name": team["name"], "diff": diff or "medium", "legacy": team["legacy"]},
+        "team": {"club": team["club"], "name": team["name"], "diff": diff or "medium", "legacy": team["legacy"], **({"tiers": FINAL_TIERS} if stage == 4 else {})},
     }
 
 
@@ -627,12 +628,14 @@ async def pay_final_prize(uid: int, kind: str, family: str, s: dict, channel=Non
     await D.pay_reward(uid, prize["coins"], [("prismatic_pack", prize["packs"])])
     lines = [f"🪙 {CORE.coins_text(prize['coins'])}", f"🎁 {S.item_name('prismatic_pack', prize['packs'])}"]
     lines += await S.give_fragments(uid, family, prize["fragments"], s, channel)
+    if kind == "won":  # the winners also get a random cosmic club from any family
+        lines += await S.give_cosmic_club(uid, None, "champions")
     return lines
 
 
 def prize_text() -> str:
     return (
-        f"Winner: {WIN_PRIZE['coins']:,} coins, {WIN_PRIZE['fragments']} league fragments and {WIN_PRIZE['packs']} prismatic packs · "
+        f"Winner: {WIN_PRIZE['coins']:,} coins, {WIN_PRIZE['fragments']} league fragments, {WIN_PRIZE['packs']} prismatic packs and a random cosmic club · "
         f"Runner-up: {RUNNER_PRIZE['coins']:,} coins, {RUNNER_PRIZE['fragments']} fragment and {RUNNER_PRIZE['packs']} prismatic pack"
     )
 
