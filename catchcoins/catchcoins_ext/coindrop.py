@@ -32,8 +32,8 @@ ROWS = 6  # peg rows (7 slots)
 # slot multipliers from the left edge to the right edge, and how likely the ball is to land in each (out of 1000)
 NORMAL_MULTS = (4, 1.8, 0.8, 0.2, 0.8, 1.8, 4)
 NORMAL_WEIGHTS = (15, 95, 235, 310, 235, 95, 15)  # 31% middle, 47% next, 19% next, 3% edges: about 90% back
-JACKPOT_MULTS = (5, 2, 1.5, 1, 1.5, 2, 5)
-JACKPOT_WEIGHTS = (1, 6, 15, 20, 15, 6, 1)  # a ball bouncing freely: about 155% back
+JACKPOT_MULTS = (10, 5, 2, 1.5, 2, 5, 10)
+JACKPOT_WEIGHTS = (1, 6, 15, 20, 15, 6, 1)  # a ball bouncing freely: about 266% back (the lowest slot pays x1.5)
 
 # ---- the odds -------------------------------------------------------------------------------------------------------
 
@@ -287,7 +287,7 @@ def menu_embed(player: Player, state: dict, theme=None) -> discord.Embed:
         "Drop a coin down the board and win the multiplier of the slot it lands in.",
         "",
         f"Slots: {odds_text()}",
-        f"About 1 in {JACKPOT_ODDS} drops is a 🌈 **Jackpot Drop**: bigger multipliers (up to **x5**) and a **Prismatic Pack**.",
+        f"About 1 in {JACKPOT_ODDS} drops is a 🌈 **Jackpot Drop**: bigger multipliers (from **x1.5** up to **x10**) and a **Prismatic Pack**.",
         "",
         f"Bet: **{state['bet']:,}** {name} (from {MIN_BET:,} to {MAX_BET:,})",
         f"💰 Balance: **{player.money:,}** {name}",
