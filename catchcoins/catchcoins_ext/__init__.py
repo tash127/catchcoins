@@ -27,7 +27,7 @@ from django.utils import timezone
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from bd_models.models import BallInstance, Player
-from catchcoins.models import Auction, AuctionSettings, Bounty, BountyStock, Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, RedCardPrize, RedCardSettings, ShopItem, SpotlightClub
+from catchcoins.models import Auction, AuctionSettings, Bounty, BountyListing, Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, RedCardPrize, RedCardSettings, ShopItem, SpotlightClub
 from settings.models import settings
 
 CATCH_REWARD = 5  # coins for catching a ball
@@ -224,7 +224,7 @@ PASS_KEY = "catchcoins_pass"  # saved per player: {"xp": {pass id: xp}, "claimed
 CRAFTS_KEY = "catchcoins_crafts"  # saved per player: {club id: times crafted with /club rankup}
 PASS_FRAMES = ("aurora", "lava", "artdeco", "blossom", "frost", "circuit")  # frames that only come from the club pass
 PASS_FRAME_NOTE = "obtainable through club pass"
-PASS_XP = {"normal": 1, "legacy": 2, "shiny": 2, "prismatic": 3, "cosmic": 3, "eclipse": 4, "supernova": 5}  # club pass XP per club received (no stacking)
+PASS_XP = {"normal": 1, "legacy": 2, "shiny": 2, "prismatic": 3, "cosmic": 3, "darkvoid": 4, "eclipse": 4, "supernova": 5}  # club pass XP per club received (no stacking)
 FRAME_PUZZLE_WINS = 50  # puzzles (normal or hard) you must win to unlock the Puzzle master frame
 FRAME_PUZZLE_OLD = 25  # the old rule: players who already had this many wins when the rule changed keep the frame (see puzzle_frame_earned)
 FRAME_SCOUTS = 50  # scouting missions (any mode, failed ones too) that unlock the Cloud Nine frame
@@ -789,28 +789,30 @@ SECRET_COLOR = discord.Color.from_rgb(140, 60, 215)
 SECRET_OUTLINE = (140, 60, 215)
 
 # The special versions of a club, from most common to rarest. "normal" is a plain club.
-TIER_NAME = {"shiny": "Shiny", "prismatic": "Prismatic", "cosmic": "Cosmic", "eclipse": "Eclipse", "supernova": "Supernova"}
-TIER_EMOJI = {"shiny": "💎", "prismatic": "🌈", "cosmic": "🌌", "eclipse": "🌑", "supernova": "🔮"}
-TIER_REWARD = {"shiny": SHINY_REWARD, "prismatic": PRISMATIC_REWARD, "cosmic": COSMIC_REWARD, "eclipse": ECLIPSE_REWARD, "supernova": SUPERNOVA_REWARD}
+TIER_NAME = {"shiny": "Shiny", "prismatic": "Prismatic", "cosmic": "Cosmic", "darkvoid": "Dark Void", "eclipse": "Eclipse", "supernova": "Supernova"}
+TIER_EMOJI = {"shiny": "💎", "prismatic": "🌈", "cosmic": "🌌", "darkvoid": "⛓️", "eclipse": "🌑", "supernova": "🔮"}
+TIER_REWARD = {"shiny": SHINY_REWARD, "prismatic": PRISMATIC_REWARD, "cosmic": COSMIC_REWARD, "darkvoid": COSMIC_REWARD, "eclipse": ECLIPSE_REWARD, "supernova": SUPERNOVA_REWARD}
 TIER_COLOR = {
     "shiny": discord.Color.from_rgb(125, 214, 245),
     "prismatic": discord.Color.from_rgb(236, 100, 220),
     "cosmic": discord.Color.from_rgb(130, 90, 255),
+    "darkvoid": discord.Color.from_rgb(190, 40, 52),
     "eclipse": discord.Color.from_rgb(255, 190, 110),
     "supernova": discord.Color.from_rgb(190, 110, 255),
 }
-TIER_OUTLINE = {"shiny": (130, 225, 255), "prismatic": (255, 110, 225), "cosmic": (150, 110, 255), "eclipse": (255, 200, 130), "supernova": (200, 140, 255)}
-TIER_GLOW = {"shiny": (140, 225, 255), "prismatic": (255, 255, 255), "cosmic": (120, 210, 255), "eclipse": (255, 190, 110), "supernova": (170, 150, 255)}
-TIER_GLOW_STRENGTH = {"shiny": 0.55, "prismatic": 0.8, "cosmic": 1.2, "eclipse": 1.0, "supernova": 1.1}
+TIER_OUTLINE = {"shiny": (130, 225, 255), "prismatic": (255, 110, 225), "cosmic": (150, 110, 255), "darkvoid": (190, 40, 52), "eclipse": (255, 200, 130), "supernova": (200, 140, 255)}
+TIER_GLOW = {"shiny": (140, 225, 255), "prismatic": (255, 255, 255), "cosmic": (120, 210, 255), "darkvoid": (255, 60, 70), "eclipse": (255, 190, 110), "supernova": (170, 150, 255)}
+TIER_GLOW_STRENGTH = {"shiny": 0.55, "prismatic": 0.8, "cosmic": 1.2, "darkvoid": 1.0, "eclipse": 1.0, "supernova": 1.1}
 TIER_SPARKS = {
     "shiny": [(255, 255, 255, 225), (190, 235, 255, 215), (150, 210, 255, 210)],
     "prismatic": [(255, 255, 255, 230), (255, 240, 170, 215), (255, 190, 240, 215)],
     "cosmic": [(255, 255, 255, 230), (200, 230, 255, 220), (220, 190, 255, 215)],
+    "darkvoid": [(255, 215, 205, 235), (255, 120, 110, 225), (230, 60, 70, 215)],
     "eclipse": [(255, 255, 255, 235), (255, 230, 180, 225), (255, 200, 130, 215)],
     "supernova": [(255, 255, 255, 235), (190, 235, 255, 225), (255, 190, 235, 215)],
 }
-ART_TIERS = ("prismatic", "cosmic", "eclipse", "supernova")  # tiers that get their own background in the gallery and showcase
-TIER_FIELD = {"shiny": "shiny_count", "prismatic": "prismatic_count", "cosmic": "cosmic_count", "eclipse": "eclipse_count", "supernova": "supernova_count"}  # database columns
+ART_TIERS = ("prismatic", "cosmic", "darkvoid", "eclipse", "supernova")  # tiers that get their own background in the gallery and showcase
+TIER_FIELD = {"shiny": "shiny_count", "prismatic": "prismatic_count", "cosmic": "cosmic_count", "darkvoid": "darkvoid_count", "eclipse": "eclipse_count", "supernova": "supernova_count"}  # database columns
 
 UID = "catchcoins_give_coin"
 
@@ -921,11 +923,13 @@ def roll_tier() -> str:
     return "normal"
 
 
-def best_tier(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0, supernova: int = 0) -> str:
+def best_tier(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0, supernova: int = 0, darkvoid: int = 0) -> str:
     if supernova > 0:
         return "supernova"
     if eclipse > 0:
         return "eclipse"
+    if darkvoid > 0:
+        return "darkvoid"
     if cosmic > 0:
         return "cosmic"
     if prismatic > 0:
@@ -935,19 +939,19 @@ def best_tier(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0, superno
     return "normal"
 
 
-def tier_marks(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0, supernova: int = 0) -> str:
+def tier_marks(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0, supernova: int = 0, darkvoid: int = 0) -> str:
     emojis = "".join(
         TIER_EMOJI[tier]
-        for tier, amount in (("shiny", shiny), ("prismatic", prismatic), ("cosmic", cosmic), ("eclipse", eclipse), ("supernova", supernova))
+        for tier, amount in (("shiny", shiny), ("prismatic", prismatic), ("cosmic", cosmic), ("darkvoid", darkvoid), ("eclipse", eclipse), ("supernova", supernova))
         if amount
     )
     return f"({emojis}) " if emojis else ""
 
 
-def tier_counts_text(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0, supernova: int = 0) -> str:
+def tier_counts_text(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0, supernova: int = 0, darkvoid: int = 0) -> str:
     parts = [
         f"x{amount} {TIER_EMOJI[tier]}"
-        for tier, amount in (("shiny", shiny), ("prismatic", prismatic), ("cosmic", cosmic), ("eclipse", eclipse), ("supernova", supernova))
+        for tier, amount in (("shiny", shiny), ("prismatic", prismatic), ("cosmic", cosmic), ("darkvoid", darkvoid), ("eclipse", eclipse), ("supernova", supernova))
         if amount
     ]
     return ", ".join(parts)
@@ -1135,7 +1139,7 @@ def coins_text(amount: int) -> str:
 
 def club_xp(is_legacy: bool, tier: str = "normal") -> int:
     """Club pass XP for receiving one club: normal 1, legacy or shiny 2, prismatic or cosmic 3, eclipse 4, supernova 5 (never added together)."""
-    if tier in ("prismatic", "cosmic", "eclipse", "supernova"):
+    if tier in ("prismatic", "cosmic", "darkvoid", "eclipse", "supernova"):
         return PASS_XP[tier]
     if tier == "shiny" or is_legacy:
         return PASS_XP["shiny"]
@@ -1389,6 +1393,9 @@ def apply_tier(logo: Image.Image, tier: str) -> Image.Image:
         glare_level = 100
     elif tier == "supernova":
         tinted = Image.blend(rgb, Image.new("RGB", (w, h), (200, 225, 255)), 0.10)
+        glare_level = 100
+    elif tier == "darkvoid":
+        tinted = Image.blend(rgb, Image.new("RGB", (w, h), (190, 20, 30)), 0.12)
         glare_level = 100
     else:
         cosmic = ImageOps.colorize(diagonal((w, h)), black=(150, 90, 255), white=(70, 215, 255))
@@ -2016,6 +2023,8 @@ def make_background(size, kind: str) -> Image.Image:
         return eclipse_background(size).convert("RGBA")
     if kind == "supernova":
         return load_sibling("supernova_art").background(size).convert("RGBA")
+    if kind == "darkvoid":
+        return load_sibling("darkvoid_art").background(size).convert("RGBA")
     top, bottom = KIND_COLORS.get(kind, KIND_COLORS["normal"])
     gradient = Image.linear_gradient("L").resize((w, h))
     return ImageOps.colorize(gradient, black=top, white=bottom).convert("RGBA")
@@ -2029,6 +2038,8 @@ def slot_art(tier: str, w: int, h: int, radius: int, logo_box=None, logo_cy=None
         art = eclipse_background((w, h), min(logo_box) / 2 if logo_box else None, logo_cy, radius if border else None).convert("RGBA")
     elif tier == "supernova":
         art = load_sibling("supernova_art").background((w, h), logo_box, logo_cy, radius if border else None).convert("RGBA")
+    elif tier == "darkvoid":
+        art = load_sibling("darkvoid_art").background((w, h), logo_box, logo_cy, radius if border else None).convert("RGBA")
     else:
         art = make_background((w, h), tier)
     mask = Image.new("L", (w, h), 0)
@@ -2041,6 +2052,14 @@ def make_tile(data: bytes, size, kind: str, tier: str, radius: int = 28, blur: f
     w, h = size
     if tier == "eclipse":
         tile = eclipse_tile(data, size, radius)  # the rarest tier has its own full card
+        if blur:
+            tile = tile.filter(ImageFilter.GaussianBlur(blur))
+        mask = Image.new("L", size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
+        tile.putalpha(mask)
+        return tile
+    if tier == "darkvoid":
+        tile = load_sibling("darkvoid_art").tile(data, size, radius)  # Dark Void has its own full card
         if blur:
             tile = tile.filter(ImageFilter.GaussianBlur(blur))
         mask = Image.new("L", size, 0)
@@ -3287,16 +3306,32 @@ def tier_icon(tier: str, size: int = 22) -> Image.Image:
     """The tier's emoji as a small RGBA picture (cached)."""
     key = (tier, size)
     if key not in _tier_icon_cache:
-        with Image.open(io.BytesIO(base64.b64decode(TIER_ICON_DATA[tier]))) as source:
-            _tier_icon_cache[key] = source.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+        if tier == "darkvoid":
+            _tier_icon_cache[key] = darkvoid_icon(size)
+        else:
+            with Image.open(io.BytesIO(base64.b64decode(TIER_ICON_DATA[tier]))) as source:
+                _tier_icon_cache[key] = source.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
     return _tier_icon_cache[key]
 
 
-def owned_tiers(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0, supernova: int = 0) -> tuple[str, ...]:
+def darkvoid_icon(size: int = 22) -> Image.Image:
+    """The Dark Void symbol (⛓️): two linked chain rings on a dark red disc, drawn here because the picture drawer has no emoji font."""
+    k = 8
+    big = Image.new("RGBA", (size * k, size * k), (0, 0, 0, 0))
+    d = ImageDraw.Draw(big)
+    s = size * k
+    d.ellipse([0, 0, s - 1, s - 1], fill=(40, 6, 12, 255), outline=(190, 40, 52, 255), width=max(1, s // 14))
+    w = max(2, s // 11)
+    d.rounded_rectangle([s * .15, s * .30, s * .56, s * .70], radius=s * .17, outline=(235, 120, 120, 255), width=w)
+    d.rounded_rectangle([s * .44, s * .30, s * .85, s * .70], radius=s * .17, outline=(255, 190, 185, 255), width=w)
+    return big.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def owned_tiers(shiny: int, prismatic: int, cosmic: int, eclipse: int = 0, supernova: int = 0, darkvoid: int = 0) -> tuple[str, ...]:
     """Every special tier a player owns of a club, rarest first (the symbols drawn on a gallery slot)."""
     return tuple(
         tier
-        for tier, amount in (("supernova", supernova), ("eclipse", eclipse), ("cosmic", cosmic), ("prismatic", prismatic), ("shiny", shiny))
+        for tier, amount in (("supernova", supernova), ("eclipse", eclipse), ("darkvoid", darkvoid), ("cosmic", cosmic), ("prismatic", prismatic), ("shiny", shiny))
         if amount
     )
 
@@ -5551,7 +5586,7 @@ class Album:
     clubs: list
     owned_ids: set
     counts: dict  # club id -> total copies
-    tiers: dict  # club id -> (shiny, prismatic, cosmic, eclipse, supernova) copies
+    tiers: dict  # club id -> (shiny, prismatic, cosmic, eclipse, supernova, darkvoid) copies
     groups: list
     numbers: dict
     totals: dict  # tier -> copies across all clubs
@@ -5560,7 +5595,7 @@ class Album:
     fragments: dict = field(default_factory=dict)  # logo id -> fragment numbers the player owns
 
     def tier_of(self, club_id: int) -> str:
-        return best_tier(*self.tiers.get(club_id, (0, 0, 0, 0, 0)))
+        return best_tier(*self.tiers.get(club_id, (0, 0, 0, 0, 0, 0)))
 
 
 def other_sort_key(club: Club):
@@ -5574,22 +5609,23 @@ async def load_groups(player: Player) -> Album:
     rows = [
         row
         async for row in ClubOwnership.objects.filter(player=player).values_list(
-            "club_id", "count", "shiny_count", "prismatic_count", "cosmic_count", "eclipse_count", "supernova_count"
+            "club_id", "count", "shiny_count", "prismatic_count", "cosmic_count", "eclipse_count", "supernova_count", "darkvoid_count"
         )
     ]
     # Secret clubs are in the gallery like any other club (a "?" until you catch one)
     clubs = [club async for club in Club.objects.filter(enabled=True).select_related("family", "country").order_by("id")]
     club_ids = {club.id for club in clubs}
     counts = {row[0]: row[1] for row in rows}
-    tiers = {row[0]: (row[2], row[3], row[4], row[5], row[6]) for row in rows}
-    totals = {"shiny": 0, "prismatic": 0, "cosmic": 0, "eclipse": 0, "supernova": 0}
-    for club_id, (shiny, prismatic, cosmic, eclipse, supernova) in tiers.items():
+    tiers = {row[0]: (row[2], row[3], row[4], row[5], row[6], row[7]) for row in rows}
+    totals = {"shiny": 0, "prismatic": 0, "cosmic": 0, "eclipse": 0, "supernova": 0, "darkvoid": 0}
+    for club_id, (shiny, prismatic, cosmic, eclipse, supernova, darkvoid) in tiers.items():
         if club_id in club_ids:
             totals["shiny"] += shiny
             totals["prismatic"] += prismatic
             totals["cosmic"] += cosmic
             totals["eclipse"] += eclipse
             totals["supernova"] += supernova
+            totals["darkvoid"] += darkvoid
     owned_ids = set(counts)
 
     grouped: dict[int | None, list[Club]] = {}
@@ -5679,12 +5715,13 @@ GALLERY_FILTERS = (  # /club gallery show: key, name, emoji
     ("shiny", "Shiny", "💎"),
     ("prismatic", "Prismatic", "🌈"),
     ("cosmic", "Cosmic", "🌌"),
+    ("darkvoid", "Dark Void", "⛓️"),
     ("eclipse", "Eclipse", "🌑"),
     ("supernova", "Supernova", "🔮"),
     ("legacy", "Legacy", "⭐"),
     ("secret", "Secret", "🟣"),
 )
-GALLERY_TIER_SLOTS = {"shiny": 0, "prismatic": 1, "cosmic": 2, "eclipse": 3, "supernova": 4}
+GALLERY_TIER_SLOTS = {"shiny": 0, "prismatic": 1, "cosmic": 2, "eclipse": 3, "supernova": 4, "darkvoid": 5}
 
 
 def gallery_filter_match(album: Album, club: Club, key: str) -> bool:
@@ -5695,7 +5732,7 @@ def gallery_filter_match(album: Album, club: Club, key: str) -> bool:
         return bool(club.is_legacy)
     if key == "secret":
         return bool(club.is_secret)
-    return album.tiers.get(club.id, (0, 0, 0, 0, 0))[GALLERY_TIER_SLOTS[key]] > 0
+    return album.tiers.get(club.id, (0, 0, 0, 0, 0, 0))[GALLERY_TIER_SLOTS[key]] > 0
 
 
 def build_filtered_gallery(album: Album, key: str):
@@ -5716,8 +5753,8 @@ def build_filtered_gallery(album: Album, key: str):
                     True,
                     key if key in GALLERY_TIER_SLOTS else album.tier_of(club.id),
                     album.numbers[club.id],
-                    album.tiers.get(club.id, (0, 0, 0, 0, 0))[GALLERY_TIER_SLOTS[key]] if key in GALLERY_TIER_SLOTS else album.counts.get(club.id, 0),  # a version filter counts only that version's copies
-                    owned_tiers(*album.tiers.get(club.id, (0, 0, 0, 0, 0))),
+                    album.tiers.get(club.id, (0, 0, 0, 0, 0, 0))[GALLERY_TIER_SLOTS[key]] if key in GALLERY_TIER_SLOTS else album.counts.get(club.id, 0),  # a version filter counts only that version's copies
+                    owned_tiers(*album.tiers.get(club.id, (0, 0, 0, 0, 0, 0))),
                 )
             )
         if title is not None and len(entries) > first:
@@ -5750,7 +5787,7 @@ def build_gallery_pages(album: Album, frames=None):
                 album.tier_of(club.id),
                 album.numbers[club.id],
                 album.counts.get(club.id, 0),
-                owned_tiers(*album.tiers.get(club.id, (0, 0, 0, 0, 0))),
+                owned_tiers(*album.tiers.get(club.id, (0, 0, 0, 0, 0, 0))),
             )
             for club in members
         ]
@@ -5790,6 +5827,8 @@ def progress_text(owned: int, total: int, legacy_owned: int, legacy_total: int, 
             text += f" · 🌈={totals['prismatic']}"
         if totals["cosmic"]:
             text += f" · 🌌={totals['cosmic']}"
+        if totals.get("darkvoid"):
+            text += f" · ⛓️={totals['darkvoid']}"
         if totals.get("eclipse"):
             text += f" · 🌑={totals['eclipse']}"
         if totals.get("supernova"):
@@ -6553,7 +6592,7 @@ class RankupView(discord.ui.View):
                 )
             else:
                 changed = await rows.filter(
-                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count") + RANKUP_COST + in_auctions
+                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count") + F("darkvoid_count") + RANKUP_COST + in_auctions
                 ).aupdate(count=F("count") - (RANKUP_COST - 1), shiny_count=F("shiny_count") + 1)
 
         if not changed:
@@ -6580,7 +6619,7 @@ class RankupView(discord.ui.View):
             log.exception("Could not count a craft")
         marks = club_mark(club)
         used = f"{PRISMATIC_COST} shiny copies" if tier == "prismatic" else f"{RANKUP_COST} normal copies"
-        extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count)
+        extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count, row.darkvoid_count)
         embed = discord.Embed(
             title="Rank up!",
             description=(
@@ -6627,7 +6666,7 @@ async def rankup_plan(player: Player, target: str) -> list:
             spare = row.shiny_count - listed.get((row.club_id, "shiny"), 0)
             times = spare // PRISMATIC_COST
         else:
-            normal = row.count - row.shiny_count - row.prismatic_count - row.cosmic_count - row.eclipse_count - row.supernova_count
+            normal = row.count - row.shiny_count - row.prismatic_count - row.cosmic_count - row.eclipse_count - row.supernova_count - row.darkvoid_count
             times = (normal - listed.get((row.club_id, "normal"), 0)) // RANKUP_COST
         if times > 0:
             plan.append((row, times))
@@ -6685,7 +6724,7 @@ class RankupAllView(discord.ui.View):
                     )
                 else:
                     changed = await rows.filter(
-                        count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count")
+                        count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count") + F("darkvoid_count")
                         + RANKUP_COST * times + listed.get((row.club_id, "normal"), 0)
                     ).aupdate(count=F("count") - (RANKUP_COST - 1) * times, shiny_count=F("shiny_count") + times)
                 if changed:
@@ -10165,6 +10204,7 @@ YOUR_CLUBS_FILTERS = (
     ("shiny", "Shiny clubs", "💎", "The clubs you have as shiny"),
     ("prismatic", "Prismatic clubs", "🌈", "The clubs you have as prismatic"),
     ("cosmic", "Cosmic clubs", "🌌", "The clubs you have as cosmic"),
+    ("darkvoid", "Dark Void clubs", "⛓️", "The clubs you have as Dark Void"),
     ("eclipse", "Eclipse clubs", "🌑", "The clubs you have as eclipse"),
     ("supernova", "Supernova clubs", "🔮", "The clubs you have as supernova"),
 )
@@ -10198,7 +10238,7 @@ async def top_clubs_embed(user_id: int, kind: str = "all") -> discord.Embed:
         marker = BOARD_MEDALS[index] if index < 3 else f"**{index + 1}.**"
         star = (f"{LEGACY_MARK} " if row.club.is_legacy and kind != "legacy" else "") + (f"{SECRET_MARK} " if row.club.is_secret else "")
         if kind in ("all", "legacy"):
-            extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count)
+            extras = tier_counts_text(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count, row.darkvoid_count)
             extras = f" ({extras})" if extras else ""
             lines.append(f"{marker} {star}{row.club.name} - x{row.count}{extras}")
         else:
@@ -10393,11 +10433,12 @@ class InventoryView(discord.ui.View):
 CLUB_BOARD_PAGES = (
     ("total", "Total clubs", "🏆", "Every copy of every club"),
     ("kinds", "Different clubs", "🗂️", "How many different clubs each player has"),
-    ("normal", "Normal clubs", "⚽", "Copies that aren't shiny, prismatic, cosmic, eclipse or supernova"),
+    ("normal", "Normal clubs", "⚽", "Copies that aren't shiny, prismatic, cosmic, Dark Void, eclipse or supernova"),
     ("legacy", "Legacy clubs", "⭐", "Copies of legacy clubs"),
     ("shiny", "Shiny clubs", "💎", "Shiny copies"),
     ("prismatic", "Prismatic clubs", "🌈", "Prismatic copies"),
     ("cosmic", "Cosmic clubs", "🌌", "Cosmic copies"),
+    ("darkvoid", "Dark Void clubs", "⛓️", "Dark Void copies"),
     ("eclipse", "Eclipse clubs", "🌑", "Eclipse copies"),
     ("supernova", "Supernova clubs", "🔮", "Supernova copies"),
     ("fragments", "League fragments", "🧩", "Logo fragments owned across every league"),
@@ -10417,16 +10458,18 @@ def club_board_values(row: dict) -> dict[str, int]:
     shiny, prismatic, cosmic = board_int(row.get("shiny")), board_int(row.get("prismatic")), board_int(row.get("cosmic"))
     eclipse = board_int(row.get("eclipse"))
     supernova = board_int(row.get("supernova"))
+    darkvoid = board_int(row.get("darkvoid"))
     return {
         "total": total,
         "kinds": board_int(row.get("kinds")),
-        "normal": max(0, total - shiny - prismatic - cosmic - eclipse - supernova),
+        "normal": max(0, total - shiny - prismatic - cosmic - eclipse - supernova - darkvoid),
         "legacy": board_int(row.get("legacy")),
         "shiny": shiny,
         "prismatic": prismatic,
         "cosmic": cosmic,
         "eclipse": eclipse,
         "supernova": supernova,
+        "darkvoid": darkvoid,
     }
 
 
@@ -10558,6 +10601,7 @@ async def load_club_boards() -> dict[str, list[tuple[int, int]]]:
             cosmic=Sum("cosmic_count"),
             eclipse=Sum("eclipse_count"),
             supernova=Sum("supernova_count"),
+            darkvoid=Sum("darkvoid_count"),
             legacy=Sum("count", filter=Q(club__is_legacy=True)),
         )
     )
@@ -10657,19 +10701,17 @@ SCOUT_ACTIVE_KEY = "catchcoins_scout_active"  # only there while a mission is ou
 SCOUT_TRIP = timedelta(hours=4)  # how long the free scouts are away
 SCOUT_WIN_COINS = 150
 SCOUT_FAIL_COINS = 50
-SCOUT_FAMILY_CLUBS = 2  # clubs from the league you chose when it works
-SCOUT_RANDOM_CLUBS = 1  # plus clubs from any league
+SCOUT_FAMILY_CLUBS = 3  # clubs from the league you chose when it works (every scouted club comes from that league)
 GOLD_SCOUT_TRIP = timedelta(hours=12)
 GOLD_SCOUT_PRICE = 500
-GOLD_SCOUT_FAMILY_CLUBS = 4  # one of them is at least shiny
-GOLD_SCOUT_RANDOM_CLUBS = 1
-GOLD_SCOUT_FAIL_CLUBS = 1  # a failed gold mission still brings one random club (and no coins)
+GOLD_SCOUT_FAMILY_CLUBS = 5  # one of them is at least shiny
+GOLD_SCOUT_FAIL_CLUBS = 1  # a failed gold mission still brings one club from the league (and no coins)
 INTERSTELLAR_TRIP = timedelta(hours=24)
 INTERSTELLAR_PRICE = 5000
-INTERSTELLAR_SUCCESS_CHANCE = 0.5
+INTERSTELLAR_SUCCESS_CHANCE = 0.7
 INTERSTELLAR_ECLIPSE_SHARE = 0.25  # a successful mission brings a cosmic club, or an eclipse club this often
 INTERSTELLAR_SUPERNOVA_SHARE = 0.02  # ...or, very rarely, a supernova club (the rest is cosmic)
-SCOUT_SUCCESS_CHANCE = 0.65  # for normal and gold missions
+SCOUT_SUCCESS_CHANCE = 0.7  # for normal, gold and interstellar missions (they all use the same chance)
 SCOUT_CHECK_SECONDS = 60  # how often the bot looks for scouts that have come back
 SCOUT_ANNOUNCE_TRIES = 3  # how often it tries to post a report before leaving it for /club scout
 
@@ -10775,24 +10817,23 @@ def scout_mission_info(mode) -> str:
         return (
             f"Pick a league and send your scouts to the stars. They're away for **24 hours**, then I'll post the report here and ping you.\n\n"
             f"✅ **{chance}%**: **1 club** from the league you pick, **{cosmic}%** 🌌 cosmic, **{eclipse}%** 🌑 eclipse or **{supernova}%** 🔮 supernova, and nothing else\n"
-            f"❌ **{100 - chance}%**: a 💎 **shiny club** and a **legacy club**\n\n"
+            f"❌ **{100 - chance}%**: a 💎 **shiny club** and a **legacy club** from the league\n\n"
             f"💸 Cost: **{INTERSTELLAR_PRICE} {settings.currency_name}**".strip() + " • Send again as soon as they're back"
         )
     trip = "12 hours" if gold else "4 hours"
     chance = int(round(SCOUT_SUCCESS_CHANCE * 100))
     if gold:
         win = (
-            f"✅ **{chance}%**: **{GOLD_SCOUT_FAMILY_CLUBS + GOLD_SCOUT_RANDOM_CLUBS} clubs** "
-            f"({GOLD_SCOUT_FAMILY_CLUBS} from the league you pick, one of them at least shiny, and {GOLD_SCOUT_RANDOM_CLUBS} random)"
+            f"✅ **{chance}%**: **{GOLD_SCOUT_FAMILY_CLUBS} clubs** "
+            f"from the league you pick, one of them at least shiny"
         )
-        fail = f"❌ **{100 - chance}%**: **{GOLD_SCOUT_FAIL_CLUBS} random club**"
+        fail = f"❌ **{100 - chance}%**: **{GOLD_SCOUT_FAIL_CLUBS} club** from the league"
         cost = f"{GOLD_SCOUT_PRICE} {settings.currency_name}".strip()
         limit = "Send again as soon as they're back"
     else:
         win = (
             f"✅ **{chance}%**: " + (f"**{coins_text(SCOUT_WIN_COINS)}** and " if settings.currency_name else "")
-            + f"**{SCOUT_FAMILY_CLUBS + SCOUT_RANDOM_CLUBS} clubs** "
-            f"({SCOUT_FAMILY_CLUBS} from the league you pick and {SCOUT_RANDOM_CLUBS} random)"
+            + f"**{SCOUT_FAMILY_CLUBS} clubs** from the league you pick"
         )
         fail = f"❌ **{100 - chance}%**: " + (f"**{coins_text(SCOUT_FAIL_COINS)}**" if settings.currency_name else "nothing")
         cost = "Free"
@@ -10842,13 +10883,11 @@ async def roll_scout(player: Player, mission: dict, mode) -> dict:
             roll = random.random()
             tier = "supernova" if roll < INTERSTELLAR_SUPERNOVA_SHARE else "eclipse" if roll < INTERSTELLAR_SUPERNOVA_SHARE + INTERSTELLAR_ECLIPSE_SHARE else "cosmic"
             picks += [(club_id, tier, "league") for club_id in scout_choose(league_rows or any_rows, 1)]
-        else:  # a shiny pack and a legacy pack, added straight away
-            pack_rows = [row async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "is_legacy")]
-            if pack_rows:
-                picks.append((pack_sample(pack_rows, 1)[0], "shiny", "random"))
-            legacy_ids = [club_id async for club_id in Club.objects.filter(enabled=True, is_secret=False, is_legacy=True).values_list("id", flat=True)]
-            if legacy_ids:
-                picks.append((random.choice(legacy_ids), "normal", "random"))
+        else:  # a shiny club and a legacy club, both from the league you picked (any league only if it has no legacy club)
+            pool = league_rows or any_rows
+            picks += [(club_id, "shiny", "league") for club_id in scout_choose([row for row in pool if not row[1]] or pool, 1)]
+            legacy_rows = [row for row in league_rows if row[1]] or [row for row in any_rows if row[1]]
+            picks += [(random.choice(legacy_rows)[0], "normal", "league")] if legacy_rows else []
     elif gold:
         if success:
             ids = scout_choose(league_rows or any_rows, GOLD_SCOUT_FAMILY_CLUBS)
@@ -10858,13 +10897,11 @@ async def roll_scout(player: Player, mission: dict, mode) -> dict:
                 if tiers[lucky] == "normal":
                     tiers[lucky] = "shiny"
             picks += [(club_id, tier, "league") for club_id, tier in zip(ids, tiers)]
-            picks += [(club_id, scout_tier(), "random") for club_id in scout_choose(any_rows, GOLD_SCOUT_RANDOM_CLUBS)]
         else:
-            picks += [(club_id, scout_tier(), "random") for club_id in scout_choose(any_rows, GOLD_SCOUT_FAIL_CLUBS)]
+            picks += [(club_id, scout_tier(), "league") for club_id in scout_choose(league_rows or any_rows, GOLD_SCOUT_FAIL_CLUBS)]
     elif success:
         coins = SCOUT_WIN_COINS
         picks += [(club_id, scout_tier(), "league") for club_id in scout_choose(league_rows or any_rows, SCOUT_FAMILY_CLUBS)]
-        picks += [(club_id, scout_tier(), "random") for club_id in scout_choose(any_rows, SCOUT_RANDOM_CLUBS)]
     else:
         coins = SCOUT_FAIL_COINS
     if not settings.currency_name:
@@ -11310,10 +11347,11 @@ class ScoutView(discord.ui.View):
 def scout_mode_blurb(mode: str) -> str:
     """One line for the mode menu."""
     coin = settings.currency_name or "coins"
+    normal, interstellar = int(round(SCOUT_SUCCESS_CHANCE * 100)), int(round(INTERSTELLAR_SUCCESS_CHANCE * 100))
     return {
-        "normal": "Free • back in 4 hours • 65% success",
-        "gold": f"{GOLD_SCOUT_PRICE} {coin} • back in 12 hours • 65% success",
-        "interstellar": f"{INTERSTELLAR_PRICE} {coin} • back in 24 hours • 50% success",
+        "normal": f"Free • back in 4 hours • {normal}% success",
+        "gold": f"{GOLD_SCOUT_PRICE} {coin} • back in 12 hours • {normal}% success",
+        "interstellar": f"{INTERSTELLAR_PRICE} {coin} • back in 24 hours • {interstellar}% success",
     }[mode]
 
 
@@ -11475,16 +11513,19 @@ class HelpView(discord.ui.View):
 # ===================================================================== Bounties (/bounty list, /bounty market)
 BOUNTY_PLAN = {
     # kind: (bounties running at once, copies that fill one, coins per copy, prismatic packs per copy)
-    "normal": (3, 10, 750, 0),
-    "shiny": (1, 5, 2000, 0),
-    "special": (1, 2, 5000, 1),
+    "normal": (5, 10, 750, 0),
+    "shiny": (3, 5, 2000, 0),
+    "special": (2, 2, 5000, 1),
 }
-BOUNTY_KIND_TEXT = {"normal": "🟢 Normal copies", "shiny": "💎 Shiny copies", "special": "🌈 Prismatic, cosmic or eclipse copies"}
-BOUNTY_KIND_TIERS = {"normal": ("normal",), "shiny": ("shiny",), "special": ("prismatic", "cosmic", "eclipse")}
+BOUNTY_PAGES = (("normal",), ("shiny", "special"))  # page 1: the normal bounties, page 2: shiny and prismatic
+BOUNTY_PAGE_NAMES = ("Page 1 · Normal", "Page 2 · Shiny & Prismatic")
+BOUNTY_KIND_TEXT = {"normal": "🟢 Normal copies", "shiny": "💎 Shiny copies", "special": "🌈 Prismatic"}
+BOUNTY_KIND_TIERS = {"normal": ("normal",), "shiny": ("shiny",), "special": ("prismatic",)}
 BOUNTY_REFRESH_DAYS = 5  # a bounty nobody has put a copy into for this long is swapped for a new one (its copies go to the market)
 BOUNTY_FINISH_BONUS = 500  # extra coins for the player who gives the copy that fills a bounty
-MARKET_TIERS = ("normal", "shiny", "prismatic")  # sacrificed copies of these versions are sold again in /bounty market
-MARKET_PRICES = {"normal": 500, "shiny": 2500, "prismatic": 7500}
+MARKET_TIERS = ("normal", "shiny", "prismatic")  # sacrificed copies of these versions go on sale in /bounty market (as Dark Void copies)
+MARKET_PRICE = 5000  # every Dark Void copy costs the same
+MARKET_STOCK = 3  # copies on sale per club, shared by everyone (a sacrifice tops it up to 3, never above)
 BOUNTY_LOCK = asyncio.Lock()  # one bounty change at a time
 
 
@@ -11497,7 +11538,7 @@ def bounty_reward_text(kind: str) -> str:
 
 
 async def ensure_bounties() -> list:
-    """The running bounties, in order (normal, normal, normal, shiny, special). Finished ones are replaced here, and so are
+    """The running bounties, in order (5 normal, then 3 shiny, then 2 prismatic: page 1 and page 2). Finished ones are replaced here, and so are
     bounties that nobody gave a copy to for 5 days."""
     async with BOUNTY_LOCK:
         old = timezone.now() - timedelta(days=BOUNTY_REFRESH_DAYS)
@@ -11505,7 +11546,7 @@ async def ensure_bounties() -> list:
         active = [b async for b in Bounty.objects.select_related("club").filter(active=True, club__enabled=True)]
         clubs = [pk async for pk in Club.objects.filter(enabled=True, is_secret=False, is_legacy=False).values_list("id", flat=True)]  # base clubs only
         out = []
-        stocked = {cid async for cid in BountyStock.objects.values_list("club_id", flat=True).distinct()}  # clubs with copies waiting in the market
+        stocked = {cid async for cid in BountyListing.objects.filter(stock__gt=0).values_list("club_id", flat=True)}  # clubs with copies waiting in the market
         for kind, (count, needed, _coins, _packs) in BOUNTY_PLAN.items():
             mine = [b for b in active if b.kind == kind][:count]
             while len(mine) < count and clubs:
@@ -11517,6 +11558,16 @@ async def ensure_bounties() -> list:
                 active.append(made)
             out.extend(mine)
         return out
+
+
+async def stock_listing(club_id: int):
+    """A club was sacrificed: its Dark Void listing is created with 3 copies, or topped up to 3 (never above). Copies are shared by everyone."""
+    listing = await BountyListing.objects.filter(club_id=club_id).afirst()
+    if listing is None:
+        await BountyListing.objects.acreate(club_id=club_id, stock=MARKET_STOCK, buyers=[])
+    elif listing.stock < MARKET_STOCK:
+        listing.stock = MARKET_STOCK
+        await listing.asave(update_fields=["stock", "updated"])
 
 
 def bounty_copies(row, kind: str) -> dict:
@@ -11575,9 +11626,9 @@ async def sacrifice_copies(user_id: int, bounty_id: int, tier: str, qty: int):
         if finished:
             bounty.active = False
         await bounty.asave(update_fields=["filled", "active", "last_sacrificed"])
-        if tier in MARKET_TIERS:  # every sacrificed copy goes on sale in /bounty market (once the club is off the bounty list)
+        if tier in MARKET_TIERS and taken > 0:  # the club goes on sale in /bounty market as Dark Void copies (once it is off the bounty list)
             try:
-                await BountyStock.objects.abulk_create([BountyStock(club_id=bounty.club_id, tier=tier, seller_id=user_id) for _ in range(taken)])
+                await stock_listing(bounty.club_id)
             except Exception:
                 log.exception("Could not put the sacrificed copies in the bounty market")
     total = coins * taken
@@ -11641,9 +11692,19 @@ async def sacrifice_everything(user_id: int, bounty_id: int, plan: list):
     return problem, total
 
 
-def bounty_embed(bounties: list, selected: int | None, balance: int | None) -> discord.Embed:
+def bounty_page_of(bounty, page: int | None = None) -> int:
+    """Which page (0 or 1) a bounty is on."""
+    for number, kinds in enumerate(BOUNTY_PAGES):
+        if bounty.kind in kinds:
+            return number
+    return 0
+
+
+def bounty_embed(bounties: list, selected: int | None, balance: int | None, page: int = 0) -> discord.Embed:
     lines = []
     for number, b in enumerate(bounties, start=1):
+        if b.kind not in BOUNTY_PAGES[page]:
+            continue
         pointer = "▶ " if b.id == selected else ""
         bar_len = 10
         filled = round(bar_len * b.filled / b.needed) if b.needed else 0
@@ -11652,12 +11713,12 @@ def bounty_embed(bounties: list, selected: int | None, balance: int | None) -> d
             f"{pointer}**{number}. {b.club.name}**  {BOUNTY_KIND_TEXT[b.kind]}\n"
             f"`{bar}` {b.filled}/{b.needed} • {bounty_reward_text(b.kind)}"
         )
-    text = f"-# A bounty nobody gives a copy to for {BOUNTY_REFRESH_DAYS} days is replaced by a new one. Its sacrificed copies go on sale in /bounty market.\n\n"
+    text = f"-# A bounty nobody gives a copy to for {BOUNTY_REFRESH_DAYS} days is replaced by a new one. {BOUNTY_PAGE_NAMES[page]}\n\n"
     text += "\n\n".join(lines) if lines else "No bounties right now."
     if balance is not None and settings.currency_name:
         text += f"\n\n💰 Your balance: **{balance:,}** {settings.currency_name}"
     embed = discord.Embed(title="🎯 Club bounties", description=text, color=GOLD)
-    embed.set_footer(text=f"Everyone fills the same bounties. Whoever fills one gets +{BOUNTY_FINISH_BONUS} {money_name()}. Sacrificed copies go on sale in /bounty market.")
+    embed.set_footer(text=f"Everyone fills the same bounties. Whoever gives the last copy that fills a bounty gets an extra +{BOUNTY_FINISH_BONUS} {money_name()}. Sacrificed copies go on sale as Dark Void ⛓️ in /bounty market.")
     return embed
 
 
@@ -11737,9 +11798,17 @@ class BountyView(discord.ui.View):
         self.selected = bounties[0].id if bounties else None
         self.balance: int | None = None
         self.origin: discord.Interaction | None = None
+        self.page = 0
         self.sync()
 
     def sync(self):
+        chosen = next((b for b in self.bounties if b.id == self.selected), None)
+        if chosen is not None:
+            self.page = bounty_page_of(chosen)
+        self.page_one.disabled = self.page == 0
+        self.page_two.disabled = self.page == 1
+        self.page_one.style = discord.ButtonStyle.primary if self.page == 0 else discord.ButtonStyle.secondary
+        self.page_two.style = discord.ButtonStyle.primary if self.page == 1 else discord.ButtonStyle.secondary
         self.pick.options = [
             discord.SelectOption(
                 label=f"{number}. {b.club.name}"[:100],
@@ -11758,7 +11827,7 @@ class BountyView(discord.ui.View):
             self.balance = int(me.money)
         except Exception:
             log.warning("Could not read the balance for the bounties", exc_info=True)
-        embed = bounty_embed(self.bounties, self.selected, self.balance)
+        embed = bounty_embed(self.bounties, self.selected, self.balance, self.page)
         files = []
         chosen = next((b for b in self.bounties if b.id == self.selected), None)
         if chosen is not None:
@@ -11802,6 +11871,21 @@ class BountyView(discord.ui.View):
     @discord.ui.select(placeholder="Pick a bounty...", options=[discord.SelectOption(label="-", value="0")], row=0)
     async def pick(self, interaction: discord.Interaction, select: discord.ui.Select):
         self.selected = int(select.values[0])
+        self.sync()
+        await interaction.response.edit_message(**await self.payload())
+
+    @discord.ui.button(label=BOUNTY_PAGE_NAMES[0], style=discord.ButtonStyle.primary, row=2)
+    async def page_one(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.go_page(interaction, 0)
+
+    @discord.ui.button(label=BOUNTY_PAGE_NAMES[1], style=discord.ButtonStyle.secondary, row=2)
+    async def page_two(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.go_page(interaction, 1)
+
+    async def go_page(self, interaction: discord.Interaction, page: int):
+        first = next((b for b in self.bounties if b.kind in BOUNTY_PAGES[page]), None)
+        if first is not None:
+            self.selected = first.id  # the first bounty of that page is picked
         self.sync()
         await interaction.response.edit_message(**await self.payload())
 
@@ -11860,7 +11944,7 @@ class BountyView(discord.ui.View):
             text += f"\nThe bounty still needs {room - qty} more after this."
         if row is not None and qty >= row.count:
             text += f"\n⚠️ That's **all** your copies of {bounty.club.name}."
-        text += "\nThe copies are gone for good (they go on sale in /bounty market once the bounty is over)."
+        text += "\nThe copies are gone for good (the club goes on sale as Dark Void ⛓️ in /bounty market once the bounty is over)."
         view_ref = self
 
         async def do_it(button_interaction: discord.Interaction):
@@ -11892,7 +11976,7 @@ async def collectors_with(target: Club, tier: str) -> int:
     if tier in TIER_FIELD:
         rows = rows.filter(**{TIER_FIELD[tier] + "__gt": 0})
     else:
-        rows = rows.filter(count__gt=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count"))
+        rows = rows.filter(count__gt=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count") + F("darkvoid_count"))
     return await rows.acount()
 
 
@@ -11906,18 +11990,19 @@ async def build_club_info(user_id: int, target: Club, last: dict | None = None):
     cosmic = row.cosmic_count if row else 0
     eclipse = row.eclipse_count if row else 0
     supernova = row.supernova_count if row else 0
-    normal = max(0, count - shiny - prismatic - cosmic - eclipse - supernova)
+    darkvoid = row.darkvoid_count if row else 0
+    normal = max(0, count - shiny - prismatic - cosmic - eclipse - supernova - darkvoid)
 
     # A tier is only ticked if you hold a copy of that exact tier right now.
-    copies = {"normal": normal, "shiny": shiny, "prismatic": prismatic, "cosmic": cosmic, "eclipse": eclipse, "supernova": supernova}
+    copies = {"normal": normal, "shiny": shiny, "prismatic": prismatic, "cosmic": cosmic, "darkvoid": darkvoid, "eclipse": eclipse, "supernova": supernova}
     have = {tier: amount > 0 for tier, amount in copies.items()}
-    icons = {"normal": "⚪", "shiny": "💎", "prismatic": "🌈", "cosmic": "🌌", "eclipse": "🌑", "supernova": "🔮"}
+    icons = {"normal": "⚪", "shiny": "💎", "prismatic": "🌈", "cosmic": "🌌", "darkvoid": "⛓️", "eclipse": "🌑", "supernova": "🔮"}
     checklist = " ".join(
         f"{icons[tier]}{'✅' if have[tier] else '❌'}" + (f" (x{copies[tier]})" if copies[tier] >= 2 else "")  # the number of copies, from 2 up
-        for tier in ("normal", "shiny", "prismatic", "cosmic", "eclipse", "supernova")
+        for tier in ("normal", "shiny", "prismatic", "cosmic", "darkvoid", "eclipse", "supernova")
     )
 
-    top = best_tier(shiny, prismatic, cosmic, eclipse, supernova)
+    top = best_tier(shiny, prismatic, cosmic, eclipse, supernova, darkvoid)
     shown = last["tier"] if last else top  # /club last draws the version that was gained
     found = await ClubOwnership.objects.filter(club=target).acount()
     collectors = await ClubOwnership.objects.values("player_id").distinct().acount()
@@ -12004,7 +12089,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                 marks += f"{FEATURED_MARK} "
             if club.id not in album.owned_ids:
                 return f"{marks}{MISSING_MARK} {club.name}"
-            marks += tier_marks(*album.tiers.get(club.id, (0, 0, 0, 0, 0)))
+            marks += tier_marks(*album.tiers.get(club.id, (0, 0, 0, 0, 0, 0)))
             copies = album.counts.get(club.id, 0)
             suffix = f" x{copies}" if copies > 1 else ""
             return f"{marks}{OWNED_MARK} {club.name}{suffix}"
@@ -12018,7 +12103,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             if mode == "duplicates":
                 return album.counts.get(club.id, 0) >= 2
             if mode == "special":
-                return sum(album.tiers.get(club.id, (0, 0, 0, 0, 0))) > 0
+                return sum(album.tiers.get(club.id, (0, 0, 0, 0, 0, 0))) > 0
             return True
 
         text_groups = []
@@ -12242,7 +12327,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                 rows = rows.filter(shiny_count__gte=PRISMATIC_COST + in_auctions)
             else:
                 rows = rows.filter(
-                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count") + RANKUP_COST + in_auctions
+                    count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count") + F("darkvoid_count") + RANKUP_COST + in_auctions
                 )
             owned = await rows.select_related("club").afirst()
         if owned is None:
@@ -12262,7 +12347,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                 "copies and gives you a prismatic 🌈 version."
             )
         else:
-            normal = owned.count - owned.shiny_count - owned.prismatic_count - owned.cosmic_count - owned.eclipse_count - owned.supernova_count
+            normal = owned.count - owned.shiny_count - owned.prismatic_count - owned.cosmic_count - owned.eclipse_count - owned.supernova_count - owned.darkvoid_count
             text = (
                 f"Rank up **{owned.club.name}**? This uses {RANKUP_COST} of your {normal} normal copies "
                 "and gives you a shiny 💎 version."
@@ -12275,7 +12360,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         if player is None:
             return []
         owned = ClubOwnership.objects.filter(player=player, club__enabled=True).filter(
-            Q(count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count") + RANKUP_COST)
+            Q(count__gte=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count") + F("darkvoid_count") + RANKUP_COST)
             | Q(shiny_count__gte=PRISMATIC_COST)
         )
         if current:
@@ -12291,7 +12376,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
                         app_commands.Choice(name=f"All clubs -> {emoji} {target} ({ranks} rank-up{'s' if ranks != 1 else ''}, {len(plan)} clubs)"[:100], value=f"all:{target}")
                     )
         for row in rows:
-            normal = row.count - row.shiny_count - row.prismatic_count - row.cosmic_count - row.eclipse_count - row.supernova_count
+            normal = row.count - row.shiny_count - row.prismatic_count - row.cosmic_count - row.eclipse_count - row.supernova_count - row.darkvoid_count
             if normal >= RANKUP_COST:
                 choices.append(
                     app_commands.Choice(
@@ -12397,7 +12482,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         if row.last_gained_at:
             tier, source, when = (row.last_tier or "normal"), row.last_source, row.last_gained_at
         else:  # found before /club last existed: show the best version you have
-            tier = best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count)
+            tier = best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count, row.darkvoid_count)
             source, when = "", row.obtained_at
         embed, file = await build_club_info(interaction.user.id, row.club, last={"tier": tier, "source": source, "at": int(when.timestamp())})
         if file is not None:
@@ -12702,7 +12787,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             return
 
         found = {
-            row.club_id: (row.club, best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count))
+            row.club_id: (row.club, best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count, row.darkvoid_count))
             async for row in ClubOwnership.objects.filter(
                 player=player, club_id__in=ids, club__enabled=True
             ).select_related("club")
@@ -13931,7 +14016,7 @@ class ClubGame(commands.GroupCog, name=GUESS_GROUP):
             "Each club has its own buttons. A wrong guess only locks you out of that club."
         )
         embed = discord.Embed(title="Twin round! Guess the clubs" if count == 2 else "Triple round! Guess the clubs")
-        order = ["normal", "shiny", "prismatic", "cosmic", "eclipse", "supernova"]
+        order = ["normal", "shiny", "prismatic", "cosmic", "darkvoid", "eclipse", "supernova"]
         top = max(tiers, key=order.index)
         if top != "normal":
             embed.color = TIER_COLOR[top]
@@ -13984,7 +14069,7 @@ def money_name() -> str:
 
 
 def normal_copies(row) -> int:
-    return row.count - row.shiny_count - row.prismatic_count - row.cosmic_count - row.eclipse_count - row.supernova_count
+    return row.count - row.shiny_count - row.prismatic_count - row.cosmic_count - row.eclipse_count - row.supernova_count - row.darkvoid_count
 
 
 def copies_of(row, tier: str) -> int:
@@ -14049,7 +14134,7 @@ async def take_copy(player: Player, club_id: int, tier: str) -> bool:
     rows = ClubOwnership.objects.filter(player=player, club_id=club_id)
     if tier == "normal":
         changed = await rows.filter(
-            count__gt=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count")
+            count__gt=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count") + F("darkvoid_count")
         ).aupdate(count=F("count") - 1)
     else:
         field = TIER_FIELD[tier]
@@ -16299,7 +16384,7 @@ async def trade_choices(user_id: int, tier: str, current: str):
         return []
     rows = ClubOwnership.objects.filter(player=player, club__enabled=True, count__gte=2)  # you need 2 copies in total
     if tier == "normal":
-        rows = rows.filter(count__gt=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count"))
+        rows = rows.filter(count__gt=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count") + F("darkvoid_count"))
     else:
         rows = rows.filter(**{TIER_FIELD[tier] + "__gt": 0})
     if current:
@@ -16363,7 +16448,7 @@ async def trade_offerable(user_id: int, tier: str, search: str = "") -> list:
         return []
     rows = ClubOwnership.objects.filter(player=player, club__enabled=True, count__gte=2)
     if tier == "normal":
-        rows = rows.filter(count__gt=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count"))
+        rows = rows.filter(count__gt=F("shiny_count") + F("prismatic_count") + F("cosmic_count") + F("eclipse_count") + F("supernova_count") + F("darkvoid_count"))
     else:
         rows = rows.filter(**{TIER_FIELD[tier] + "__gt": 0})
     if search:
@@ -16826,7 +16911,7 @@ class TradeEditView(discord.ui.View):
 
 
 class BountyGroup(commands.GroupCog, name="bounty"):
-    """Sacrifice clubs to the bounties, and buy back the sacrificed ones in the market."""
+    """Sacrifice clubs to the bounties, and buy Dark Void copies in the market."""
 
     def __init__(self, bot):
         self.bot = bot
@@ -16847,7 +16932,7 @@ class BountyGroup(commands.GroupCog, name="bounty"):
         payload = await view.payload()
         await interaction.followup.send(embed=payload["embed"], view=view, files=payload["attachments"])
 
-    @app_commands.command(name="market", description="Buy back clubs that players sacrificed (not the ones you gave)")
+    @app_commands.command(name="market", description="Buy Dark Void ⛓️ copies of sacrificed clubs (3 for everyone, 1 per player each)")
     async def market(self, interaction: discord.Interaction):
         if not settings.currency_name:
             await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
