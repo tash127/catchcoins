@@ -175,7 +175,9 @@ PENALTY_PASS_LONG_WIN_GOALS = 6  # Penalty Pass: goals needed to win a long /pen
 PENALTY_WINDOW = timedelta(minutes=20)  # tries in /penalty bot, long and endless refill this long after the first one is used
 PENALTY_WINDOW_KEY = "catchcoins_penalty_window"
 PENALTY_TRIES = {"bot": (2, 3), "long": (1, 2), "endless": (1, 2), "keeper": (1, 2)}  # tries per window: (normal, with the Penalty Pass)
-FREEPLAY_PACK_CHANCE = 1 / 50  # /penalty freeplay: chance per goal of a lucky one-club pack
+FREEPLAY_PACK_CHANCE = 1 / 10  # /penalty freeplay: chance per goal of a lucky one-club pack
+FREEPLAY_COINS_GOAL = 1  # coins per goal in /penalty freeplay
+FREEPLAY_COINS_WIN = 5  # extra coins for winning a /penalty freeplay game
 FREEPLAY_PACK_SIZE = 1  # clubs in that lucky pack
 PENALTY_BOT_COINS = 5  # coins per goal in /penalty bot (win or lose)
 PENALTY_BOT_PACK = 3  # clubs in the pack for winning /penalty bot
@@ -186,7 +188,7 @@ PENALTY_ENDLESS_PACK_STREAK = 10  # goals in a row needed for that pack
 PENALTY_FRIEND_PACK = 5  # clubs in the pack for winning /penalty friend
 PENALTY_PASS_COINS = 5  # Penalty Pass: extra coins for every win in /penalty bot, friend, endless and goalkeeper
 PENALTY_PASS_PANENKA = 1 / 18  # Penalty Pass: Panenka chance per kick (instead of PANENKA_CHANCE)
-FREEPLAY_PACK_CHANCE_PASS = 1 / 30  # Penalty Pass: lucky club chance per goal in /penalty freeplay
+FREEPLAY_PACK_CHANCE_PASS = 1 / 5  # Penalty Pass: lucky club chance per goal in /penalty freeplay
 PENALTY_MIN_BET = 100  # the smallest bet in /penalty friend (each player puts in the same amount)
 PENALTY_BET_MAX = 1_000_000  # the biggest bet a player can type in. The winner takes both stakes.
 QSTATS_KEY = "catchcoins_progress"  # lifetime counters used to unlock frames (bot wins, best streak, ...)
@@ -600,7 +602,7 @@ SHOP_ITEMS = {
             "2 /penalty goalkeeper tries every 20 minutes (instead of 1)",
             f"+{PENALTY_PASS_COINS} coins for every win in /penalty bot, friend, endless and goalkeeper",
             "Panenka chance of 1 in 18 (instead of 1 in 20)",
-            "Lucky club in /penalty freeplay: 1 in 30 per goal (instead of 1 in 50)",
+            "Lucky club in /penalty freeplay: 1 in 5 goals (instead of 1 in 10)",
         ],
     },
     "attack_chest": {
@@ -3743,7 +3745,7 @@ def _build_quest_pool():
     # Old win-a-bot-game quests: no longer handed out, but kept so quests players already have still work.
     _quest("winbot1", "easy", "botwin", "Win a game of /penalty bot", 1, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]), hidden=True)
     _quest("winfriend1", "easy", "friendwin", "Win a game of /penalty friend", 1, _event("penalty", lambda e, q: e["mode"] == "friend" and e["win"]))
-    _quest("freeplay5", "easy", "freeplay", "Play {target} games of /penalty freeplay", 5, _event("penalty", lambda e, q: e["mode"] == "freeplay" and e["completed"]))
+    _quest("freeplay1", "easy", "freeplay", "Play {target} game of /penalty freeplay", 1, _event("penalty", lambda e, q: e["mode"] == "freeplay" and e["completed"]))
     _quest("shiny2", "easy", "shiny", "Catch {target} shiny clubs", 2, _event("catch", shiny))
     _quest("shiny1", "easy", "shiny", "Catch a shiny club", 1, _event("catch", shiny))
     for name in FAMILY_QUEST_GROUPS:
@@ -3775,6 +3777,7 @@ def _build_quest_pool():
 
     # ---- medium
     _quest("catch50", "medium", "catch", "Catch {target} clubs", 50, _event("catch"))
+    _quest("endless3", "easy", "endless", "Score {target} in a row in /penalty endless", 3, _streak)
     _quest("endless5", "medium", "endless", "Score {target} in a row in /penalty endless", 5, _streak)
     _quest("hard10", "medium", "hardmode", "Win {target} rounds of /guess piece", 10, _event("catch", lambda e, q: e.get("mode") == "piece"))
     _quest("gclub25", "medium", "guessclub", "Win {target} rounds of /guess club", 25, _event("catch", lambda e, q: e.get("mode") == "club"))
@@ -3789,6 +3792,8 @@ def _build_quest_pool():
         )
     _quest("legacy5", "medium", "legacy", "Catch {target} legacy clubs", 5, _event("catch", lambda e, q: e["legacy"]))
     _quest("featured5", "medium", "featured", "Catch {target} featured clubs", 5, _event("catch", lambda e, q: e["featured"]))
+    _quest("shiny1m", "medium", "shiny", "Catch a shiny club", 1, _event("catch", shiny), luck=True)
+    _quest("legacy1m", "medium", "legacy", "Catch a legacy club", 1, _event("catch", lambda e, q: e["legacy"]))
     _quest("shiny5", "medium", "shiny", "Catch {target} shiny clubs", 5, _event("catch", shiny), luck=True)
     _quest("rankup_shiny", "medium", "rankup", "Rank up a club to shiny", 1, _event("rankup", lambda e, q: e["tier"] == "shiny"))
     _quest("prismatic1", "medium", "prismatic", "Catch a prismatic club", 1, _event("catch", lambda e, q: e["tier"] == "prismatic"), luck=True)
@@ -3798,9 +3803,8 @@ def _build_quest_pool():
     _quest("puzzle_m5", "medium", "puzzle", "Win {target} puzzles with /club puzzle", 5, _event("puzzle", lambda e, q: e["win"]))
     _quest("frag2", "medium", "fragment", "Find {target} league logo fragments", 2, _event("fragment"), luck=True, needs="fragments")
     _quest("winbot3", "medium", "botwin", "Win {target} games of /penalty bot", 3, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]), hidden=True)
-    _quest("freeplaywin10", "medium", "freeplay", "Win {target} games of /penalty freeplay", 10, _event("penalty", lambda e, q: e["mode"] == "freeplay" and e["win"]))
+    _quest("freeplaywin5", "medium", "freeplay", "Win {target} games of /penalty freeplay", 5, _event("penalty", lambda e, q: e["mode"] == "freeplay" and e["win"]))
     _quest("winfriend3", "medium", "friendwin", "Win {target} games of /penalty friend", 3, _event("penalty", lambda e, q: e["mode"] == "friend" and e["win"]))
-    _quest("endless10", "medium", "endless", "Score {target} in a row in /penalty endless", 10, _streak)
     _quest("daily5", "medium", "daily", "Claim /earncoins daily {target} times", 5, _event("daily"))
     _quest("panenka_m", "medium", "panenka", "Score {target} Panenkas in any penalty mode", 3, _event("penalty", amount=lambda e, q: e["panenkas"]), luck=True)
     # Old Panenka quests: no longer handed out, but kept so quests players already have still work.
@@ -3808,7 +3812,7 @@ def _build_quest_pool():
     _quest("new15", "medium", "new", "Catch {target} clubs you don't own yet", 15, _event("catch", lambda e, q: e["new"]), needs="unowned")
     _quest("speed4", "medium", "speed", "Catch a club in under {seconds} seconds", 1, _fast("medium"), seconds=QUEST_SPEED["medium"])
     _quest("perfect_friend", "medium", "perfect", "Score all 5 kicks in a /penalty friend match", 1, _event("penalty", lambda e, q: e["mode"] == "friend" and e["perfect"]))
-    _quest("shiny_legacy", "medium", "shiny", "Catch a shiny legacy club", 1, _event("catch", lambda e, q: e["tier"] == "shiny" and e["legacy"]), luck=True)
+    _quest("shiny_legacy", "hard", "shiny", "Catch a shiny legacy club", 1, _event("catch", lambda e, q: e["tier"] == "shiny" and e["legacy"]), luck=True)
     _quest("directions", "medium", "directions", "Score left, middle and right in one penalty game", 1, _event("penalty", dirs))
     _quest("dailypack5", "medium", "dailypack", "Claim /clubpack daily {target} times", 5, _event("daily_pack"))
     _quest("gkwin3", "medium", "keeperwin", "Win {target} games of /penalty goalkeeper", 3, _keeper_win)
@@ -3865,8 +3869,8 @@ def _build_quest_pool():
     _quest("frag3", "hard", "fragment", "Find {target} league logo fragments", 3, _event("fragment"), luck=True, needs="fragments")
     _quest("winbot10", "hard", "botwin", "Win {target} games of /penalty bot", 10, _event("penalty", lambda e, q: e["mode"] == "bot" and e["win"]), hidden=True)
     _quest("winfriend5", "hard", "friendwin", "Win {target} games of /penalty friend", 5, _event("penalty", lambda e, q: e["mode"] == "friend" and e["win"]))
-    _quest("endless15", "hard", "endless", "Score {target} in a row in /penalty endless", 15, _streak)
-    _quest("freeplaywin25", "hard", "freeplay", "Win {target} games of /penalty freeplay", 25, _event("penalty", lambda e, q: e["mode"] == "freeplay" and e["win"]))
+    _quest("endless10h", "hard", "endless", "Score {target} in a row in /penalty endless", 10, _streak)
+    _quest("freeplaywin10h", "hard", "freeplay", "Win {target} games of /penalty freeplay", 10, _event("penalty", lambda e, q: e["mode"] == "freeplay" and e["win"]))
     _quest("panenka_h", "hard", "panenka", "Score {target} Panenkas in any penalty mode", 15, _event("penalty", amount=lambda e, q: e["panenkas"]), luck=True)
     _quest("panenka5", "hard", "panenka", "Score {target} Panenkas in any penalty mode", 5, _event("penalty", amount=lambda e, q: e["panenkas"]), luck=True, hidden=True)
     _quest("triple3", "hard", "round", "Catch all 3 clubs in a triple round", 1, _event("round", lambda e, q: e["size"] == 3 and e["caught"] == 3), luck=True)
@@ -3909,7 +3913,7 @@ _build_quest_pool()
 # The quests that can be a daily quest: things you can really do in one day (nothing with a long cooldown or a big target).
 DAILY_POOL = {
     # easy
-    "dclaim", "dclaimpack", "dclaimpick", "dcatch5", "hard3", "twin", "puzzle_e3", "hardpuzzle_e1", "winbot1", "freeplay5", "featured1", "spend250", "goals20",
+    "dclaim", "dclaimpack", "dclaimpick", "dcatch5", "hard3", "twin", "puzzle_e3", "hardpuzzle_e1", "winbot1", "freeplay1", "endless3", "featured1", "spend250", "goals20",
     "playbot5", "gkwin1", "gksaves2", "buyticket1", "new5", "speed5", "perfect_any", "modes3", "winlong1", "palette3", "derby_play1", "odyssey_play1", "roulette_play1", "marathon1",
     # medium
     "bank500", "bank1000", "dcatch15", "derby_win3", "derby_friend1", "roulette_win3", "endless5", "rankup_shiny", "hardpuzzle_m2", "directions", "speed4", "perfect_friend", "buyticket5", "winbot3", "marathon3",
@@ -8253,7 +8257,7 @@ class BotPenaltyView(ShootView):
 
 
 class FreeplayView(BotPenaltyView):
-    """/penalty freeplay: like the bot shootout but no coins, no win rate and no cooldown. Goals can get lucky."""
+    """/penalty freeplay: like the bot shootout but no win rate and no cooldown. Goals pay a little (1 coin each, 5 for a win) and can get lucky."""
 
     def __init__(self, user, passed: bool = False):
         super().__init__(user, passed=passed)
@@ -8262,7 +8266,7 @@ class FreeplayView(BotPenaltyView):
     def make_embed(self) -> discord.Embed:
         embed = super().make_embed()
         embed.title = "Free play penalties"
-        embed.set_footer(text="Just for fun: no coins and no cooldown • every goal has a small chance of a lucky club")
+        embed.set_footer(text=f"No cooldown • {FREEPLAY_COINS_GOAL} coin per goal, {FREEPLAY_COINS_WIN} for a win • every goal has a chance of a lucky club")
         return embed
 
     async def after_kick(self, interaction: discord.Interaction, goal: bool):
@@ -8275,6 +8279,15 @@ class FreeplayView(BotPenaltyView):
         self.stop()
         goals = sum(self.results)
         win = goals >= PENALTY_WIN_GOALS and not timed_out
+        coins = goals * FREEPLAY_COINS_GOAL + (FREEPLAY_COINS_WIN if win else 0) if settings.currency_name else 0
+        if coins:
+            try:
+                async with user_lock(self.user.id):
+                    player, _created = await Player.objects.aget_or_create(discord_id=self.user.id)
+                    await player.add_money(coins)
+            except Exception:
+                log.exception("Could not pay the free play coins")
+                coins = 0
         text = f"{shot_row(self.results)}\nFinal score: **{goals}/{PENALTY_KICKS}**\n"
         if self.last:
             text += f"\n{self.last}\n"
@@ -8284,6 +8297,8 @@ class FreeplayView(BotPenaltyView):
             text += "\n🏆 **You win!** Nice shooting."
         else:
             text += "\nNot enough goals this time. Run it back, it's free!"
+        if coins:
+            text += f"\n💰 **+{coins_text(coins)}**"
         if self.lucky:
             text += "\n🍀 **Lucky!** One of your goals found you a free club." if self.lucky == 1 else (
                 f"\n🍀 **Lucky!** {self.lucky} of your goals found you a free club."
@@ -13591,7 +13606,7 @@ class PenaltyGroup(commands.GroupCog, name="penalty"):
 
     @app_commands.command(name="freeplay")
     async def freeplay(self, interaction: discord.Interaction):
-        """Practise penalties against the bot for fun. No cooldown, no coins, just a lucky chance at a club."""
+        """Practise penalties against the bot. No cooldown, 1 coin per goal and a lucky chance at a club."""
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         view = FreeplayView(interaction.user, passed=has_pass(player.extra_data))
         await interaction.response.send_message(embed=view.make_embed(), view=view)
