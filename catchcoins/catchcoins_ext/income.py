@@ -121,7 +121,8 @@ def rate_for(club, tier: str, st: dict) -> int:
 
 
 def best_owned(row) -> str:
-    return CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count)
+    tier = CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count, row.darkvoid_count)
+    return "cosmic" if tier == "darkvoid" else tier  # a Dark Void club earns the cosmic rate
 
 
 def tier_for(row, choice: str) -> str:
