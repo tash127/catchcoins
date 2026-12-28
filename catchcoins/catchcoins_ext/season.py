@@ -1024,7 +1024,7 @@ async def make_opponent_side(team: dict, s: dict, rng) -> tuple:
     diff = team["diff"]
     percent = max(10, int(s["opponent_hp_percent"]))
     clubs = []
-    for tier in OPP_VERSIONS[diff]:
+    for tier in (team.get("tiers") or OPP_VERSIONS[diff]):  # the Champions League final brings its own squad ("tiers")
         legacy = bool(club.is_legacy) if club is not None else bool(team.get("legacy"))
         hp = opponent_hp(A.base_hp(legacy, tier), percent)
         clubs.append(
@@ -1200,6 +1200,24 @@ def cup_next_line(name: str | None, window: bool = False) -> str | None:
     return "\n".join(lines) or None
 
 
+def recap_info(summary: dict, result: str, opponent: str, clubs_left: tuple, coins: int) -> dict:
+    """What the card after a match shows. The total is the league's own number of matchdays (38, 34, 42 or 46 by league size)."""
+    return {
+        "result": result,
+        "day": summary["day"],
+        "total": summary["total"],
+        "opponent": opponent,
+        "clubs_left": clubs_left,
+        "coins": coins,
+        "before": summary["before"],
+        "after": summary["after"],
+        "row": summary["row"],
+        "form": summary["form"],
+        "energy": summary["energy"],
+        "next": summary["next"],
+    }
+
+
 def render_recap(info: dict, s: dict, season: dict | None) -> bytes:
     """The card after a match: result, points and coins, table position, form, energy and the next opponent."""
     f = _fonts()
@@ -1369,6 +1387,23 @@ def logo_for(family: str, logos: list):
     return None
 
 
+async def give_cosmic_club(user_id: int, family: str | None = None, source: str = "season") -> list:
+    """A random cosmic club (enabled, not secret, not legacy), from `family` when one is given. Returns the lines to show. A failure is logged and skipped."""
+    try:
+        pool = [c async for c in Club.objects.filter(enabled=True, is_secret=False, is_legacy=False).select_related("family")]
+        if family is not None:
+            pool = [c for c in pool if D.family_of(c) == family]
+        if not pool:
+            return []
+        club = random.choice(pool)
+        player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        is_new = await CORE.record_find(player, club, tier="cosmic", source=source)
+        return [f"{CORE.TIER_EMOJI['cosmic']} A cosmic **{club.name}** ({'New' if is_new else 'Duplicate'})"]
+    except Exception:
+        log.exception("Could not give the cosmic club")
+        return []
+
+
 async def pay_season_prizes(user_id: int, final: dict, s: dict, channel=None) -> list:
     """Pay the end of season prizes. Returns the lines to show. A failure is logged and skipped so a finished season is never lost."""
     prizes = final["prizes"]
@@ -1390,6 +1425,8 @@ async def pay_season_prizes(user_id: int, final: dict, s: dict, channel=None) ->
         except Exception:
             log.exception("Could not give a Season prize item")
     lines.extend(await give_fragments(user_id, final["family"], prizes["fragments"], s, channel))
+    if final["position"] == 1:  # the champions also get a random cosmic club from the family they played in
+        lines.extend(await give_cosmic_club(user_id, final["family"], "season"))
     return lines
 
 
@@ -1628,19 +1665,7 @@ class SeasonMatch(D.Match):
         embeds[0].set_image(url="attachment://pitch.png")
         files = [discord.File(io.BytesIO(pitch), filename="pitch.png")]
         if summary is not None:
-            info = {
-                "result": result,
-                "day": summary["day"],
-                "opponent": b.sides[1].name,
-                "clubs_left": (len(b.sides[0].alive_clubs()), len(b.sides[1].alive_clubs())),
-                "coins": coins,
-                "before": summary["before"],
-                "after": summary["after"],
-                "row": summary["row"],
-                "form": summary["form"],
-                "energy": summary["energy"],
-                "next": summary["next"],
-            }
+            info = recap_info(summary, result, b.sides[1].name, (len(b.sides[0].alive_clubs()), len(b.sides[1].alive_clubs())), coins)
             recap = await asyncio.to_thread(render_recap, info, s, None)
             files.append(discord.File(io.BytesIO(recap), filename="recap.png"))
             card = discord.Embed(color={"W": discord.Color.green(), "D": discord.Color.gold(), "L": discord.Color.red()}[result])
@@ -3336,7 +3361,7 @@ class SeasonGroup(commands.GroupCog, name=GROUP):
         )
         embed.add_field(
             name="Bonus prizes (they stack)",
-            value=f"🥉 Top 10: **{s['top10_shiny_packs']}** shiny packs\n🔵 Top 6: **{s['top6_chest_plus']}** Attack Chest Plus\n🟢 Top 3: **{s['top3_prismatic_packs']}** prismatic pack",
+            value=f"🥉 Top 10: **{s['top10_shiny_packs']}** shiny packs\n🔵 Top 6: **{s['top6_chest_plus']}** Attack Chest Plus\n🟢 Top 3: **{s['top3_prismatic_packs']}** prismatic pack\n🏆 1st place: a random **cosmic** club from the family you played",
             inline=False,
         )
         if cur is not None:
