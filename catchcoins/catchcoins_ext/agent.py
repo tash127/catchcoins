@@ -38,7 +38,8 @@ LOCK = asyncio.Lock()  # one buy (or visit change) at a time, so the shared stoc
 
 
 OLD_PRICES = {"shiny": 1000, "prismatic": 2000, "cosmic": 3000, "eclipse": 5000, "supernova": 10000}  # what the settings row was made with at first
-NEW_PRICES = {"shiny": 1000, "prismatic": 2500, "cosmic": 3500, "eclipse": 10000, "supernova": 20000}  # the prices now (a row that still has the old ones is moved up once)
+NEW_PRICES = {"shiny": 1000, "prismatic": 2500, "cosmic": 3500, "eclipse": 10000, "supernova": 25000}  # the prices now (a row that still has the old ones is moved up once)
+PREVIOUS_PRICES = {"shiny": 1000, "prismatic": 2500, "cosmic": 3500, "eclipse": 10000, "supernova": 20000}  # the prices of the last update (a row that still has these is moved to the new supernova price once)
 PRISMATIC_STOCK = 2  # copies of a prismatic card per visit (shiny and the rest come from the admin settings)
 ROLE_KEY = "_role"  # the ping role is kept in the offers list as {"_role": id} (so it needs no database change)
 
@@ -47,7 +48,7 @@ async def load_settings() -> AgentSettings:
     row = await AgentSettings.objects.afirst()
     if row is None:
         row = await AgentSettings.objects.acreate()
-    if all(int(getattr(row, f"price_{t}")) == OLD_PRICES[t] for t in TIERS):  # nobody changed the prices: use the new ones
+    if all(int(getattr(row, f"price_{t}")) == OLD_PRICES[t] for t in TIERS) or all(int(getattr(row, f"price_{t}")) == PREVIOUS_PRICES[t] for t in TIERS):  # nobody changed the prices: use the new ones
         for tier, price in NEW_PRICES.items():
             setattr(row, f"price_{tier}", price)
         await row.asave(update_fields=[f"price_{t}" for t in TIERS])
