@@ -5,6 +5,7 @@
 - You never see the copies you sacrificed yourself. Prices: normal 500, shiny 2,500, prismatic 7,500 coins (CORE.MARKET_PRICES).
 - The picture shows 3 clubs per page on a dark red background (the same for everyone), with the stock and the price. The buttons
   Buy 1 / 2 / 3 ask for a confirmation, Previous / Next change the page.
+- A page with fewer than 3 clubs fills the empty slots with background art (market_art.py: a storm over a castle, a sigil and a hazard sign).
 - A bought club goes through record_find (source "market"), so it gives club pass XP and ticks the bingo card (not the Wildcard).
 """
 
@@ -166,6 +167,17 @@ def backdrop() -> Image.Image:
 
 
 # ------------------------------------------------------------------ the picture
+_EMPTY_ART: dict = {}
+
+
+def empty_art(variant: int) -> Image.Image:
+    """The art of a slot without a club (2 versions, drawn once)."""
+    variant %= 2
+    if variant not in _EMPTY_ART:
+        _EMPTY_ART[variant] = CORE.load_sibling("market_art").empty_slot_art(SW, SH, variant)
+    return _EMPTY_ART[variant]
+
+
 def render_market(items: list, images: dict, page: int, pages: int, total: int) -> bytes:
     """items: [(club, tier, copies on sale, price)] for this page (up to 3). images: {club id: image bytes}."""
     canvas = backdrop()
@@ -218,6 +230,15 @@ def render_market(items: list, images: dict, page: int, pages: int, total: int) 
         dr.rounded_rectangle([sx + SW / 2 - price_width / 2 - 26, sy + 476, sx + SW / 2 + price_width / 2 + 26, sy + 530], radius=18, fill=(86, 14, 22, 245), outline=(214, 60, 64, 255), width=3)
         dr.text((sx + SW / 2, sy + 504), price_text, font=price_font, fill=(255, 214, 130, 255), anchor="mm")
         dr.text((sx + SW / 2, sy + 566), f"{TIER_WORD[tier]} copy · sacrificed", font=note_font, fill=(235, 205, 205, 255), anchor="mm", stroke_width=3 if on_art else 0, stroke_fill=(0, 0, 0, 230))
+    for index in range(len(items), PAGE_SIZE):  # the slots without a club get the empty-slot art
+        sx = PAD + index * (SW + PAD)
+        sy = HEAD + PAD // 2
+        try:
+            art = empty_art(index - len(items))
+            canvas.alpha_composite(art, (sx, sy))
+            dr.rounded_rectangle([sx, sy, sx + SW, sy + SH], radius=26, outline=(150, 40, 46, 255), width=3)
+        except Exception:
+            log.exception("Could not draw the empty bounty market slot")
     dr.text((WIDTH // 2, HEIGHT - 40), "Pick a club below to buy it · clubs you sacrificed yourself are hidden", font=CORE.get_font(26), fill=(255, 200, 180, 255), anchor="mm", stroke_width=2, stroke_fill=(20, 0, 4, 255))
     out = io.BytesIO()
     canvas.convert("RGB").save(out, format="PNG")
