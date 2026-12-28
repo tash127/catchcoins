@@ -28,7 +28,7 @@ TIERS = ("normal", "shiny", "prismatic", "cosmic", "eclipse", "supernova")
 DEFAULTS = {
     "rates": {"normal": 10, "shiny": 50, "prismatic": 100, "cosmic": 150, "eclipse": 300, "supernova": 500},  # coins per hour
     "bonus": 25,  # extra coins per hour for a legacy or secret club (stacks on top)
-    "cap": 10000,  # most coins that can be stored
+    "cap": 25000,  # most coins that can be stored
     "cooldown": 24,  # hours before the equipped club can be changed again
     "enabled": True,
 }
@@ -308,14 +308,14 @@ async def show(interaction: discord.Interaction):
     if not CORE.settings.currency_name:
         await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
         return
-    await interaction.response.defer(ephemeral=True)
+    await interaction.response.defer()  # public: everyone sees it, only the owner can press the buttons
     embed, picture, ready = await build_view(interaction.user.id)
     view = ClaimView(interaction.user.id)
     kw = {"embed": embed, "view": view}
     if picture:
         embed.set_thumbnail(url="attachment://club.png")
         kw["file"] = discord.File(io.BytesIO(picture), filename="club.png")
-    view.message = await interaction.followup.send(wait=True, ephemeral=True, **kw)
+    view.message = await interaction.followup.send(wait=True, **kw)
 
 
 async def claim(interaction: discord.Interaction):
