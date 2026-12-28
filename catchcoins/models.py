@@ -132,6 +132,9 @@ class ClubOwnership(models.Model):
     supernova_count = models.PositiveIntegerField(
         default=0, help_text="How many of this club's copies are the supernova variant."
     )
+    darkvoid_count = models.PositiveIntegerField(
+        default=0, help_text="How many of this club's copies are the Dark Void variant (only from the bounty market)."
+    )
     last_gained_at = models.DateTimeField(null=True, blank=True, help_text="When this player last gained a copy of this club (used by /club last).")
     last_tier = models.CharField(max_length=12, blank=True, default="", help_text="The version of the copy gained last.")
     last_source = models.CharField(max_length=24, blank=True, default="", help_text="How that copy was gained (catch, pack...).")
@@ -1045,7 +1048,7 @@ class Bounty(models.Model):
     KIND_CHOICES = [
         (NORMAL, "Normal (base, legacy or featured copies)"),
         (SHINY, "Shiny copies"),
-        (SPECIAL, "Prismatic, cosmic or eclipse copies"),
+        (SPECIAL, "Prismatic copies"),
     ]
 
     club = models.ForeignKey(Club, related_name="bounties", on_delete=models.CASCADE)
@@ -1065,19 +1068,36 @@ class Bounty(models.Model):
 
 
 class BountyStock(models.Model):
-    """One sacrificed copy waiting in the bounty market (/bounty market). Buying it deletes the row."""
+    """Old bounty market stock (one row per sacrificed copy). Not used any more: migration 0042 turned these rows into BountyListing rows."""
 
     club = models.ForeignKey(Club, related_name="bounty_stock", on_delete=models.CASCADE)
     tier = models.CharField(max_length=12, help_text="normal, shiny or prismatic")
-    seller_id = models.BigIntegerField(db_index=True, help_text="Discord ID of the player who sacrificed it (they can't buy it back).")
+    seller_id = models.BigIntegerField(db_index=True, help_text="Discord ID of the player who sacrificed it.")
     created = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["-created", "id"]
-        verbose_name_plural = "bounty market stock"
+        verbose_name_plural = "old bounty market stock (not used)"
 
     def __str__(self):
         return f"{self.club} ({self.tier}) from {self.seller_id}"
+
+
+class BountyListing(models.Model):
+    """One club for sale in /bounty market as a Dark Void copy. Sacrificing a copy of the club puts it up with 3 copies shared by everyone."""
+
+    club = models.OneToOneField(Club, related_name="bounty_listing", on_delete=models.CASCADE)
+    stock = models.PositiveSmallIntegerField(default=3, help_text="Copies left (shared by everyone). The listing goes when it reaches 0.")
+    buyers = models.JSONField(default=list, blank=True, help_text="Discord IDs of the players who bought from this listing (one copy each). The bot fills this in by itself.")
+    created = models.DateTimeField(auto_now_add=True)
+    updated = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated", "id"]
+        verbose_name_plural = "bounty market listings"
+
+    def __str__(self):
+        return f"{self.club} x{self.stock}"
 
 
 class BingoCard(models.Model):
