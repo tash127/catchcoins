@@ -571,7 +571,7 @@ def hp_for(club, tier: str) -> int:
 
 def owned_tiers(row) -> list:
     """The versions of a club the player holds a copy of, normal first."""
-    others = row.shiny_count + row.prismatic_count + row.cosmic_count + row.eclipse_count + row.supernova_count
+    others = row.shiny_count + row.prismatic_count + row.cosmic_count + row.eclipse_count + row.supernova_count + row.darkvoid_count  # Dark Void copies aren't normal copies (and can't be used in matches for now)
     have = {
         "normal": row.count - others > 0,
         "shiny": row.shiny_count > 0,
