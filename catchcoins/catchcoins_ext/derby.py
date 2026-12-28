@@ -92,8 +92,8 @@ DEFAULT_REWARDS = {  # used when the admin panel has no rows (coins, [(item, amo
 }
 
 COOLDOWN_MODES = ("easy", "medium", "hard", "extreme", "friend", "roulette", "roulette_friend", "odyssey")  # each one has its own cooldown (roulette and odyssey set their own length)
-TIER_ORDER = ("normal", "shiny", "prismatic", "cosmic", "eclipse", "supernova")
-TIER_TEXT = {"normal": "⚪ Normal", "shiny": "💎 Shiny", "prismatic": "🌈 Prismatic", "cosmic": "🌌 Cosmic", "eclipse": "🌑 Eclipse", "supernova": "🔮 Supernova"}
+TIER_ORDER = ("normal", "shiny", "prismatic", "cosmic", "darkvoid", "eclipse", "supernova")
+TIER_TEXT = {"normal": "⚪ Normal", "shiny": "💎 Shiny", "prismatic": "🌈 Prismatic", "cosmic": "🌌 Cosmic", "darkvoid": "⛓️ Dark Void", "eclipse": "🌑 Eclipse", "supernova": "🔮 Supernova"}
 
 MATCHES: dict = {}  # user id -> the Match they are in (one match per player)
 PENDING: set = set()  # users who are setting up a match (difficulty, challenge) so they can't start two
@@ -571,12 +571,13 @@ def hp_for(club, tier: str) -> int:
 
 def owned_tiers(row) -> list:
     """The versions of a club the player holds a copy of, normal first."""
-    others = row.shiny_count + row.prismatic_count + row.cosmic_count + row.eclipse_count + row.supernova_count + row.darkvoid_count  # Dark Void copies aren't normal copies (and can't be used in matches for now)
+    others = row.shiny_count + row.prismatic_count + row.cosmic_count + row.eclipse_count + row.supernova_count + row.darkvoid_count  # Dark Void copies aren't normal copies
     have = {
         "normal": row.count - others > 0,
         "shiny": row.shiny_count > 0,
         "prismatic": row.prismatic_count > 0,
         "cosmic": row.cosmic_count > 0,
+        "darkvoid": row.darkvoid_count > 0,
         "eclipse": row.eclipse_count > 0,
         "supernova": row.supernova_count > 0,
     }
@@ -588,7 +589,7 @@ def pick_tier(derby: dict, club_id: int, row) -> str:
     chosen = derby["versions"].get(str(club_id))
     if chosen and chosen in owned_tiers(row):
         return chosen
-    return CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count)
+    return CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count, row.darkvoid_count)
 
 
 def parse_kind(kind: str) -> tuple:
@@ -956,8 +957,7 @@ def render_pitch(snap: dict, cache: dict) -> bytes:
         picture = rounded(side["coach_img"], 12) if side.get("coach_img") is not None else None
         px = x - size if right else x
         if picture is not None:
-            bg.paste(picture.resize((size, size), Image.LANCZOS), (px, 12), picture.resize((size, size), Image.LANCZOS))
-            CORE.draw_frame(bg, (px, 12, px + size, 12 + size), "gold", radius=12)
+            bg.paste(picture.resize((size, size), Image.LANCZOS), (px, 12), picture.resize((size, size), Image.LANCZOS))  # no frame on the manager
         else:
             d.rounded_rectangle([px, 12, px + size, 12 + size], radius=12, fill=(36, 42, 62), outline=(90, 100, 130), width=2)
             d.text((px + size / 2, 12 + size / 2), "BOT", font=f_sm, fill=(190, 200, 225), anchor="mm")
@@ -984,8 +984,9 @@ def render_pitch(snap: dict, cache: dict) -> bytes:
             glow = glow.filter(ImageFilter.GaussianBlur(18))
             bg.paste(glow, (x0 - 40, y0 - 40), glow)
         bg.paste(tile, (x0, y0), tile)
-        if active and club["hp"] > 0:
-            CORE.draw_frame(bg, (x0, y0, x0 + w, y0 + h), "gold", radius=22)
+        frame = snap["sides"][side_index].get("frame") or "none"
+        if active and club["hp"] > 0 and frame != "none":  # only a human player's active club has a frame: the one they have equipped
+            CORE.draw_frame(bg, (x0, y0, x0 + w, y0 + h), frame, radius=22)
         if club["drain"]:
             draw_droplet(bg, x0 + w - 14, y0 + 26, club["drain"])
         label = "FAINTED" if club["hp"] <= 0 else f"{club['hp']} / {club['max']}"
@@ -997,7 +998,7 @@ def render_pitch(snap: dict, cache: dict) -> bytes:
         bg.paste(pill, (0, 0), pill)
         d.text((cx, ly + lh / 2), label, font=f_hp_big if active else f_hp, fill=colour_text, anchor="mm", stroke_width=2, stroke_fill=(8, 10, 16))
         name = CORE.fit_text(d, club["name"], f_xs, 170 if not active else 240)
-        d.text((cx, y0 - (24 if active else 14)), name, font=f_xs, fill=(235, 245, 235), anchor="mm", **outline)
+        d.text((cx, y0 - (36 if active else 14)), name, font=f_xs, fill=(235, 245, 235), anchor="mm", **outline)
 
     images = snap["images"]
     for index, side in enumerate(snap["sides"]):
@@ -1082,6 +1083,7 @@ class Match:
                     "name": s.name,
                     "boost": (f"Manager: {s.manager_name} ({self.infos[i]['boost']})" if s.manager_name else ""),
                     "coach_img": self.infos[i].get("coach_img"),
+                    "frame": self.infos[i].get("frame", "none"),
                     "hp": s.total_hp,
                     "max": s.total_max,
                     "active": s.active,
@@ -1689,7 +1691,7 @@ async def start_match(interaction: discord.Interaction, match: Match):
 
 
 def tier_label(tier: str) -> str:
-    return {"normal": "", "shiny": " 💎", "prismatic": " 🌈", "cosmic": " 🌌", "eclipse": " 🌑", "supernova": " 🔮"}.get(tier, "")
+    return {"normal": "", "shiny": " 💎", "prismatic": " 🌈", "cosmic": " 🌌", "darkvoid": " ⛓️", "eclipse": " 🌑", "supernova": " 🔮"}.get(tier, "")
 
 
 def squad_lines(derby: dict, owned: dict, coach: Coach) -> list:
@@ -2362,13 +2364,23 @@ async def play_check(user_id: int, minutes: int, name: str = "You", mode: str | 
     return None, derby, owned
 
 
+async def equipped_frame(user_id: int) -> str:
+    """The frame a player has equipped ("none" if nothing or it isn't a known frame)."""
+    try:
+        extra = await Player.objects.filter(discord_id=user_id).values_list("extra_data", flat=True).afirst()
+    except Exception:
+        return "none"
+    frame = (extra or {}).get(CORE.FRAME_KEY, "none") if isinstance(extra, dict) else "none"
+    return frame if frame in CORE.FRAMES else "none"
+
+
 async def side_for(user, derby: dict, owned: dict, coaches: list, index: int):
     """The battle side, its club pictures and the manager info for one human player."""
     coach = equipped_coach(derby, coaches)
     side = build_side(user.display_name, user.id, derby, owned, coach)
     pictures = await club_pictures(owned, derby["squad"])
     images = {(index, cid): data for cid, data in pictures.items()}
-    info = {"boost": coach.boost_text(), "coach_img": await asyncio.to_thread(coach_picture, coach, 124)}
+    info = {"boost": coach.boost_text(), "coach_img": await asyncio.to_thread(coach_picture, coach, 124), "frame": await equipped_frame(user.id)}
     return side, images, info
 
 
@@ -2719,7 +2731,7 @@ async def owned_club_choices(interaction: discord.Interaction, current: str):
     for row, tier, multi in matching[:25]:
         legacy = " (legacy)" if row.club.is_legacy else ""
         if multi:  # one entry for every version you hold, so you choose which one plays
-            best = CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count)
+            best = CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count, row.darkvoid_count)
             label = f"{row.club.name} - {TIER_TEXT[tier]}" + (" (best)" if tier == best else "") + legacy
             out.append(app_commands.Choice(name=label[:100], value=f"{row.club_id}:{tier}"))
         else:
@@ -2762,7 +2774,7 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
                 d["loadouts"].setdefault(str(cid), list(A.DEFAULT_LOADOUT))
                 if tier is not None:  # the best version you hold is "automatic", so a better one later is used on its own
                     row = owned[cid]
-                    if tier == CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count):
+                    if tier == CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, row.supernova_count, row.darkvoid_count):
                         d["versions"].pop(str(cid), None)
                     else:
                         d["versions"][str(cid)] = tier
