@@ -3,7 +3,7 @@
 This file sits next to __init__.py and is loaded by it. It reaches the rest of the Clubs Dex through CORE (the main file).
 - One public message that is edited after every club. Only the player who started it can answer (Answer button, then type the club).
 - Every club has 30 seconds. A wrong answer or running out of time ends the run; you keep every club you got right.
-- The last club is shiny (85%), prismatic (10%) or cosmic (5%). Every club pays like in /guess club (club_reward), so a shiny pays what a shiny pays.
+- The last club is shiny (67%), prismatic (1 in 5), cosmic (1 in 10), eclipse (1 in 50) or supernova (1 in 100). Every club pays like in /guess club (club_reward), so a shiny pays what a shiny pays.
 - The 1 hour wait starts when you start a marathon (it is kept in the player's extra_data, so a restart doesn't reset it).
 - Every correct answer is a catch like in /guess club: it ticks the bingo tiles and the catch quests. The marathon quests count the runs.
 """
@@ -26,8 +26,10 @@ log = logging.getLogger("catchcoins")
 ROUNDS = 10  # clubs in a run (the last one is the shiny)
 SECONDS = 30  # time for each club
 COOLDOWN = timedelta(hours=1)  # counted from when a marathon starts
-PRISMATIC_CHANCE = 0.10  # the last club is prismatic...
-COSMIC_CHANCE = 0.05  # ...or cosmic (never both); otherwise it is shiny
+PRISMATIC_CHANCE = 1 / 5  # the last club is prismatic...
+COSMIC_CHANCE = 1 / 10  # ...or cosmic...
+ECLIPSE_CHANCE = 1 / 50  # ...or eclipse...
+SUPERNOVA_CHANCE = 1 / 100  # ...or supernova (only one of them, a roll like these: otherwise it is shiny)
 COOLDOWN_KEY = "marathon_started"  # inside the player's extra_data
 
 SLOT_WON, SLOT_NOW, SLOT_LATER, SLOT_LOST = "✅", "🟦", "⬜", "❌"
@@ -36,9 +38,17 @@ FINAL_LATER, FINAL_WON = "⭐", "🌟"
 
 def roll_final_tier(rng=random) -> str:
     roll = rng.random()
-    if roll < COSMIC_CHANCE:
+    edge = SUPERNOVA_CHANCE
+    if roll < edge:
+        return "supernova"
+    edge += ECLIPSE_CHANCE
+    if roll < edge:
+        return "eclipse"
+    edge += COSMIC_CHANCE
+    if roll < edge:
         return "cosmic"
-    if roll < COSMIC_CHANCE + PRISMATIC_CHANCE:
+    edge += PRISMATIC_CHANCE
+    if roll < edge:
         return "prismatic"
     return "shiny"
 
