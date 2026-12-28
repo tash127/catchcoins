@@ -29,7 +29,7 @@ FAMILY_BONUS = False  # the x1.5 / x0.5 family damage bonus is switched off for 
 WEAK_MULT = 1.5
 STRONG_MULT = 0.5
 
-BASE_HP = {"normal": 100, "shiny": 125, "prismatic": 150, "cosmic": 175, "eclipse": 300, "supernova": 500}  # by the best version used
+BASE_HP = {"normal": 100, "shiny": 125, "prismatic": 150, "cosmic": 175, "darkvoid": 250, "eclipse": 300, "supernova": 500}  # by the best version used
 LEGACY_BONUS = 25  # a legacy club has this much more HP on top of its version
 SPECIAL_TIERS = ("cosmic", "eclipse", "supernova")  # the tiers Black Hole knocks out outright
 DRAIN_DOT = "🟣"  # shown in text for a club that is being drained
