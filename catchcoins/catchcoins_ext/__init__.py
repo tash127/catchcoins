@@ -449,7 +449,12 @@ KIND_COLORS = {
 INVENTORY_KEY = "catchcoins_inventory"  # packs and tokens bought in /club shop
 DAILY_PACK_KEY = "catchcoins_daily_pack"
 DAILY_PACK_COOLDOWN = timedelta(hours=24)
-DAILY_PACK_SIZE = 3  # clubs in /club pack-daily
+DAILY_PACK_SIZE = 3  # clubs in /clubpack daily
+PACK_GROUP = "clubpack"  # the /clubpack command group (daily and weekly packs)
+WEEKLY_PACK_KEY = "catchcoins_weekly_pack"
+WEEKLY_PACK_COOLDOWN = timedelta(days=7)  # counted from your last claim, like /earncoins weekly
+WEEKLY_PACK_SIZE = 3  # clubs in /clubpack weekly (all shiny)
+WEEKLY_PACK_PRISMATIC = 0.25  # chance that one of them is prismatic instead of shiny
 SHOP_BULK = (1, 5, 10)  # the "Buy x1 / x5 / x10" buttons in /club shop
 DERBY_SHOP_BULK = (1, 2, 3)  # the "Buy x1 / x2 / x3" buttons in /derbyclash shop (the items there cost more)
 PENALTY_PASS_PRICE = 15000  # price of the Penalty Pass in /club shop (bought once, kept for good)
@@ -1159,6 +1164,30 @@ async def grant_pack(player: Player, size: int):
         status = "(New)" if await record_find(player, club, source="pack") else "(Duplicate)"
         lines.append(f"{star}**{club.name}** {status}")
         lines.xp += club_xp(bool(club.is_legacy))
+    return lines, featured, data
+
+
+async def grant_weekly_pack(player: Player, size: int = WEEKLY_PACK_SIZE):
+    """The weekly pack: `size` clubs, all shiny, and with a 1 in 4 chance one of them is prismatic instead.
+    Returns (lines, featured, image bytes) like grant_pack."""
+    rows = [row async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "is_legacy")]
+    if not rows:
+        return [], None, None
+    chosen_ids = pack_sample(rows, size)
+    found = {club.id: club async for club in Club.objects.filter(id__in=chosen_ids)}
+    clubs = [found[club_id] for club_id in chosen_ids]
+    tiers = ["shiny"] * len(clubs)
+    if random.random() < WEEKLY_PACK_PRISMATIC:
+        tiers[random.randrange(len(clubs))] = "prismatic"
+    best = max(range(len(clubs)), key=lambda i: (tiers[i] == "prismatic", bool(clubs[i].is_legacy), -i))
+    featured = clubs[best]
+    data = await asyncio.to_thread(read_image, featured)
+    lines = PackLines()
+    for club, tier in zip(clubs, tiers):
+        star = f"{LEGACY_MARK} " if club.is_legacy else ""
+        status = "(New)" if await record_find(player, club, tier=tier, source="pack") else "(Duplicate)"
+        lines.append(f"{TIER_EMOJI[tier]} {star}**{club.name}** ({TIER_NAME[tier]}) {status}")
+        lines.xp += club_xp(bool(club.is_legacy), tier)
     return lines, featured, data
 
 
@@ -2429,6 +2458,12 @@ def draw_tidebound(canvas, box, radius: int):
 
 def draw_frame(canvas, box, style: str, radius: int = 28):
     """Draw a decorative frame around one showcase slot."""
+    if style not in ("eclipse", "supernova", "blossom"):  # the detailed versions (Eclipse, Supernova and Cherry blossom keep their own drawings)
+        try:
+            if load_sibling("frames_hd").draw(canvas, box, style, radius):
+                return
+        except Exception:
+            log.exception("Could not draw the detailed %s frame, using the simple one", style)
     if style in FRAME_COLORS:
         body, light, dark = FRAME_COLORS[style]
         width = 12
@@ -3691,7 +3726,7 @@ def _build_quest_pool():
     _quest("perfect_any", "easy", "perfect", "Score all 5 kicks in a penalty shootout", 1, _event("penalty", lambda e, q: _duel(e) and e["perfect"]))
     _quest("favnew", "easy", "favourite", "Favourite a new club", 1, _event("favourite_new"))
     _quest("comeback", "easy", "comeback", "Win a penalty shootout after missing your first kick", 1, _event("penalty", lambda e, q: _duel(e) and e["win"] and e["first_missed"]))
-    _quest("dailypack2", "easy", "dailypack", "Claim /club pack-daily {target} times", 2, _event("daily_pack"))
+    _quest("dailypack2", "easy", "dailypack", "Claim /clubpack daily {target} times", 2, _event("daily_pack"))
     _quest("info3", "easy", "info", "Check /club info on {target} different clubs", 3, _distinct("info", "club_id"))
     _quest("modes3", "easy", "modes", "Play {target} different penalty modes in one day", 3, _modes_in_day)
     _quest("spend250", "easy", "spend", "Spend {target} coins in /club shop", 250, _event("shop_spend", amount=lambda e, q: e["amount"]))
@@ -3740,7 +3775,7 @@ def _build_quest_pool():
     _quest("perfect_friend", "medium", "perfect", "Score all 5 kicks in a /penalty friend match", 1, _event("penalty", lambda e, q: e["mode"] == "friend" and e["perfect"]))
     _quest("shiny_legacy", "medium", "shiny", "Catch a shiny legacy club", 1, _event("catch", lambda e, q: e["tier"] == "shiny" and e["legacy"]), luck=True)
     _quest("directions", "medium", "directions", "Score left, middle and right in one penalty game", 1, _event("penalty", dirs))
-    _quest("dailypack5", "medium", "dailypack", "Claim /club pack-daily {target} times", 5, _event("daily_pack"))
+    _quest("dailypack5", "medium", "dailypack", "Claim /clubpack daily {target} times", 5, _event("daily_pack"))
     _quest("gkwin3", "medium", "keeperwin", "Win {target} games of /penalty goalkeeper", 3, _keeper_win)
     _quest("scoutgold1", "medium", "goldscout", "Finish a gold scouting mission with /club scout (Gold)", 1, _event("scout", lambda e, q: e["gold"]))
     _quest("scout3", "medium", "scoutmany", "Finish {target} scouting missions (any mode)", 3, _event("scout"))
@@ -3814,7 +3849,7 @@ def _build_quest_pool():
 
     # ---- quests that are only handed out as daily quests
     _quest("dclaim", "easy", "daily", "Claim your /earncoins daily", 1, _event("daily"), daily_only=True)
-    _quest("dclaimpack", "easy", "dailypack", "Claim your /club pack-daily", 1, _event("daily_pack"), daily_only=True)
+    _quest("dclaimpack", "easy", "dailypack", "Claim your /clubpack daily", 1, _event("daily_pack"), daily_only=True)
     _quest("dcatch5", "easy", "catch", "Catch {target} clubs", 5, _event("catch"), daily_only=True)
     _quest("dcatch15", "medium", "catch", "Catch {target} clubs", 15, _event("catch"), daily_only=True)
     _quest("dclaimpick", "easy", "dailypick", "Claim your /picks daily", 1, _event("pick", lambda e, q: e["pick"] == "daily"), daily_only=True)
@@ -4185,7 +4220,7 @@ TRACKED_FRAMES = (
     "shiny", "legacy", "prismatic", "cosmic", "eclipse", "supernova", "questmaster", "hotstreak", "pitch", "midnight",
     "rosegold", "hattrick", "collector_silver", "collector_gold", "puzzlemaster", "stainedglass", "goldengloves", "cloud", "tidebound", "champion",
 )  # frames that get a "frame unlocked" pop-up
-OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "rankup", "puzzle", "pack_open", "spotlight", "pass_claim", "xp", "auction_won", "find", "market_buy"}  # events after which you may own new clubs
+OWNERSHIP_EVENTS = {"catch", "buy_pack", "daily_pack", "weekly_pack", "rankup", "puzzle", "pack_open", "spotlight", "pass_claim", "xp", "auction_won", "find", "market_buy"}  # events after which you may own new clubs
 POPUP_TIER_COLOR = {"easy": GREEN, "medium": ORANGE, "hard": RED}
 
 
@@ -4382,7 +4417,7 @@ def read_logo_image(logo) -> bytes:
 def fragment_event(ev: dict) -> bool:
     """Does this event get a chance (FRAGMENT_CHANCE) to drop a fragment? Only wins and claims count, never button presses."""
     kind = ev["kind"]
-    if kind in ("catch", "daily", "daily_pack", "claim"):
+    if kind in ("catch", "daily", "daily_pack", "weekly_pack", "claim"):
         return True
     if kind == "puzzle":
         return bool(ev.get("win"))
@@ -6613,6 +6648,9 @@ def rankup_plan_text(plan: list, target: str) -> str:
     )
 
 
+RANKUP_PUBLIC_LIMIT = 3800  # characters of club names in the public result of "rank up all" (an embed holds 4096)
+
+
 class RankupAllView(discord.ui.View):
     """Confirm "rank up all clubs": every club that has enough spare copies is ranked up as many times as it can."""
 
@@ -6666,16 +6704,38 @@ class RankupAllView(discord.ui.View):
             return
         ranks = sum(times for _, times in done)
         cost = PRISMATIC_COST if tier == "prismatic" else RANKUP_COST
-        lines = [f"{club_mark(club)}**{club.name}** x{times}" for club, times in done[:RANKUP_ALL_LINES]]
-        if len(done) > RANKUP_ALL_LINES:
-            lines.append(f"...and {len(done) - RANKUP_ALL_LINES} more")
+        # the result is public: the picture of the first club and the name of every club
+        lines, used = [], 0
+        for index, (club, times) in enumerate(done):
+            line = f"{club_mark(club)}**{club.name}** x{times}"
+            if used + len(line) + 1 > RANKUP_PUBLIC_LIMIT:
+                lines.append(f"...and {len(done) - index} more")
+                break
+            lines.append(line)
+            used += len(line) + 1
         embed = discord.Embed(
-            title=f"Rank up all! {TIER_EMOJI[tier]}",
+            title=f"{interaction.user.display_name} ranked up all! {TIER_EMOJI[tier]}",
             description=f"Made **{ranks}** {tier} club{'s' if ranks != 1 else ''} from **{len(done)}** club{'s' if len(done) != 1 else ''}, "
             f"using {ranks * cost} {'shiny' if tier == 'prismatic' else 'normal'} copies.\n" + "\n".join(lines),
             color=TIER_COLOR[tier],
         )
-        await interaction.edit_original_response(content=None, embed=embed, view=None)
+        file = None
+        try:
+            first = done[0][0]
+            data = await asyncio.to_thread(read_image, first)
+            filename = f"club{os.path.splitext(first.image.name)[1] or '.png'}"
+            embed.set_image(url=f"attachment://{filename}")
+            embed.set_footer(text=f"Pictured: {first.name}")
+            file = discord.File(io.BytesIO(data), filename=filename)
+        except Exception:
+            log.exception("Could not read the first rank up picture")
+            embed.set_image(url=None)
+        try:
+            await interaction.followup.send(embed=embed, **({"file": file} if file is not None else {}))
+            await interaction.edit_original_response(content="✅ Done! The result was posted in the channel.", embed=None, view=None)
+        except discord.HTTPException:
+            log.exception("Could not post the rank up result in the channel")
+            await interaction.edit_original_response(content=None, embed=embed, view=None)
         if tier == "shiny":  # the shinies made by ranking up tick those clubs' shiny bingo tiles
             for club, _times in done:
                 try:
@@ -11325,7 +11385,7 @@ HELP_ADMIN = ("club resetprogress", "adminclub itemgive", "adminclub spawnchanne
 HELP_CATEGORIES = (
     ("📚", "Your collection", ("club gallery", "club collection", "club info", "club last", "clubtrade", "club showcase", "club favourite", "club theme", "club frame", "club title", "club leaderboards", "club inventory", "club help")),
     ("🪙", "Economy", ("club shop", "bank", "auction")),
-    ("🎁", "Rewards", ("earncoins daily", "earncoins weekly", "earncoins club", "earncoins income", "club pack-daily", "picks daily", "picks weekly", "club pass", "quests daily", "quests weekly", "club rankup")),
+    ("🎁", "Rewards", ("earncoins daily", "earncoins weekly", "earncoins club", "earncoins income", "clubpack daily", "clubpack weekly", "picks daily", "picks weekly", "club pass", "quests daily", "quests weekly", "club rankup")),
     ("🔍", "Guessing", tuple(f"{GUESS_GROUP} {mode}" for mode in GUESS_MODES) + ("club puzzle", "club puzzle-hard")),
     ("⚽", "Penalties & Matches", ("penalty", "club quickmatch")),
     ("🎮", "Games", ("redcard", "find", "club lottery", "club scout", "bounty list", "bounty market", "club coindrop", "bingo card", "bingo claim")),
@@ -12405,53 +12465,6 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             if xp:
                 await fire_quest(interaction.user.id, {"kind": "pass_claim", "xp": xp}, interaction)
 
-    @app_commands.command(name="pack-daily")
-    async def pack_daily(self, interaction: discord.Interaction):
-        """Claim your free daily pack of random clubs."""
-        now = timezone.now()
-        async with user_lock(interaction.user.id):
-            player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-            data = dict(player.extra_data or {})
-            previous = data.get(DAILY_PACK_KEY)
-            last = None
-            if previous:
-                try:
-                    last = datetime.fromisoformat(previous)
-                except ValueError:
-                    last = None
-            if last is not None and now - last < DAILY_PACK_COOLDOWN:
-                ready = int((last + DAILY_PACK_COOLDOWN).timestamp())
-                await interaction.response.send_message(
-                    f"You already claimed your daily pack. Come back <t:{ready}:R>.", ephemeral=True
-                )
-                return
-            data[DAILY_PACK_KEY] = now.isoformat()
-            player.extra_data = data
-            await player.asave(update_fields=["extra_data"])
-
-        await interaction.response.defer()
-        try:
-            lines, featured, image = await grant_pack(player, DAILY_PACK_SIZE)
-            if not lines:
-                raise ValueError("There are no clubs yet.")
-        except Exception:
-            log.exception("Daily pack failed")
-            async with user_lock(interaction.user.id):
-                fresh, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-                data = dict(fresh.extra_data or {})
-                if previous:
-                    data[DAILY_PACK_KEY] = previous
-                else:
-                    data.pop(DAILY_PACK_KEY, None)
-                fresh.extra_data = data
-                await fresh.asave(update_fields=["extra_data"])
-            await interaction.followup.send("Something went wrong opening your daily pack, so you can try again.")
-            return
-
-        embed, file = pack_embed("Daily pack opened!", lines, featured, image, "Come back in 24 hours for another one")
-        await interaction.followup.send(embed=embed, file=file)
-        await fire_quest(interaction.user.id, {"kind": "daily_pack", "xp": getattr(lines, "xp", 0)}, interaction)
-
     @app_commands.command(name="puzzle")
     async def puzzle(self, interaction: discord.Interaction):
         """Solve a logo puzzle to win the club. A new one every 15 minutes."""
@@ -13350,6 +13363,108 @@ async def quickmatch_command(interaction: discord.Interaction, friend):
     view = QuickMatchChallenge(user, friend)
     await interaction.response.send_message(text, view=view, allowed_mentions=discord.AllowedMentions(users=[friend]))
     view.message = await interaction.original_response()
+
+
+class ClubPackGroup(commands.GroupCog, name=PACK_GROUP):
+    """The free packs: /clubpack daily and /clubpack weekly."""
+
+    def __init__(self, bot):
+        self.bot = bot
+
+    @app_commands.command(name="daily")
+    async def daily(self, interaction: discord.Interaction):
+        """Claim your free daily pack of random clubs."""
+        now = timezone.now()
+        async with user_lock(interaction.user.id):
+            player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+            data = dict(player.extra_data or {})
+            previous = data.get(DAILY_PACK_KEY)
+            last = None
+            if previous:
+                try:
+                    last = datetime.fromisoformat(previous)
+                except ValueError:
+                    last = None
+            if last is not None and now - last < DAILY_PACK_COOLDOWN:
+                ready = int((last + DAILY_PACK_COOLDOWN).timestamp())
+                await interaction.response.send_message(
+                    f"You already claimed your daily pack. Come back <t:{ready}:R>.", ephemeral=True
+                )
+                return
+            data[DAILY_PACK_KEY] = now.isoformat()
+            player.extra_data = data
+            await player.asave(update_fields=["extra_data"])
+
+        await interaction.response.defer()
+        try:
+            lines, featured, image = await grant_pack(player, DAILY_PACK_SIZE)
+            if not lines:
+                raise ValueError("There are no clubs yet.")
+        except Exception:
+            log.exception("Daily pack failed")
+            async with user_lock(interaction.user.id):
+                fresh, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+                data = dict(fresh.extra_data or {})
+                if previous:
+                    data[DAILY_PACK_KEY] = previous
+                else:
+                    data.pop(DAILY_PACK_KEY, None)
+                fresh.extra_data = data
+                await fresh.asave(update_fields=["extra_data"])
+            await interaction.followup.send("Something went wrong opening your daily pack, so you can try again.")
+            return
+
+        embed, file = pack_embed("Daily pack opened!", lines, featured, image, "Come back in 24 hours for another one")
+        await interaction.followup.send(embed=embed, file=file)
+        await fire_quest(interaction.user.id, {"kind": "daily_pack", "xp": getattr(lines, "xp", 0)}, interaction)
+
+    @app_commands.command(name="weekly")
+    async def weekly(self, interaction: discord.Interaction):
+        """Claim your free weekly pack: 3 shiny clubs, maybe a prismatic one."""
+        now = timezone.now()
+        async with user_lock(interaction.user.id):
+            player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+            data = dict(player.extra_data or {})
+            previous = data.get(WEEKLY_PACK_KEY)
+            last = None
+            if previous:
+                try:
+                    last = datetime.fromisoformat(previous)
+                except ValueError:
+                    last = None
+            if last is not None and now - last < WEEKLY_PACK_COOLDOWN:
+                ready = int((last + WEEKLY_PACK_COOLDOWN).timestamp())
+                await interaction.response.send_message(
+                    f"You already claimed your weekly pack. Come back <t:{ready}:R>.", ephemeral=True
+                )
+                return
+            data[WEEKLY_PACK_KEY] = now.isoformat()
+            player.extra_data = data
+            await player.asave(update_fields=["extra_data"])
+
+        await interaction.response.defer()
+        try:
+            lines, featured, image = await grant_weekly_pack(player)
+            if not lines:
+                raise ValueError("There are no clubs yet.")
+        except Exception:
+            log.exception("Weekly pack failed")
+            async with user_lock(interaction.user.id):
+                fresh, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+                data = dict(fresh.extra_data or {})
+                if previous:
+                    data[WEEKLY_PACK_KEY] = previous
+                else:
+                    data.pop(WEEKLY_PACK_KEY, None)
+                fresh.extra_data = data
+                await fresh.asave(update_fields=["extra_data"])
+            await interaction.followup.send("Something went wrong opening your weekly pack, so you can try again.")
+            return
+
+        embed, file = pack_embed("Weekly pack opened!", lines, featured, image, "Come back in 7 days for another one")
+        await interaction.followup.send(embed=embed, file=file)
+        await fire_quest(interaction.user.id, {"kind": "weekly_pack", "xp": getattr(lines, "xp", 0)}, interaction)
+
 
 
 class PenaltyGroup(commands.GroupCog, name="penalty"):
@@ -16476,8 +16591,8 @@ class TradeWindowView(discord.ui.View):
                 s.note = f"{s.names[me]} took their confirmation back."
                 await interaction.response.edit_message(**await s.payload())
                 return
-            if not s.sides[s.a] or not s.sides[s.b]:
-                await interaction.response.send_message("Both sides need at least 1 club before you can confirm.", ephemeral=True)
+            if not s.sides[s.a] and not s.sides[s.b]:  # one side may be empty (a free gift), but not both
+                await interaction.response.send_message("Add at least 1 club to the trade.", ephemeral=True)
                 return
             if s.count(me) > s.count(s.other(me)):  # you give more clubs than you get: a second, private check
                 view = TradeSureView(s, me, s.rev)
@@ -16947,15 +17062,32 @@ class RedCardGroup(commands.GroupCog, name=REDCARD_GROUP):
             pass
 
 
+FRAME_WARM_TASKS: list = []
+
+
+def warm_frames():
+    """Draw every detailed frame once at the size of the frame pictures (a frame takes a second or two the first time), so the pages open fast."""
+    module = load_sibling("frames_hd")
+    for key in module.FRAMES:
+        try:
+            module.window(key, 340, 340, 28)
+        except Exception:
+            log.exception("Could not warm up the %s frame", key)
+
+
 async def setup(bot):
     post_save.connect(give_coin, sender=BallInstance, dispatch_uid=UID)
+    try:
+        FRAME_WARM_TASKS.append(asyncio.create_task(asyncio.to_thread(warm_frames)))
+    except Exception:
+        log.exception("Could not start the frame warm-up")
     # Each cog is added on its own, so one that fails is logged and skipped instead of taking the
     # other commands down with it.
     try:
         await bot.add_cog(Scudettini(bot))
     except Exception:
         log.exception("Could not add the daily coins commands")
-    for cog in (ClubGroup, ClubGame, PenaltyGroup, ScoutTrips, AuctionGroup, RedCardGroup, QuestsGroup, AdminClubGroup, TradeGroup, BountyGroup):
+    for cog in (ClubGroup, ClubPackGroup, ClubGame, PenaltyGroup, ScoutTrips, AuctionGroup, RedCardGroup, QuestsGroup, AdminClubGroup, TradeGroup, BountyGroup):
         try:
             await bot.add_cog(cog(bot))
         except Exception:
