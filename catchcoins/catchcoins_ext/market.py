@@ -1,8 +1,9 @@
 """
-/bounty market: buy back the clubs that players sacrificed to the bounties.
+/bounty market: buy Dark Void copies of the clubs that players sacrificed to the bounties.
 
-- Every copy sacrificed to a bounty (normal, shiny or prismatic) becomes one unit of stock. It is on sale once that club is off the bounty list.
-- You never see the copies you sacrificed yourself. Prices: normal 500, shiny 2,500, prismatic 7,500 coins (CORE.MARKET_PRICES).
+- A sacrificed club gets a listing of 3 copies shared by everyone (a sacrifice tops it up to 3, never above). It is on sale once that club is off the bounty list.
+- Every copy is a Dark Void ⛓️ copy and costs 5,000 coins (CORE.MARKET_PRICE). You can buy one copy per listing: after you bought it the club is hidden
+  for you until it sold out and is listed again. A sold out listing is deleted. There is no timer.
 - The picture shows 3 clubs per page on a dark red background (the same for everyone), with the stock and the price. The buttons
   Buy 1 / 2 / 3 ask for a confirmation, Previous / Next change the page.
 - A page with fewer than 3 clubs fills the empty slots with background art (market_art.py: a storm over a castle, a sigil and a hazard sign).
@@ -19,7 +20,7 @@ import discord
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from bd_models.models import Player
-from catchcoins.models import Bounty, BountyStock, Club
+from catchcoins.models import Bounty, BountyListing, Club
 
 CORE = globals()["CORE"]  # put in by the main file before this file runs
 log = logging.getLogger("catchcoins")
@@ -29,8 +30,9 @@ VIEW_SECONDS = 300
 SW, SH, PAD, HEAD, FOOT = 392, 600, 28, 150, 84  # slot width/height, gap, header and footer height
 WIDTH = PAGE_SIZE * SW + (PAGE_SIZE + 1) * PAD
 HEIGHT = HEAD + SH + FOOT + PAD
-TIER_WORD = {"normal": "Normal", "shiny": "Shiny", "prismatic": "Prismatic"}
-TIER_MARK = {"normal": "", "shiny": " 💎", "prismatic": " 🌈"}
+TIER_WORD = {"darkvoid": "Dark Void"}
+TIER_MARK = {"darkvoid": " ⛓️"}
+MARKET_LOCK = asyncio.Lock()  # one purchase at a time
 _BACKDROP: Image.Image | None = None
 
 
@@ -229,7 +231,14 @@ def render_market(items: list, images: dict, page: int, pages: int, total: int) 
         price_width = dr.textlength(price_text, font=price_font)
         dr.rounded_rectangle([sx + SW / 2 - price_width / 2 - 26, sy + 476, sx + SW / 2 + price_width / 2 + 26, sy + 530], radius=18, fill=(86, 14, 22, 245), outline=(214, 60, 64, 255), width=3)
         dr.text((sx + SW / 2, sy + 504), price_text, font=price_font, fill=(255, 214, 130, 255), anchor="mm")
-        dr.text((sx + SW / 2, sy + 566), f"{TIER_WORD[tier]} copy · sacrificed", font=note_font, fill=(235, 205, 205, 255), anchor="mm", stroke_width=3 if on_art else 0, stroke_fill=(0, 0, 0, 230))
+        label = TIER_WORD.get(tier, tier.title())
+        icon = CORE.tier_icon(tier, 30) if tier in TIER_WORD else None
+        label_width = dr.textlength(label, font=note_font) + (38 if icon else 0)
+        label_x = sx + SW / 2 - label_width / 2
+        if icon:
+            canvas.paste(icon, (int(label_x), sy + 566 - 15), icon)  # the ⛓️ symbol, drawn (the font has no emoji)
+            label_x += 38
+        dr.text((label_x, sy + 566), label, font=note_font, fill=(235, 205, 205, 255), anchor="lm", stroke_width=3 if on_art else 0, stroke_fill=(0, 0, 0, 230))
     for index in range(len(items), PAGE_SIZE):  # the slots without a club get the empty-slot art
         sx = PAD + index * (SW + PAD)
         sy = HEAD + PAD // 2
@@ -239,7 +248,7 @@ def render_market(items: list, images: dict, page: int, pages: int, total: int) 
             dr.rounded_rectangle([sx, sy, sx + SW, sy + SH], radius=26, outline=(150, 40, 46, 255), width=3)
         except Exception:
             log.exception("Could not draw the empty bounty market slot")
-    dr.text((WIDTH // 2, HEIGHT - 40), "Pick a club below to buy it · clubs you sacrificed yourself are hidden", font=CORE.get_font(26), fill=(255, 200, 180, 255), anchor="mm", stroke_width=2, stroke_fill=(20, 0, 4, 255))
+    dr.text((WIDTH // 2, HEIGHT - 40), "Pick a club below to buy it · 1 copy per club for each player", font=CORE.get_font(26), fill=(255, 200, 180, 255), anchor="mm", stroke_width=2, stroke_fill=(20, 0, 4, 255))
     out = io.BytesIO()
     canvas.convert("RGB").save(out, format="PNG")
     return out.getvalue()
@@ -247,56 +256,55 @@ def render_market(items: list, images: dict, page: int, pages: int, total: int) 
 
 # ------------------------------------------------------------------ what is on sale
 async def market_entries(user_id: int) -> list:
-    """[(club, tier, copies, price)] this player can buy, newest first. A club on a running bounty is not for sale yet, and
-    the copies this player sacrificed themselves never show."""
+    """[(club, "darkvoid", copies, price)] this player can buy, newest first. A club on a running bounty is not for sale yet, and a club
+    this player already bought from its current listing is hidden for them."""
     blocked = {cid async for cid in Bounty.objects.filter(active=True).values_list("club_id", flat=True)}
-    groups: dict = {}
-    query = BountyStock.objects.filter(club__enabled=True, tier__in=tuple(CORE.MARKET_TIERS)).exclude(seller_id=user_id)
+    query = BountyListing.objects.filter(club__enabled=True, stock__gt=0)
     if blocked:
         query = query.exclude(club_id__in=blocked)
-    async for club_id, tier, created in query.values_list("club_id", "tier", "created"):
-        count, newest = groups.get((club_id, tier), (0, created))
-        groups[(club_id, tier)] = (count + 1, max(newest, created))
-    if not groups:
+    rows = [(listing.club_id, listing.stock, listing.updated, listing.buyers or []) async for listing in query]
+    rows = [row for row in rows if user_id not in row[3]]
+    if not rows:
         return []
-    clubs = {club.id: club async for club in Club.objects.filter(id__in={key[0] for key in groups})}
-    ordered = sorted(groups.items(), key=lambda item: (-item[1][1].timestamp(), item[0][0], item[0][1]))
-    return [(clubs[club_id], tier, count, CORE.MARKET_PRICES[tier]) for (club_id, tier), (count, _newest) in ordered if club_id in clubs]
+    clubs = {club.id: club async for club in Club.objects.filter(id__in={row[0] for row in rows})}
+    rows.sort(key=lambda row: (-row[2].timestamp(), row[0]))
+    return [(clubs[club_id], "darkvoid", stock, CORE.MARKET_PRICE) for club_id, stock, _updated, _buyers in rows if club_id in clubs]
 
 
-async def buy_one(user_id: int, club_id: int, tier: str):
-    """Buy one copy. Returns (error text or None, info). You are only charged when you really get the copy."""
-    price = CORE.MARKET_PRICES.get(tier)
-    if price is None:
-        return "That version isn't sold here.", None
-    if await Bounty.objects.filter(active=True, club_id=club_id).aexists():
-        return "That club is on the bounty list again, so its copies left the market.", None
-    club = await Club.objects.filter(pk=club_id, enabled=True).afirst()
-    if club is None:
-        return "That club isn't available.", None
-    if not await CORE.charge_coins(user_id, price):
-        return f"You need **{price:,}** {CORE.money_name()} for that.", None
-    claimed = None
-    for _ in range(5):
-        stock = await BountyStock.objects.filter(club_id=club_id, tier=tier).exclude(seller_id=user_id).order_by("created", "id").afirst()
-        if stock is None:
-            break
-        deleted, _ = await BountyStock.objects.filter(pk=stock.pk).adelete()  # only one buyer can delete a row
-        if deleted:
-            claimed = stock
-            break
-    if claimed is None:
-        await CORE.pay_coins(user_id, price)
-        return "Someone just bought the last one. You were not charged.", None
-    try:
-        player, _ = await Player.objects.aget_or_create(discord_id=user_id)
-        is_new = await CORE.record_find(player, club, tier, source="market")
-    except Exception:
-        log.exception("Could not give a bounty market copy")
-        await BountyStock.objects.acreate(club=club, tier=tier, seller_id=claimed.seller_id)
-        await CORE.pay_coins(user_id, price)
-        return "Something went wrong, so nothing was bought and you were not charged.", None
-    return None, {"club": club, "tier": tier, "price": price, "new": bool(is_new)}
+async def buy_one(user_id: int, club_id: int, tier: str = "darkvoid"):
+    """Buy one Dark Void copy. Returns (error text or None, info). You are only charged when you really get the copy."""
+    price = CORE.MARKET_PRICE
+    async with MARKET_LOCK:
+        if await Bounty.objects.filter(active=True, club_id=club_id).aexists():
+            return "That club is on the bounty list again, so it left the market.", None
+        club = await Club.objects.filter(pk=club_id, enabled=True).afirst()
+        if club is None:
+            return "That club isn't available.", None
+        listing = await BountyListing.objects.filter(club_id=club_id).afirst()
+        if listing is None or listing.stock <= 0:
+            return "Someone just bought the last one. You were not charged.", None
+        if user_id in (listing.buyers or []):
+            return "You already bought a copy of this club from this listing. It comes back when the club sells out and is listed again.", None
+        if not await CORE.charge_coins(user_id, price):
+            return f"You need **{price:,}** {CORE.money_name()} for that.", None
+        listing.stock -= 1
+        listing.buyers = list(listing.buyers or []) + [user_id]
+        try:
+            if listing.stock <= 0:
+                await listing.adelete()  # sold out: the listing disappears (and its buyers list resets for the next time)
+            else:
+                await listing.asave(update_fields=["stock", "buyers", "updated"])
+            player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+            is_new = await CORE.record_find(player, club, "darkvoid", source="market")
+        except Exception:
+            log.exception("Could not give a bounty market copy")
+            try:
+                await BountyListing.objects.aupdate_or_create(club_id=club_id, defaults={"stock": max(1, listing.stock + 1), "buyers": [b for b in listing.buyers if b != user_id]})
+            except Exception:
+                log.exception("Could not give the market copy back")
+            await CORE.pay_coins(user_id, price)
+            return "Something went wrong, so nothing was bought and you were not charged.", None
+    return None, {"club": club, "tier": "darkvoid", "price": price, "new": bool(is_new)}
 
 
 async def market_files(entries: list, page: int, total: int):
@@ -323,7 +331,7 @@ def market_embed(items: list, page: int, pages: int, balance: int | None) -> dis
         text += f"\n\n💰 Your balance: **{balance:,}** {CORE.money_name()}"
     embed = discord.Embed(title="🩸 Bounty market", description=text, color=discord.Color.from_rgb(150, 20, 30))
     embed.set_image(url="attachment://market.png")
-    embed.set_footer(text=f"Page {page + 1}/{pages} · A club goes on sale when it leaves the bounty list")
+    embed.set_footer(text=f"Page {page + 1}/{pages} · Sacrificed clubs go on sale here as Dark Void ⛓️ when they leave the bounty list")
     return embed
 
 
@@ -394,13 +402,13 @@ class MarketView(discord.ui.View):
             await interaction.response.send_message("There's nothing in that slot.", ephemeral=True)
             return
         club, tier, stock, price = self.items[slot]
-        version = "" if tier == "normal" else f" {CORE.TIER_EMOJI[tier]} {CORE.TIER_NAME[tier]}"
+        version = f" {CORE.TIER_EMOJI[tier]} {CORE.TIER_NAME[tier]}"
         try:
             me, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
             balance = int(me.money)
         except Exception:
             balance = None
-        text = f"Buy **{club.name}**{version} for **{price:,}** {CORE.money_name()}?"
+        text = f"Buy a **{club.name}**{version} copy for **{price:,}** {CORE.money_name()}?\nYou can only buy one copy of each listing."
         if balance is not None:
             text += f"\nYou have **{balance:,}** {CORE.money_name()}."
             if balance < price:
@@ -453,8 +461,8 @@ async def run_market(interaction: discord.Interaction):
     entries = await market_entries(interaction.user.id)
     if not entries:
         await interaction.followup.send(
-            "🩸 The market is empty right now. Clubs appear here after players sacrifice them to a bounty and that bounty is over.\n"
-            "Clubs you sacrificed yourself never show up for you."
+            "🩸 The market is empty right now. Clubs appear here as Dark Void ⛓️ copies after players sacrifice them to a bounty and that bounty is over.\n"
+            "Each listing has 3 copies for everyone and you can buy 1 copy of each."
         )
         return
     view = MarketView(interaction.user.id, entries)
