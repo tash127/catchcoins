@@ -869,7 +869,7 @@ def season_owned_tiers(row) -> list:
 
 def season_best_tier(row) -> str:
     """Your best version of a club for Season (Supernova is never used)."""
-    return CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, 0)
+    return CORE.best_tier(row.shiny_count, row.prismatic_count, row.cosmic_count, row.eclipse_count, 0, row.darkvoid_count)
 
 
 def season_tier(season: dict, cid: int, row) -> str:
@@ -2396,7 +2396,7 @@ async def open_matchday(interaction: discord.Interaction, s: dict, uid: int, stu
     mine = await D.club_pictures(owned, squad_ids(season))
     images = {(0, cid): data for cid, data in mine.items()}
     images.update({(1, cid): data for cid, data in pictures.items()})
-    infos = [{"boost": coach.boost_text(), "coach_img": await asyncio.to_thread(D.coach_picture, coach, 124)}, {"boost": "", "coach_img": None}]
+    infos = [{"boost": coach.boost_text(), "coach_img": await asyncio.to_thread(D.coach_picture, coach, 124), "frame": await D.equipped_frame(interaction.user.id)}, {"boost": "", "coach_img": None}]
     battle = A.Battle([side0, side1], rng=rng)
     battle.round_limit = max(2, int(s["turns_each"]) * 2)
     apply_weather(battle, weather, s)
