@@ -2,7 +2,7 @@ from django import forms
 from django.contrib import admin
 from django.utils.safestring import mark_safe
 
-from .models import AgentSettings, Auction, AuctionSettings, BankSettings, Bounty, BountyStock, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, DerbyReward, DerbySettings, LeagueLogo, Manager, RedCardPrize, RedCardSettings, SeasonSettings, ShopItem, SpawnSettings, SpotlightClub, FindSettings
+from .models import AgentSettings, Auction, AuctionSettings, BankSettings, Bounty, BountyListing, BountyStock, Club, ClubCountry, ClubFamily, ClubOwnership, ClubPass, ClubPassTier, DerbyReward, DerbySettings, LeagueLogo, Manager, RedCardPrize, RedCardSettings, SeasonSettings, ShopItem, SpawnSettings, SpotlightClub, FindSettings
 
 
 @admin.register(ClubFamily)
@@ -37,7 +37,7 @@ class ClubAdmin(admin.ModelAdmin):
 
 @admin.register(ClubOwnership)
 class ClubOwnershipAdmin(admin.ModelAdmin):
-    list_display = ("player", "club", "count", "shiny_count", "prismatic_count", "cosmic_count", "eclipse_count", "supernova_count", "obtained_at")
+    list_display = ("player", "club", "count", "shiny_count", "prismatic_count", "cosmic_count", "eclipse_count", "supernova_count", "darkvoid_count", "obtained_at")
     list_select_related = ("player", "club")
     raw_id_fields = ("player",)
     search_fields = ("club__name",)
@@ -299,5 +299,12 @@ class BountyAdmin(admin.ModelAdmin):
 class BountyStockAdmin(admin.ModelAdmin):
     list_display = ("club", "tier", "seller_id", "created")
     list_filter = ("tier",)
+    search_fields = ("club__name",)
+    autocomplete_fields = ("club",)
+
+
+@admin.register(BountyListing)
+class BountyListingAdmin(admin.ModelAdmin):
+    list_display = ("club", "stock", "created", "updated")
     search_fields = ("club__name",)
     autocomplete_fields = ("club",)
