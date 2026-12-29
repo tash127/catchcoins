@@ -1,5 +1,5 @@
 """
-/bounty market: buy Dark Void copies of the clubs that players sacrificed to the bounties.
+/sacrifice market (the Dark Void Market): buy Dark Void copies of the clubs that players sacrificed to the bounties.
 
 - A sacrificed club gets a listing of 3 copies shared by everyone (a sacrifice tops it up to 3, never above). It is on sale once that club is off the bounty list.
 - Every copy is a Dark Void ⛓️ copy and costs 5,000 coins (CORE.MARKET_PRICE). You can buy one copy per listing: after you bought it the club is hidden
@@ -17,7 +17,7 @@ import math
 import random
 
 import discord
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 from bd_models.models import Player
 from catchcoins.models import Bounty, BountyListing, Club
@@ -180,14 +180,36 @@ def empty_art(variant: int) -> Image.Image:
     return _EMPTY_ART[variant]
 
 
+def grey_out_owned(canvas: Image.Image, x: int, y: int, w: int, h: int, radius: int = 26) -> None:
+    """Grey a finished slot out and lay a slanted OWNED band over it (in place)."""
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
+    region = canvas.crop((x, y, x + w, y + h)).convert("RGB")
+    grey = ImageEnhance.Brightness(ImageEnhance.Color(region).enhance(0.08)).enhance(0.5).convert("RGBA")
+    layer = grey.copy()
+    ImageDraw.Draw(layer).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, outline=(110, 110, 118, 255), width=4)
+    band = Image.new("RGBA", (w + 240, 96), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(band)
+    bd.rectangle([0, 0, w + 240, 96], fill=(12, 12, 16, 215))
+    bd.line([(0, 3), (w + 240, 3)], fill=(150, 150, 160, 255), width=3)
+    bd.line([(0, 92), (w + 240, 92)], fill=(150, 150, 160, 255), width=3)
+    bd.text(((w + 240) / 2, 48), "OWNED", font=CORE.get_font(62), fill=(225, 225, 232, 255), anchor="mm", stroke_width=2, stroke_fill=(0, 0, 0, 255))
+    band = band.rotate(14, expand=True, resample=Image.Resampling.BICUBIC)
+    layer.alpha_composite(band, ((w - band.width) // 2, (h - band.height) // 2 - 20))
+    canvas.paste(layer, (x, y), mask)
+
+
 def render_market(items: list, images: dict, page: int, pages: int, total: int) -> bytes:
-    """items: [(club, tier, copies on sale, price)] for this page (up to 3). images: {club id: image bytes}."""
+    """items: [(club, tier, copies on sale, price[, owned])] for this page (up to 3). images: {club id: image bytes}.
+    An owned club (this player already bought it) stays in its slot, greyed out with an OWNED band."""
     canvas = backdrop()
     dr = ImageDraw.Draw(canvas, "RGBA")
     title_font, small_font, name_font, price_font, stock_font, note_font = (CORE.get_font(n) for n in (62, 28, 36, 40, 28, 24))
-    dr.text((PAD, 44), "BOUNTY MARKET", font=title_font, fill=(240, 228, 210, 255), stroke_width=3, stroke_fill=(30, 0, 4, 255))
+    dr.text((PAD, 44), "DARK VOID MARKET", font=title_font, fill=(240, 228, 210, 255), stroke_width=3, stroke_fill=(30, 0, 4, 255))
     dr.text((WIDTH - PAD - 6, 120), (f"Page {page + 1}/{pages} · {total} for sale" if items else "0 for sale"), font=small_font, fill=(255, 190, 170, 255), anchor="rs", stroke_width=2, stroke_fill=(30, 0, 4, 255))
-    for index, (club, tier, stock, price) in enumerate(items):
+    for index, row in enumerate(items):
+        club, tier, stock, price = row[:4]
+        owned = len(row) > 4 and bool(row[4])
         sx = PAD + index * (SW + PAD)
         sy = HEAD + PAD // 2
         special = tier != "normal"
@@ -212,7 +234,7 @@ def render_market(items: list, images: dict, page: int, pages: int, total: int) 
                 logo = CORE.apply_tier(logo, tier)
                 canvas.paste(logo, (sx + (SW - logo.width) // 2, sy + 56 + (330 - logo.height) // 2), logo)
             except Exception:
-                log.exception("Could not draw a bounty market image")
+                log.exception("Could not draw a Dark Void Market image")
         if special:
             CORE.add_sparkles(dr, (sx + 20, sy + 60, sx + SW - 20, sy + 380), 6, 8, 16, CORE.TIER_SPARKS[tier])
         name = CORE.fit_text(dr, club.name, name_font, SW - 30)
@@ -239,6 +261,8 @@ def render_market(items: list, images: dict, page: int, pages: int, total: int) 
             canvas.paste(icon, (int(label_x), sy + 566 - 15), icon)  # the ⛓️ symbol, drawn (the font has no emoji)
             label_x += 38
         dr.text((label_x, sy + 566), label, font=note_font, fill=(235, 205, 205, 255), anchor="lm", stroke_width=3 if on_art else 0, stroke_fill=(0, 0, 0, 230))
+        if owned:
+            grey_out_owned(canvas, sx, sy, SW, SH)
     for index in range(len(items), PAGE_SIZE):  # the slots without a club get the empty-slot art
         sx = PAD + index * (SW + PAD)
         sy = HEAD + PAD // 2
@@ -247,8 +271,9 @@ def render_market(items: list, images: dict, page: int, pages: int, total: int) 
             canvas.alpha_composite(art, (sx, sy))
             dr.rounded_rectangle([sx, sy, sx + SW, sy + SH], radius=26, outline=(150, 40, 46, 255), width=3)
         except Exception:
-            log.exception("Could not draw the empty bounty market slot")
-    hint = "Pick a club below to buy it · 1 copy per club for each player" if items else "Nothing for sale right now · check back after the next bounty ends"
+            log.exception("Could not draw the empty Dark Void Market slot")
+    all_owned = bool(items) and all(len(row) > 4 and row[4] for row in items)
+    hint = ("You own every club on this page · 1 copy per club for each player" if all_owned else "Pick a club below to buy it · 1 copy per club for each player") if items else "Nothing for sale right now · check back after the next bounty ends"
     dr.text((WIDTH // 2, HEIGHT - 40), hint, font=CORE.get_font(26), fill=(255, 200, 180, 255), anchor="mm", stroke_width=2, stroke_fill=(20, 0, 4, 255))
     out = io.BytesIO()
     canvas.convert("RGB").save(out, format="PNG")
@@ -272,12 +297,27 @@ async def market_entries(user_id: int) -> list:
     return [(clubs[club_id], "darkvoid", stock, CORE.MARKET_PRICE) for club_id, stock, _updated, _buyers in rows if club_id in clubs]
 
 
+async def market_listing(user_id: int) -> list:
+    """Like market_entries, but the clubs this player already bought from their current listing stay in as owned:
+    [(club, "darkvoid", copies left, price, owned)]. Owned ones are greyed out in the picture and can't be bought."""
+    blocked = {cid async for cid in Bounty.objects.filter(active=True).values_list("club_id", flat=True)}
+    query = BountyListing.objects.filter(club__enabled=True, stock__gt=0)
+    if blocked:
+        query = query.exclude(club_id__in=blocked)
+    rows = [(listing.club_id, listing.stock, listing.updated, user_id in (listing.buyers or [])) async for listing in query]
+    if not rows:
+        return []
+    clubs = {club.id: club async for club in Club.objects.filter(id__in={row[0] for row in rows})}
+    rows.sort(key=lambda row: (-row[2].timestamp(), row[0]))
+    return [(clubs[club_id], "darkvoid", stock, CORE.MARKET_PRICE, owned) for club_id, stock, _updated, owned in rows if club_id in clubs]
+
+
 async def buy_one(user_id: int, club_id: int, tier: str = "darkvoid"):
     """Buy one Dark Void copy. Returns (error text or None, info). You are only charged when you really get the copy."""
     price = CORE.MARKET_PRICE
     async with MARKET_LOCK:
         if await Bounty.objects.filter(active=True, club_id=club_id).aexists():
-            return "That club is on the bounty list again, so it left the market.", None
+            return "That club is back on the altar, so it left the Dark Void Market.", None
         club = await Club.objects.filter(pk=club_id, enabled=True).afirst()
         if club is None:
             return "That club isn't available.", None
@@ -298,7 +338,7 @@ async def buy_one(user_id: int, club_id: int, tier: str = "darkvoid"):
             player, _ = await Player.objects.aget_or_create(discord_id=user_id)
             is_new = await CORE.record_find(player, club, "darkvoid", source="market")
         except Exception:
-            log.exception("Could not give a bounty market copy")
+            log.exception("Could not give a Dark Void Market copy")
             try:
                 await BountyListing.objects.aupdate_or_create(club_id=club_id, defaults={"stock": max(1, listing.stock + 1), "buyers": [b for b in listing.buyers if b != user_id]})
             except Exception:
@@ -318,24 +358,28 @@ async def market_files(entries: list, page: int, total: int):
         try:
             images[club.id] = await asyncio.to_thread(CORE.read_image, club)
         except Exception:
-            log.warning("Could not read a club image for the bounty market", exc_info=True)
+            log.warning("Could not read a club image for the Dark Void Market", exc_info=True)
     data = await asyncio.to_thread(render_market, items, images, page, pages, total)
     return discord.File(io.BytesIO(data), filename="market.png"), pages, items, page
 
 
 def market_embed(items: list, page: int, pages: int, balance: int | None) -> discord.Embed:
     lines = []
-    for number, (club, tier, stock, price) in enumerate(items, start=1):
-        lines.append(f"**{number}.** **{club.name}**{TIER_MARK[tier]} · {price:,} {CORE.money_name()} · {stock} left")
+    for number, row in enumerate(items, start=1):
+        club, tier, stock, price = row[:4]
+        if len(row) > 4 and row[4]:
+            lines.append(f"**{number}.** **{club.name}**{TIER_MARK[tier]} · ✅ Owned")
+        else:
+            lines.append(f"**{number}.** **{club.name}**{TIER_MARK[tier]} · {price:,} {CORE.money_name()} · {stock} left")
     text = "\n".join(lines)
     if balance is not None:
         text += ("\n\n" if text else "") + f"💰 Your balance: **{balance:,}** {CORE.money_name()}"
-    embed = discord.Embed(title="🩸 Bounty market", description=text or None, color=discord.Color.from_rgb(150, 20, 30))
+    embed = discord.Embed(title="🩸 Dark Void Market", description=text or None, color=discord.Color.from_rgb(150, 20, 30))
     embed.set_image(url="attachment://market.png")
     if items:
-        embed.set_footer(text=f"Page {page + 1}/{pages} · Sacrificed clubs go on sale here as Dark Void ⛓️ when they leave the bounty list")
+        embed.set_footer(text=f"Page {page + 1}/{pages} · Sacrificed clubs go on sale here as Dark Void ⛓️ when they leave the altar")
     else:
-        embed.set_footer(text="The market is empty right now. Clubs appear here as Dark Void ⛓️ copies after players sacrifice them to a bounty and that bounty is over. Each listing has 3 copies for everyone and you can buy 1 copy of each.")
+        embed.set_footer(text="The Dark Void Market is empty right now. Clubs appear here as Dark Void ⛓️ copies after players sacrifice them to a bounty and that bounty is over. Each listing has 3 copies for everyone and you can buy 1 copy of each.")
     return embed
 
 
@@ -351,11 +395,12 @@ class MarketView(discord.ui.View):
         self.pages = 1
         self.balance: int | None = None
         self.origin: discord.Interaction | None = None
+        self.bought: set = set()  # clubs bought in this view: they stay on screen as owned even when that was the last copy
 
     def sync(self):
         shown = len(self.items)
         for number, button in enumerate((self.buy1, self.buy2, self.buy3)):
-            button.disabled = number >= shown
+            button.disabled = number >= shown or bool(len(self.items[number]) > 4 and self.items[number][4])
         self.previous.disabled = self.page <= 0
         self.next.disabled = self.page >= self.pages - 1
         for button in (self.buy1, self.buy2, self.buy3, self.previous, self.next):  # an empty market shows no buttons at all
@@ -370,13 +415,21 @@ class MarketView(discord.ui.View):
             self.balance = int(me.money)
         except Exception:
             log.warning("Could not read the balance for the market", exc_info=True)
-        total = sum(entry[2] for entry in self.entries)
+        total = sum(entry[2] for entry in self.entries if not (len(entry) > 4 and entry[4]))
         file, self.pages, self.items, self.page = await market_files(self.entries, self.page, total)
         self.sync()
         return {"embed": market_embed(self.items, self.page, self.pages, self.balance), "attachments": [file], "view": self}
 
     async def reload(self):
-        self.entries = await market_entries(self.user_id)
+        old = list(self.entries)
+        fresh = await market_listing(self.user_id)
+        shown = {row[0].id for row in fresh}
+        for index, row in enumerate(old):  # a club bought here whose listing sold out is gone from the database: keep it, greyed out, where it was
+            if row[0].id in self.bought and row[0].id not in shown:
+                fresh.insert(min(index, len(fresh)), (row[0], row[1], 0, row[3], True))
+            elif row[0].id in self.bought:
+                fresh = [(r[0], r[1], r[2], r[3], True) if r[0].id == row[0].id else r for r in fresh]
+        self.entries = fresh
 
     async def refresh(self):
         """After a purchase: show what is left."""
@@ -386,11 +439,11 @@ class MarketView(discord.ui.View):
             await self.reload()
             await self.origin.edit_original_response(**await self.payload())
         except Exception:
-            log.warning("Could not refresh the bounty market", exc_info=True)
+            log.warning("Could not refresh the Dark Void Market", exc_info=True)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
-            await interaction.response.send_message("This isn't your market view. Run /bounty market yourself!", ephemeral=True)
+            await interaction.response.send_message("This isn't your market view. Run /sacrifice market yourself!", ephemeral=True)
             return False
         return True
 
@@ -407,7 +460,10 @@ class MarketView(discord.ui.View):
         if slot >= len(self.items):
             await interaction.response.send_message("There's nothing in that slot.", ephemeral=True)
             return
-        club, tier, stock, price = self.items[slot]
+        club, tier, stock, price = self.items[slot][:4]
+        if len(self.items[slot]) > 4 and self.items[slot][4]:
+            await interaction.response.send_message("You already own this one from its current listing. It comes back when the club sells out and is listed again.", ephemeral=True)
+            return
         version = f" {CORE.TIER_EMOJI[tier]} {CORE.TIER_NAME[tier]}"
         try:
             me, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
@@ -430,6 +486,7 @@ class MarketView(discord.ui.View):
                 return
             new = " ✨ **New club!**" if info["new"] else ""
             await button_interaction.edit_original_response(content=f"🩸 You bought **{club.name}**{version} for **{info['price']:,}** {CORE.money_name()}.{new}")
+            view_ref.bought.add(club.id)
             await view_ref.refresh()
             await CORE.fire_quest(interaction.user.id, {"kind": "market_buy", "tier": tier}, button_interaction)
 
@@ -464,7 +521,7 @@ class MarketView(discord.ui.View):
 
 async def run_market(interaction: discord.Interaction):
     await interaction.response.defer()
-    entries = await market_entries(interaction.user.id)
+    entries = await market_listing(interaction.user.id)
     view = MarketView(interaction.user.id, entries)
     view.origin = interaction
     payload = await view.payload()
