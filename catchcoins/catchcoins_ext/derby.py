@@ -965,7 +965,7 @@ def render_pitch(snap: dict, cache: dict) -> bytes:
         anchor = "lm" if not right else "rm"
         name = CORE.fit_text(d, side["name"], f_mid, 330)
         d.text((tx, 30), name, font=f_mid, fill=theme["text"], anchor=anchor)  # no manager line any more: name and total HP, centred on the picture
-        d.text((tx, 58), f"Total HP: {side['hp']} / {side['max']}", font=f_sm, fill=(255, 255, 255), anchor=anchor)
+        d.text((tx, 58), f"HP: {side['hp']} / {side['max']}", font=f_sm, fill=(255, 255, 255), anchor=anchor)
 
     chip(snap["sides"][0], 24, False)
     chip(snap["sides"][1], PW - 24, True)
@@ -1104,9 +1104,9 @@ class Match:
         if b.finished:
             title = "Full time"
         elif b.need_pick:
-            title = f"Round {b.rounds + 1}  ·  {b.sides[b.need_pick[0]].name} picks the next club"
+            title = f"{b.sides[b.need_pick[0]].name} picks the next club"
         else:
-            title = f"Round {b.rounds + 1}  ·  {b.sides[b.turn].name}'s move"
+            title = f"{b.sides[b.turn].name}'s move"
         return {"title": title, "sides": sides, "images": self.images, "skin": self.skin}
 
     # -- the message ------------------------------------------------------------
