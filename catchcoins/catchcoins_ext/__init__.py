@@ -503,7 +503,7 @@ LOTTERY_KEY = "catchcoins_lottery"  # saved per player: {"day": UK date, "plain"
 LOTTERY_PRICE = 100  # coins for one play of the normal lottery (a Lottery Ticket pays for a play too)
 LOTTERY_BOXES = 3  # boxes in the normal lottery: 1 club, the rest empty
 LOTTERY_FREE_DAILY = 1  # free normal plays a day for everyone (paid and ticket plays have no daily limit)
-GOLD_TICKET_PRICE = 350  # price of a Gold Lottery Ticket in /club shop
+GOLD_TICKET_PRICE = 500  # price of a Gold Lottery Ticket in /club shop
 GOLD_BOXES = 5  # boxes in the gold lottery: every box has a club and one of them is always shiny (or better)
 
 QUESTS_KEY = "catchcoins_quests"
@@ -10448,7 +10448,7 @@ class InventoryView(discord.ui.View):
 CLUB_BOARD_PAGES = (
     ("total", "Total clubs", "🏆", "Every copy of every club"),
     ("kinds", "Different clubs", "🗂️", "How many different clubs each player has"),
-    ("normal", "Normal clubs", "⚽", "Copies that aren't shiny, prismatic, cosmic, Dark Void, eclipse or supernova"),
+    ("normal", "Normal clubs", "⚽", "Copies that aren't Shiny, Prismatic, Cosmic, Dark Void, Eclipse or Supernova"),
     ("legacy", "Legacy clubs", "⭐", "Copies of legacy clubs"),
     ("shiny", "Shiny clubs", "💎", "Shiny copies"),
     ("prismatic", "Prismatic clubs", "🌈", "Prismatic copies"),
@@ -10627,6 +10627,15 @@ async def load_club_boards() -> dict[str, list[tuple[int, int]]]:
     return boards
 
 
+BOARD_CAPITAL_WORDS = ("Shiny", "Legacy", "Prismatic", "Cosmic", "Dark", "Eclipse", "Supernova")  # tier names keep their capital in "Most ... clubs"
+
+
+def board_title_text(title: str) -> str:
+    """A page title in the middle of a sentence: lower case, except the club tiers (Shiny, Dark Void, Supernova...)."""
+    first = title.split(" ", 1)[0]
+    return title if first in BOARD_CAPITAL_WORDS else title.lower()
+
+
 def club_board_embed(boards: dict, page: int, user_id: int, pages: int | None = None) -> discord.Embed:
     key, title, emoji, blurb = CLUB_BOARD_PAGES[page]
     entries = boards.get(key, [])
@@ -10637,7 +10646,7 @@ def club_board_embed(boards: dict, page: int, user_id: int, pages: int | None = 
         marker = BOARD_MEDALS[index] if index < 3 else f"**{index + 1}.**"
         you = " ◀ you" if discord_id == user_id else ""
         lines.append(f"{marker} <@{discord_id}> - **{value}**{note}{you}")
-    text = "\n".join(lines) if lines else f"Nobody has any {title.lower()} yet."
+    text = "\n".join(lines) if lines else f"Nobody has any {board_title_text(title)} yet."
     rank = next((index + 1 for index, entry in enumerate(entries) if entry[0] == user_id), None)
     if rank is None:
         text += "\n\n**Your count: 0**"
@@ -10645,7 +10654,7 @@ def club_board_embed(boards: dict, page: int, user_id: int, pages: int | None = 
         own = entries[rank - 1]
         own_note = f" ({own[2]})" if len(own) > 2 and own[2] else ""
         text += f"\n\n**Your count: {own[1]}**{own_note} (rank #{rank})"
-    embed = discord.Embed(title=f"{emoji} Most {title.lower()}", description=text, color=GOLD)
+    embed = discord.Embed(title=f"{emoji} Most {board_title_text(title)}", description=text, color=GOLD)
     embed.set_footer(text=f"{blurb} • Page {page + 1}/{pages or len(CLUB_BOARD_PAGES)}")
     return embed
 
@@ -10714,8 +10723,7 @@ SCOUT_MODE_EMOJI = {"normal": "🔭", "gold": "🥇", "interstellar": "🌌"}
 SCOUT_OTHER_ID = 0  # the "Other clubs" choice: clubs without a league
 SCOUT_ACTIVE_KEY = "catchcoins_scout_active"  # only there while a mission is out or its report hasn't been shown (keeps the check cheap)
 SCOUT_TRIP = timedelta(hours=4)  # how long the free scouts are away
-SCOUT_WIN_COINS = 150
-SCOUT_FAIL_COINS = 50
+SCOUT_FAIL_CLUBS = 1  # a failed normal mission still brings one club from the league (no coins)
 SCOUT_FAMILY_CLUBS = 3  # clubs from the league you chose when it works (every scouted club comes from that league)
 GOLD_SCOUT_TRIP = timedelta(hours=12)
 GOLD_SCOUT_PRICE = 500
@@ -10723,9 +10731,10 @@ GOLD_SCOUT_FAMILY_CLUBS = 5  # one of them is at least shiny
 GOLD_SCOUT_FAIL_CLUBS = 1  # a failed gold mission still brings one club from the league (and no coins)
 INTERSTELLAR_TRIP = timedelta(hours=24)
 INTERSTELLAR_PRICE = 5000
+INTERSTELLAR_REFUND = INTERSTELLAR_PRICE // 2  # a failed interstellar mission gives half the price back (no clubs)
 INTERSTELLAR_SUCCESS_CHANCE = 0.7
 INTERSTELLAR_ECLIPSE_SHARE = 0.25  # a successful mission brings a cosmic club, or an eclipse club this often
-INTERSTELLAR_SUPERNOVA_SHARE = 0.02  # ...or, very rarely, a supernova club (the rest is cosmic)
+INTERSTELLAR_SUPERNOVA_SHARE = 0.10  # ...or, rarely, a supernova club (the rest is cosmic)
 SCOUT_SUCCESS_CHANCE = 0.7  # for normal, gold and interstellar missions (they all use the same chance)
 SCOUT_CHECK_SECONDS = 60  # how often the bot looks for scouts that have come back
 SCOUT_ANNOUNCE_TRIES = 3  # how often it tries to post a report before leaving it for /club scout
@@ -10829,10 +10838,11 @@ def scout_mission_info(mode) -> str:
         eclipse = int(round(INTERSTELLAR_ECLIPSE_SHARE * 100))
         supernova = int(round(INTERSTELLAR_SUPERNOVA_SHARE * 100))
         cosmic = 100 - eclipse - supernova
+        fail = f"❌ **{100 - chance}%**: **{coins_text(INTERSTELLAR_REFUND)}** back (half the price)" if settings.currency_name else f"❌ **{100 - chance}%**: nothing"
         return (
             f"Pick a league and send your scouts to the stars. They're away for **24 hours**, then I'll post the report here and ping you.\n\n"
             f"✅ **{chance}%**: **1 club** from the league you pick, **{cosmic}%** 🌌 cosmic, **{eclipse}%** 🌑 eclipse or **{supernova}%** 🔮 supernova, and nothing else\n"
-            f"❌ **{100 - chance}%**: a 💎 **shiny club** and a **legacy club** from the league\n\n"
+            f"{fail}\n\n"
             f"💸 Cost: **{INTERSTELLAR_PRICE} {settings.currency_name}**".strip() + " • Send again as soon as they're back"
         )
     trip = "12 hours" if gold else "4 hours"
@@ -10846,11 +10856,8 @@ def scout_mission_info(mode) -> str:
         cost = f"{GOLD_SCOUT_PRICE} {settings.currency_name}".strip()
         limit = "Send again as soon as they're back"
     else:
-        win = (
-            f"✅ **{chance}%**: " + (f"**{coins_text(SCOUT_WIN_COINS)}** and " if settings.currency_name else "")
-            + f"**{SCOUT_FAMILY_CLUBS} clubs** from the league you pick"
-        )
-        fail = f"❌ **{100 - chance}%**: " + (f"**{coins_text(SCOUT_FAIL_COINS)}**" if settings.currency_name else "nothing")
+        win = f"✅ **{chance}%**: **{SCOUT_FAMILY_CLUBS} clubs** from the league you pick"
+        fail = f"❌ **{100 - chance}%**: **{SCOUT_FAIL_CLUBS} club** from the league"
         cost = "Free"
         limit = "Send again as soon as they're back"
     return (
@@ -10885,7 +10892,7 @@ def scout_choose(rows: list[tuple[int, bool, float]], count: int) -> list[int]:
 
 
 async def roll_scout(player: Player, mission: dict, mode) -> dict:
-    """Decide how the mission went and give the player the coins and clubs. Returns the result to keep and show."""
+    """Decide how the mission went and give the player the clubs (or the refund of a failed interstellar mission). Returns the result to keep and show."""
     mode = scout_mode(mode)
     gold = mode == "gold"
     success = random.random() < (INTERSTELLAR_SUCCESS_CHANCE if mode == "interstellar" else SCOUT_SUCCESS_CHANCE)
@@ -10898,11 +10905,8 @@ async def roll_scout(player: Player, mission: dict, mode) -> dict:
             roll = random.random()
             tier = "supernova" if roll < INTERSTELLAR_SUPERNOVA_SHARE else "eclipse" if roll < INTERSTELLAR_SUPERNOVA_SHARE + INTERSTELLAR_ECLIPSE_SHARE else "cosmic"
             picks += [(club_id, tier, "league") for club_id in scout_choose(league_rows or any_rows, 1)]
-        else:  # a shiny club and a legacy club, both from the league you picked (any league only if it has no legacy club)
-            pool = league_rows or any_rows
-            picks += [(club_id, "shiny", "league") for club_id in scout_choose([row for row in pool if not row[1]] or pool, 1)]
-            legacy_rows = [row for row in league_rows if row[1]] or [row for row in any_rows if row[1]]
-            picks += [(random.choice(legacy_rows)[0], "normal", "league")] if legacy_rows else []
+        else:  # no club: half the price comes back
+            coins = INTERSTELLAR_REFUND
     elif gold:
         if success:
             ids = scout_choose(league_rows or any_rows, GOLD_SCOUT_FAMILY_CLUBS)
@@ -10915,10 +10919,9 @@ async def roll_scout(player: Player, mission: dict, mode) -> dict:
         else:
             picks += [(club_id, scout_tier(), "league") for club_id in scout_choose(league_rows or any_rows, GOLD_SCOUT_FAIL_CLUBS)]
     elif success:
-        coins = SCOUT_WIN_COINS
         picks += [(club_id, scout_tier(), "league") for club_id in scout_choose(league_rows or any_rows, SCOUT_FAMILY_CLUBS)]
     else:
-        coins = SCOUT_FAIL_COINS
+        picks += [(club_id, scout_tier(), "league") for club_id in scout_choose(league_rows or any_rows, SCOUT_FAIL_CLUBS)]
     if not settings.currency_name:
         coins = 0
     found = {club.id: club async for club in Club.objects.filter(id__in={pick[0] for pick in picks})}
@@ -11029,13 +11032,13 @@ def build_scout_report(items, title: str, subtitle: str) -> bytes:
     tile, gap, pad, head = 220, 18, 26, 92
     total = len(items) * tile + (len(items) - 1) * gap
     width = max(total + 2 * pad, 560)
-    height = head + tile + 74 + pad
+    height = head + tile + 48 + pad
     canvas = Image.new("RGB", (width, height), (19, 21, 30))
     draw = ImageDraw.Draw(canvas, "RGBA")
     draw.text((pad, 18), title, font=get_font(34), fill=(255, 255, 255, 255))
     draw.text((pad, 60), subtitle, font=get_font(22), fill=(176, 184, 204, 255))
     x = (width - total) // 2
-    name_font, small_font = get_font(22), get_font(18)
+    name_font = get_font(22)
     for data, kind, tier, name, source in items:
         card = make_tile(data, (tile, tile), kind, tier, radius=22)
         canvas.paste(card, (x, head), card)
@@ -11044,8 +11047,6 @@ def build_scout_report(items, title: str, subtitle: str) -> bytes:
             canvas.paste(icon, (x + tile - 34, head + 8), icon)
         label = fit_text(draw, name, name_font, tile)
         draw.text((x + (tile - draw.textlength(label, font=name_font)) / 2, head + tile + 10), label, font=name_font, fill=(255, 255, 255, 255))
-        note = "From the league" if source == "league" else "Random find"
-        draw.text((x + (tile - draw.textlength(note, font=small_font)) / 2, head + tile + 40), note, font=small_font, fill=(150, 158, 180, 255))
         x += tile + gap
     out = io.BytesIO()
     canvas.save(out, format="PNG")
@@ -11067,26 +11068,24 @@ async def scout_report(user_id: int, mission: dict, public: bool):
         lines.append(f"Your scouts are back from **{league}**!")
     if not success:
         lines.append(
-            "They got lost in space, but brought a shiny club and a legacy club back for the trip."
+            "They got lost in space, but half of the price was sent back."
             if stars
-            else "They struggled to find anyone worth signing."
-            if gold
-            else "They couldn't find anyone worth signing, but brought something back for the trip."
+            else "They struggled to find anyone worth signing, but brought one club back."
         )
     lines.append("")
     if result["coins"]:
-        lines.append(f"💰 **+{coins_text(result['coins'])}**")
+        lines.append(f"💰 **+{coins_text(result['coins'])}** back")
     for club in result["clubs"]:
         mark = TIER_EMOJI.get(club["tier"], "")
         star = f"{LEGACY_MARK} " if club["legacy"] else ""
         lines.append(f"{(mark + ' ') if mark else ''}{star}**{club['name']}** ({'New' if club['new'] else 'Duplicate'})")
-    if gold and not result["clubs"]:
+    if not result["clubs"] and not result["coins"]:
         lines.append("Nothing came back this time.")
     if stars:
         title = "🌌 Interstellar scouting mission complete!" if success else "🌌 The interstellar scouts got lost"
     else:
         title = ("🥇 Gold scouting mission complete!" if gold else "🔭 Scouting mission complete!") if success else (
-            "🥇 The gold scouts struggled" if gold else "🔭 The scouts came back empty-handed"
+            "🥇 The gold scouts struggled" if gold else "🔭 The scouts struggled"
         )
     embed = discord.Embed(title=title, description="\n".join(lines), color=GREEN if success else ORANGE)
     embed.set_footer(text=f"Next mission: /{CLUB_GROUP} scout")
@@ -11103,7 +11102,7 @@ async def scout_report(user_id: int, mission: dict, public: bool):
                 items.append((data, club_kind(club, entry["tier"]), entry["tier"], entry["name"], entry["source"]))
             if items:
                 image = await asyncio.to_thread(
-                    build_scout_report, items, "INTERSTELLAR SCOUT REPORT" if stars else "GOLD SCOUT REPORT" if gold else "SCOUT REPORT", f"{league}  •  {len(items)} club{'s' if len(items) != 1 else ''} found"
+                    build_scout_report, items, "INTERSTELLAR SCOUT REPORT" if stars else "GOLD SCOUT REPORT" if gold else "SCOUT REPORT", f"{league}  -  {len(items)} club{'s' if len(items) != 1 else ''} found"
                 )
                 embed.set_image(url="attachment://scout.png")
                 file = discord.File(io.BytesIO(image), filename="scout.png")
@@ -11346,12 +11345,18 @@ class ScoutView(discord.ui.View):
         embed = discord.Embed(
             title=f"{SCOUT_MODE_EMOJI[self.mode]} {SCOUT_MODE_NAMES[self.mode]} scouts sent!",
             description=(
-                f"Your scouts are on their way to **{mission['name']}**.\n"
-                f"They're back <t:{ends}:R>. I'll post the report in this channel and ping you."
+                f"<@{self.user_id}>'s scouts are on their way to **{mission['name']}**.\n"
+                f"They're back <t:{ends}:R>. I'll post the report in this channel and ping them."
             ),
             color=GOLD if self.gold else discord.Color.purple() if self.mode == "interstellar" else GREEN,
         )
-        await interaction.edit_original_response(embed=embed, view=None)
+        try:  # the picker is private, so the "sent" message goes out for everyone to see and the picker just closes
+            await interaction.followup.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+        except Exception:
+            log.exception("Could not post the scouts-sent message")
+            await interaction.edit_original_response(embed=embed, view=None)
+            return
+        await interaction.edit_original_response(content="Your scouts are away! 🚀", embed=None, view=None)
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger, row=3)
     async def cancel_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -11441,7 +11446,7 @@ HELP_CATEGORIES = (
     ("🎁", "Rewards", ("earncoins daily", "earncoins weekly", "earncoins club", "earncoins income", "clubpack daily", "clubpack weekly", "picks daily", "picks weekly", "club pass", "quests daily", "quests weekly", "club rankup")),
     ("🔍", "Guessing", tuple(f"{GUESS_GROUP} {mode}" for mode in GUESS_MODES) + ("club puzzle", "club puzzle-hard")),
     ("⚽", "Penalties & Matches", ("penalty", "club quickmatch")),
-    ("🎮", "Games", ("redcard", "find", "club lottery", "club scout", "bounty list", "bounty market", "club coindrop", "bingo card", "bingo claim")),
+    ("🎮", "Games", ("redcard", "find", "club lottery", "club scout", "bounty list", "bounty market", "club coindrop", "bingo card")),
     ("⚔️", "Derby Clash", ("derbyclash",)),
     ("🏟️", "Season", ("season setup", "season league", "season start", "season matchday", "season table", "season fixtures", "season brackets", "season cup", "season opponent", "season team", "season prizes", "season history", "season abandon", "champions matchday", "champions groups", "champions bracket", "champions tie", "champions abandon")),
 )
@@ -11707,6 +11712,120 @@ async def sacrifice_everything(user_id: int, bounty_id: int, plan: list):
     return problem, total
 
 
+async def sacrifice_plan_all(user_id: int, bounties: list) -> list:
+    """What "Sacrifice all" would do across every running bounty (both pages): one entry per bounty that gets copies, with the versions
+    and copies, the coins and packs, and whether it fills the bounty. The least valuable version goes first and copies in running
+    auctions are left alone."""
+    player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+    listed = await listed_copies(player)
+    rows = {row.club_id: row async for row in ClubOwnership.objects.filter(player=player, club_id__in=[b.club_id for b in bounties])}
+    used: dict = {}
+    taken_from_club: dict = {}
+    entries = []
+    for number, bounty in enumerate(bounties, start=1):
+        row = rows.get(bounty.club_id)
+        room = bounty.needed - bounty.filled
+        plan = []
+        for tier in BOUNTY_KIND_TIERS[bounty.kind]:
+            key = (bounty.club_id, tier)
+            free = max(0, (copies_of(row, tier) if row else 0) - listed.get(key, 0) - used.get(key, 0))
+            take = min(free, room)
+            if take > 0:
+                plan.append((tier, take))
+                used[key] = used.get(key, 0) + take
+                room -= take
+            if room <= 0:
+                break
+        if not plan:
+            continue
+        qty = sum(n for _, n in plan)
+        taken_from_club[bounty.club_id] = taken_from_club.get(bounty.club_id, 0) + qty
+        _count, _needed, coins, packs = BOUNTY_PLAN[bounty.kind]
+        fills = qty >= bounty.needed - bounty.filled
+        entries.append(
+            {
+                "number": number,
+                "bounty": bounty,
+                "plan": plan,
+                "qty": qty,
+                "coins": coins * qty + (BOUNTY_FINISH_BONUS if fills else 0),
+                "packs": packs * qty,
+                "fills": fills,
+                "row": row,
+            }
+        )
+    for entry in entries:  # does it use up every copy of the club (all versions)?
+        row = entry["row"]
+        entry["everything"] = row is not None and taken_from_club.get(entry["bounty"].club_id, 0) >= row.count
+    return entries
+
+
+def bounty_plan_parts(plan: list) -> str:
+    return ", ".join(f"{n}x {'Normal' if t == 'normal' else TIER_EMOJI[t] + ' ' + TIER_NAME[t]}" for t, n in plan)
+
+
+def bounty_all_preview(entries: list) -> str:
+    """The private preview of Sacrifice all: every club and how many copies of each version would go, then the totals."""
+    coins = sum(e["coins"] for e in entries)
+    packs = sum(e["packs"] for e in entries)
+    qty = sum(e["qty"] for e in entries)
+    fills = [e for e in entries if e["fills"]]
+    head = "🩸 **Sacrifice all?** This gives every copy that counts for your bounties:\n"
+    foot = f"\n**Total: {qty} cop{'y' if qty == 1 else 'ies'}** from **{len(entries)} club{'s' if len(entries) != 1 else ''}** → **{coins:,}** {money_name()}"
+    if packs:
+        foot += f" and **{packs}** 🌈 prismatic pack{'s' if packs != 1 else ''}"
+    if fills:
+        foot += f"\n✅ Fills **{len(fills)}** {'bounty' if len(fills) == 1 else 'bounties'}, so the total includes **+{BOUNTY_FINISH_BONUS * len(fills):,}** {money_name()} in bonuses."
+    everything = [e["bounty"].club.name for e in entries if e["everything"]]
+    if everything:
+        foot += "\n⚠️ This uses up **all** your copies of: " + ", ".join(everything)
+    foot += "\nThe copies are gone for good (the clubs go on sale as Dark Void ⛓️ in /bounty market once their bounty is over)."
+    lines = []
+    for e in entries:
+        line = f"**{e['number']}. {e['bounty'].club.name}**: {bounty_plan_parts(e['plan'])} → **{e['coins']:,}**"
+        if e["packs"]:
+            line += f" + {e['packs']} 🌈"
+        if e["fills"]:
+            line += " ✅ fills it"
+        lines.append(line)
+    text = head + "\n".join(lines) + "\n" + foot
+    while len(text) > 1950 and len(lines) > 1:  # (never likely: at most 10 bounties) keep it under Discord's limit
+        lines.pop()
+        text = head + "\n".join(lines) + "\n...and more\n" + foot
+    return text
+
+
+async def sacrifice_all_bounties(user_id: int, entries: list):
+    """Do a Sacrifice all plan. Returns ([info of every bounty that got copies], [problems])."""
+    results, problems = [], []
+    for entry in entries:
+        error, info = await sacrifice_everything(user_id, entry["bounty"].id, entry["plan"])
+        if info is not None:
+            results.append(info)
+        if error:
+            problems.append(f"**{entry['bounty'].club.name}**: {error}")
+    return results, problems
+
+
+def bounty_all_done_text(results: list, problems: list) -> str:
+    """The private summary after Sacrifice all."""
+    qty = sum(i["qty"] for i in results)
+    coins = sum(i["coins"] for i in results)
+    packs = sum(i["packs"] for i in results)
+    text = f"🩸 You sacrificed **{qty} cop{'y' if qty == 1 else 'ies'}** from **{len(results)} club{'s' if len(results) != 1 else ''}** and got **{coins:,}** {money_name()}"
+    if packs:
+        text += f" and **{packs}** 🌈 prismatic pack{'s' if packs != 1 else ''} (open them in /{CLUB_GROUP} inventory)"
+    text += "."
+    lines = [f"• **{i['qty']}x {i['club'].name}** → {i['coins']:,}" + (" ✅ filled" if i["finished"] else "") for i in results]
+    text += "\n" + "\n".join(lines)
+    filled = [i["club"].name for i in results if i["finished"]]
+    if filled:
+        text += f"\n✅ Filled **{len(filled)}** {'bounty' if len(filled) == 1 else 'bounties'}: {', '.join(filled)}. The +{BOUNTY_FINISH_BONUS} bonuses are in the total."
+    if problems:
+        text += "\n⚠️ Not everything went through:\n" + "\n".join(problems)
+    return text[:1990]
+
+
 def bounty_page_of(bounty, page: int | None = None) -> int:
     """Which page (0 or 1) a bounty is on."""
     for number, kinds in enumerate(BOUNTY_PAGES):
@@ -11776,7 +11895,7 @@ class BountyAmountModal(discord.ui.Modal, title="Sacrifice copies"):
             await self.view_ref.refresh()
             await fire_quest(interaction.user.id, {"kind": "bounty_sacrifice", "qty": info["qty"], "finished": bool(info["finished"])}, button_interaction)
 
-        await interaction.response.send_message(text, view=AuctionConfirmView(interaction.user.id, do_it, "Sacrifice"), ephemeral=True)
+        await interaction.response.send_message(text, view=AuctionConfirmView(interaction.user.id, do_it, "Sacrifice", "🩸"), ephemeral=True)
 
 
 class BountyTierPick(discord.ui.View):
@@ -11904,7 +12023,7 @@ class BountyView(discord.ui.View):
         self.sync()
         await interaction.response.edit_message(**await self.payload())
 
-    @discord.ui.button(label="Sacrifice copies", emoji="🎯", style=discord.ButtonStyle.success, row=1)
+    @discord.ui.button(label="Sacrifice copies", emoji="🩸", style=discord.ButtonStyle.success, row=1)
     async def sacrifice(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.bounties = await ensure_bounties()
         bounty = next((b for b in self.bounties if b.id == self.selected), None)
@@ -11929,52 +12048,37 @@ class BountyView(discord.ui.View):
             f"Which version of **{bounty.club.name}** do you want to give?", view=BountyTierPick(self.user_id, self, bounty, owned), ephemeral=True
         )
 
-    @discord.ui.button(label="Sacrifice all", emoji="💥", style=discord.ButtonStyle.danger, row=1)
+    @discord.ui.button(label="Sacrifice all", emoji="🩸", style=discord.ButtonStyle.danger, row=1)
     async def sacrifice_all(self, interaction: discord.Interaction, button: discord.ui.Button):
-        """Give every copy (all versions this bounty takes) of the selected club, as far as the bounty still needs them."""
+        """Give every copy that counts for ANY of the running bounties (both pages). A private preview comes first; nothing happens until Confirm."""
         self.bounties = await ensure_bounties()
-        bounty = next((b for b in self.bounties if b.id == self.selected), None)
-        if bounty is None:
-            self.selected = self.bounties[0].id if self.bounties else None
-            self.sync()
-            await interaction.response.edit_message(**await self.payload())
-            await interaction.followup.send("That bounty is finished. A new one took its place.", ephemeral=True)
+        entries = await sacrifice_plan_all(self.user_id, self.bounties)
+        if not entries:
+            await interaction.response.send_message("You don't have any copies that count for the bounties right now.", ephemeral=True)
             return
-        plan, row = await sacrifice_plan(self.user_id, bounty)
-        if not plan:
-            what = BOUNTY_KIND_TEXT[bounty.kind][2:].lower()
-            await interaction.response.send_message(f"You don't have any {what} of **{bounty.club.name}** to give.", ephemeral=True)
-            return
-        count, _needed, coins, packs = BOUNTY_PLAN[bounty.kind]
-        qty = sum(n for _, n in plan)
-        room = bounty.needed - bounty.filled
-        fills = qty >= room
-        reward_coins = coins * qty + (BOUNTY_FINISH_BONUS if fills else 0)
-        reward = f"**{reward_coins:,}** {money_name()}" + (f" and **{packs * qty}** 🌈 prismatic pack{'s' if packs * qty != 1 else ''}" if packs else "")
-        parts = "\n".join(f"• **{n}x** {'Normal' if t == 'normal' else TIER_EMOJI[t] + ' ' + TIER_NAME[t]}" for t, n in plan)
-        text = f"Sacrifice **every copy** of **{bounty.club.name}** that this bounty takes?\n{parts}\nYou'll get {reward}."
-        if fills:
-            text += f"\n✅ That fills the bounty, so it includes the **+{BOUNTY_FINISH_BONUS}** {money_name()} bonus for the last copy."
-        else:
-            text += f"\nThe bounty still needs {room - qty} more after this."
-        if row is not None and qty >= row.count:
-            text += f"\n⚠️ That's **all** your copies of {bounty.club.name}."
-        text += "\nThe copies are gone for good (the club goes on sale as Dark Void ⛓️ in /bounty market once the bounty is over)."
         view_ref = self
 
         async def do_it(button_interaction: discord.Interaction):
-            error, info = await sacrifice_everything(interaction.user.id, bounty.id, plan)
-            if info is None:
-                await button_interaction.edit_original_response(content=error or "Nothing was taken.")
+            fresh = await ensure_bounties()  # the board may have changed while the preview was open
+            fresh_entries = await sacrifice_plan_all(interaction.user.id, fresh)
+            wanted = {e["bounty"].id for e in entries}
+            todo = [e for e in fresh_entries if e["bounty"].id in wanted]
+            if not todo:
+                await button_interaction.edit_original_response(content="Nothing was taken: those bounties changed or you no longer have the copies.")
                 return
-            done = bounty_done_text(info)
-            if error:
-                done += f"\n⚠️ It stopped early: {error}"
-            await button_interaction.edit_original_response(content=done)
+            results, problems = await sacrifice_all_bounties(interaction.user.id, todo)
+            if not results:
+                await button_interaction.edit_original_response(content="Nothing was taken.\n" + "\n".join(problems))
+                return
+            await button_interaction.edit_original_response(content=bounty_all_done_text(results, problems))
             await view_ref.refresh()
-            await fire_quest(interaction.user.id, {"kind": "bounty_sacrifice", "qty": info["qty"], "finished": bool(info["finished"])}, button_interaction)
+            await fire_quest(
+                interaction.user.id,
+                {"kind": "bounty_sacrifice", "qty": sum(i["qty"] for i in results), "finished": any(i["finished"] for i in results)},
+                button_interaction,
+            )
 
-        await interaction.response.send_message(text, view=AuctionConfirmView(interaction.user.id, do_it, "Sacrifice all"), ephemeral=True)
+        await interaction.response.send_message(bounty_all_preview(entries), view=AuctionConfirmView(interaction.user.id, do_it, "Sacrifice all", "🩸"), ephemeral=True)
 
 
 LAST_SOURCE_TEXT = {
@@ -15058,11 +15162,13 @@ class AuctionMarketView(PagedView):
 class AuctionConfirmView(discord.ui.View):
     """A Yes / No for something you can't take back. `action` is an async function that gets the button's interaction."""
 
-    def __init__(self, user_id: int, action, yes_label: str = "Confirm"):
+    def __init__(self, user_id: int, action, yes_label: str = "Confirm", yes_emoji: str | None = None):
         super().__init__(timeout=60)
         self.user_id = user_id
         self.action = action
         self.confirm_button.label = yes_label
+        if yes_emoji:
+            self.confirm_button.emoji = yes_emoji
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
