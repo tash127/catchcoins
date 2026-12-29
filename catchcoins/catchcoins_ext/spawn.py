@@ -50,10 +50,11 @@ class SpawnQuizView(CORE.QuizView):
         await self.close(self.embed)
 
 
-async def build_spawn(club, tier):
-    """(embed, picture bytes, the quiz view) for one natural spawn."""
+async def build_spawn(club, tier, blood_moon: bool = False):
+    """(embed, picture bytes, the quiz view) for one natural spawn. `blood_moon`: a plain-version altar club during the Blood Moon, drawn on a red background."""
     data = await asyncio.to_thread(CORE.read_image, club)
-    image = await asyncio.to_thread(CORE.build_spawn_image, data, CORE.club_kind(club, tier), tier, 0)
+    kind = "bloodmoon" if blood_moon and tier == "normal" else CORE.club_kind(club, tier)
+    image = await asyncio.to_thread(CORE.build_spawn_image, data, kind, tier, 0)
     reward_amount = CORE.club_reward(club, tier)
     settings = CORE.settings
     reward = f" The first correct answer wins {reward_amount} {settings.currency_name}." if settings.currency_name else ""
@@ -164,12 +165,14 @@ class SpawnCog(commands.Cog):
         await row.asave(update_fields=["next_due"])
         if not talked or channel is None:
             return
-        picks = await CORE.pick_clubs(1, secret=True)
+        moon = bool(row.blood_moon)
+        picks = await CORE.pick_clubs(1, secret=True, blood_moon=moon)
         if not picks:
             return
         club, tier = picks[0]
         try:
-            embed, image, view = await build_spawn(club, tier)
+            red = moon and tier == "normal" and club.id in await CORE.altar_club_ids()
+            embed, image, view = await build_spawn(club, tier, red)
             message = await channel.send(embed=embed, file=discord.File(io.BytesIO(image), filename="club.png"), view=view)
         except (discord.HTTPException, OSError):
             log.exception("Could not post a club spawn")
