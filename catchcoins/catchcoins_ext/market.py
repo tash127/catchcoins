@@ -186,7 +186,7 @@ def render_market(items: list, images: dict, page: int, pages: int, total: int) 
     dr = ImageDraw.Draw(canvas, "RGBA")
     title_font, small_font, name_font, price_font, stock_font, note_font = (CORE.get_font(n) for n in (62, 28, 36, 40, 28, 24))
     dr.text((PAD, 44), "BOUNTY MARKET", font=title_font, fill=(240, 228, 210, 255), stroke_width=3, stroke_fill=(30, 0, 4, 255))
-    dr.text((WIDTH - PAD - 6, 120), f"Page {page + 1}/{pages} · {total} for sale", font=small_font, fill=(255, 190, 170, 255), anchor="rs", stroke_width=2, stroke_fill=(30, 0, 4, 255))
+    dr.text((WIDTH - PAD - 6, 120), (f"Page {page + 1}/{pages} · {total} for sale" if items else "0 for sale"), font=small_font, fill=(255, 190, 170, 255), anchor="rs", stroke_width=2, stroke_fill=(30, 0, 4, 255))
     for index, (club, tier, stock, price) in enumerate(items):
         sx = PAD + index * (SW + PAD)
         sy = HEAD + PAD // 2
@@ -248,7 +248,8 @@ def render_market(items: list, images: dict, page: int, pages: int, total: int) 
             dr.rounded_rectangle([sx, sy, sx + SW, sy + SH], radius=26, outline=(150, 40, 46, 255), width=3)
         except Exception:
             log.exception("Could not draw the empty bounty market slot")
-    dr.text((WIDTH // 2, HEIGHT - 40), "Pick a club below to buy it · 1 copy per club for each player", font=CORE.get_font(26), fill=(255, 200, 180, 255), anchor="mm", stroke_width=2, stroke_fill=(20, 0, 4, 255))
+    hint = "Pick a club below to buy it · 1 copy per club for each player" if items else "Nothing for sale right now · check back after the next bounty ends"
+    dr.text((WIDTH // 2, HEIGHT - 40), hint, font=CORE.get_font(26), fill=(255, 200, 180, 255), anchor="mm", stroke_width=2, stroke_fill=(20, 0, 4, 255))
     out = io.BytesIO()
     canvas.convert("RGB").save(out, format="PNG")
     return out.getvalue()
@@ -328,10 +329,13 @@ def market_embed(items: list, page: int, pages: int, balance: int | None) -> dis
         lines.append(f"**{number}.** **{club.name}**{TIER_MARK[tier]} · {price:,} {CORE.money_name()} · {stock} left")
     text = "\n".join(lines)
     if balance is not None:
-        text += f"\n\n💰 Your balance: **{balance:,}** {CORE.money_name()}"
-    embed = discord.Embed(title="🩸 Bounty market", description=text, color=discord.Color.from_rgb(150, 20, 30))
+        text += ("\n\n" if text else "") + f"💰 Your balance: **{balance:,}** {CORE.money_name()}"
+    embed = discord.Embed(title="🩸 Bounty market", description=text or None, color=discord.Color.from_rgb(150, 20, 30))
     embed.set_image(url="attachment://market.png")
-    embed.set_footer(text=f"Page {page + 1}/{pages} · Sacrificed clubs go on sale here as Dark Void ⛓️ when they leave the bounty list")
+    if items:
+        embed.set_footer(text=f"Page {page + 1}/{pages} · Sacrificed clubs go on sale here as Dark Void ⛓️ when they leave the bounty list")
+    else:
+        embed.set_footer(text="The market is empty right now. Clubs appear here as Dark Void ⛓️ copies after players sacrifice them to a bounty and that bounty is over. Each listing has 3 copies for everyone and you can buy 1 copy of each.")
     return embed
 
 
@@ -354,6 +358,11 @@ class MarketView(discord.ui.View):
             button.disabled = number >= shown
         self.previous.disabled = self.page <= 0
         self.next.disabled = self.page >= self.pages - 1
+        for button in (self.buy1, self.buy2, self.buy3, self.previous, self.next):  # an empty market shows no buttons at all
+            if shown == 0 and button in self.children:
+                self.remove_item(button)
+            elif shown > 0 and button not in self.children:
+                self.add_item(button)
 
     async def payload(self) -> dict:
         try:
@@ -375,9 +384,6 @@ class MarketView(discord.ui.View):
             return
         try:
             await self.reload()
-            if not self.entries:
-                await self.origin.edit_original_response(content="The market is empty now.", embed=None, attachments=[], view=None)
-                return
             await self.origin.edit_original_response(**await self.payload())
         except Exception:
             log.warning("Could not refresh the bounty market", exc_info=True)
@@ -459,12 +465,6 @@ class MarketView(discord.ui.View):
 async def run_market(interaction: discord.Interaction):
     await interaction.response.defer()
     entries = await market_entries(interaction.user.id)
-    if not entries:
-        await interaction.followup.send(
-            "🩸 The market is empty right now. Clubs appear here as Dark Void ⛓️ copies after players sacrifice them to a bounty and that bounty is over.\n"
-            "Each listing has 3 copies for everyone and you can buy 1 copy of each."
-        )
-        return
     view = MarketView(interaction.user.id, entries)
     view.origin = interaction
     payload = await view.payload()
