@@ -445,7 +445,9 @@ KIND_COLORS = {
     "secret": ((34, 10, 62), (132, 56, 206)),
     "legacy": ((72, 54, 14), (168, 126, 36)),
     "featured": ((64, 16, 8), (226, 88, 18)),
+    "bloodmoon": ((46, 4, 10), (178, 22, 36)),  # a natural spawn of a Sacrifice Altar club during the Blood Moon
 }
+BLOOD_MOON_WEIGHT = 3  # Blood Moon: the clubs on the altar spawn this many times more often
 
 # Shop, daily pack and weekly quests
 INVENTORY_KEY = "catchcoins_inventory"  # packs and tokens bought in /club shop
@@ -3590,14 +3592,22 @@ def pack_sample(rows, k: int) -> list:
     return legacy_sample([(row[0], row[1], 1.0) for row in rows], k, LEGACY_PACK_CHANCE)
 
 
-async def pick_clubs(count: int, secret: bool = False):
-    """Pick clubs like a spawn does. Secret clubs (only from natural spawns and the guess games) are included only when `secret` is on."""
+async def altar_club_ids() -> set:
+    """The ids of the clubs on the Sacrifice Altar right now (the running bounties)."""
+    return {club_id async for club_id in Bounty.objects.filter(active=True).values_list("club_id", flat=True)}
+
+
+async def pick_clubs(count: int, secret: bool = False, blood_moon: bool = False):
+    """Pick clubs like a spawn does. Secret clubs (only from natural spawns and the guess games) are included only when `secret` is on.
+    `blood_moon`: the clubs on the Sacrifice Altar have BLOOD_MOON_WEIGHT times the weight."""
+    altar = await altar_club_ids() if blood_moon else set()
+    boost = lambda club_id: BLOOD_MOON_WEIGHT if club_id in altar else 1  # noqa: E731
     query = Club.objects.filter(enabled=True)
     if not secret:
         query = query.filter(is_secret=False)
     everything = [row async for row in query.values_list("id", "is_legacy", "featured", "is_secret")]
     rows = [row for row in everything if not row[3]]
-    secrets = [(row[0], FEATURED_WEIGHT if row[2] else 1.0) for row in everything if row[3]]
+    secrets = [(row[0], (FEATURED_WEIGHT if row[2] else 1.0) * boost(row[0])) for row in everything if row[3]]
     if not rows and not secrets:
         return []
     # each pick is a secret club with a 1-in-SECRET_CHANCE roll (like legacy clubs); no secret clubs means a normal pick
@@ -3606,7 +3616,7 @@ async def pick_clubs(count: int, secret: bool = False):
         if secrets and (not rows or random.random() < SECRET_CHANCE):
             index = random.choices(range(len(secrets)), weights=[w for _, w in secrets], k=1)[0]
             secret_ids.append(secrets.pop(index)[0])
-    chosen_ids = legacy_sample([(row[0], row[1], FEATURED_WEIGHT if row[2] else 1.0) for row in rows], count - len(secret_ids), LEGACY_SPAWN_CHANCE) if rows else []
+    chosen_ids = legacy_sample([(row[0], row[1], (FEATURED_WEIGHT if row[2] else 1.0) * boost(row[0])) for row in rows], count - len(secret_ids), LEGACY_SPAWN_CHANCE) if rows else []
     chosen_ids = chosen_ids + secret_ids
     random.shuffle(chosen_ids)
     found = {club.id: club async for club in Club.objects.filter(id__in=chosen_ids).select_related("family")}
@@ -3902,7 +3912,7 @@ def _build_quest_pool():
     _quest("bingoline3", "hard", "bingoline", "Finish {target} rows or columns on your bingo card", 3, _event("bingo", amount=lambda e, q: e["lines"]), needs="bingo")
     _quest("pickshiny1", "hard", "pickshiny", "Get a shiny club from /picks", 1, _event("pick", lambda e, q: e["tier"] in ("shiny", "prismatic")))
     _quest("bountysac1", "medium", "bountysac", "Sacrifice {target} club in a bounty", 1, _event("bounty_sacrifice"))
-    _quest("marketbuy1", "hard", "marketbuy", "Buy {target} club from the bounty market", 1, _event("market_buy"))
+    _quest("marketbuy1", "hard", "marketbuy", "Buy {target} club from the Dark Void Market", 1, _event("market_buy"))
     _quest("marathon1", "easy", "marathon", "Do /guess marathon {target} time", 1, _event("marathon"), needs="marathon")
     _quest("marathon3", "medium", "marathon", "Do /guess marathon {target} times", 3, _event("marathon"), needs="marathon")
     _quest("marathon_perfect3", "hard", "marathon", "Get all 10 clubs right in /guess marathon {target} times", 3, _event("marathon", lambda e, q: e["perfect"]), needs="marathon")
@@ -11437,7 +11447,7 @@ async def load_scout_rows() -> list[tuple[int, int, int, int]]:
 # /club help: every command of the package, sorted into categories
 # ---------------------------------------------------------------------------
 
-HELP_GROUPS = ("earncoins", GUESS_GROUP, CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "season", "bank", "find", "clubtrade", "bingo", "picks", "bounty", "transferagent", "champions", "adminclub")  # command groups that belong to the package
+HELP_GROUPS = ("earncoins", GUESS_GROUP, CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "season", "bank", "find", "clubtrade", "bingo", "picks", "sacrifice", "transferagent", "champions", "adminclub")  # command groups that belong to the package
 HELP_TOP: tuple = ()  # single commands (none left: the guess modes are all in /guess now) that belong to the package
 HELP_ADMIN = ("club resetprogress", "adminclub itemgive", "adminclub spawnchannel", "auction channel", "auction pingrole", "derbyclash grant", "bank channel", "transferagent channel", "transferagent postnow", "transferagent role", "earncoins admin")  # only shown to admins
 HELP_CATEGORIES = (
@@ -11446,7 +11456,7 @@ HELP_CATEGORIES = (
     ("🎁", "Rewards", ("earncoins daily", "earncoins weekly", "earncoins club", "earncoins income", "clubpack daily", "clubpack weekly", "picks daily", "picks weekly", "club pass", "quests daily", "quests weekly", "club rankup")),
     ("🔍", "Guessing", tuple(f"{GUESS_GROUP} {mode}" for mode in GUESS_MODES) + ("club puzzle", "club puzzle-hard")),
     ("⚽", "Penalties & Matches", ("penalty", "club quickmatch")),
-    ("🎮", "Games", ("redcard", "find", "club lottery", "club scout", "bounty list", "bounty market", "club coindrop", "bingo card")),
+    ("🎮", "Games", ("redcard", "find", "club lottery", "club scout", "sacrifice altar", "sacrifice market", "club coindrop", "bingo card")),
     ("⚔️", "Derby Clash", ("derbyclash",)),
     ("🏟️", "Season", ("season setup", "season league", "season start", "season matchday", "season table", "season fixtures", "season brackets", "season cup", "season opponent", "season team", "season prizes", "season history", "season abandon", "champions matchday", "champions groups", "champions bracket", "champions tie", "champions abandon")),
 )
@@ -11530,7 +11540,7 @@ class HelpView(discord.ui.View):
         await interaction.response.edit_message(embed=embed, view=self)
 
 
-# ===================================================================== Bounties (/bounty list, /bounty market)
+# ===================================================================== Bounties (/sacrifice altar, /sacrifice market)
 BOUNTY_PLAN = {
     # kind: (bounties running at once, copies that fill one, coins per copy, prismatic packs per copy)
     "normal": (5, 10, 750, 0),
@@ -11543,7 +11553,7 @@ BOUNTY_KIND_TEXT = {"normal": "🟢 Normal copies", "shiny": "💎 Shiny copies"
 BOUNTY_KIND_TIERS = {"normal": ("normal",), "shiny": ("shiny",), "special": ("prismatic",)}
 BOUNTY_REFRESH_DAYS = 5  # a bounty nobody has put a copy into for this long is swapped for a new one (its copies go to the market)
 BOUNTY_FINISH_BONUS = 500  # extra coins for the player who gives the copy that fills a bounty
-MARKET_TIERS = ("normal", "shiny", "prismatic")  # sacrificed copies of these versions go on sale in /bounty market (as Dark Void copies)
+MARKET_TIERS = ("normal", "shiny", "prismatic")  # sacrificed copies of these versions go on sale in /sacrifice market (as Dark Void copies)
 MARKET_PRICE = 5000  # every Dark Void copy costs the same
 MARKET_STOCK = 3  # copies on sale per club, shared by everyone (a sacrifice tops it up to 3, never above)
 BOUNTY_LOCK = asyncio.Lock()  # one bounty change at a time
@@ -11646,11 +11656,11 @@ async def sacrifice_copies(user_id: int, bounty_id: int, tier: str, qty: int):
         if finished:
             bounty.active = False
         await bounty.asave(update_fields=["filled", "active", "last_sacrificed"])
-        if tier in MARKET_TIERS and taken > 0:  # the club goes on sale in /bounty market as Dark Void copies (once it is off the bounty list)
+        if tier in MARKET_TIERS and taken > 0:  # the club goes on sale in /sacrifice market as Dark Void copies (once it is off the bounty list)
             try:
                 await stock_listing(bounty.club_id)
             except Exception:
-                log.exception("Could not put the sacrificed copies in the bounty market")
+                log.exception("Could not put the sacrificed copies in the Dark Void Market")
     total = coins * taken
     bonus = BOUNTY_FINISH_BONUS if finished else 0
     total += bonus
@@ -11779,7 +11789,7 @@ def bounty_all_preview(entries: list) -> str:
     everything = [e["bounty"].club.name for e in entries if e["everything"]]
     if everything:
         foot += "\n⚠️ This uses up **all** your copies of: " + ", ".join(everything)
-    foot += "\nThe copies are gone for good (the clubs go on sale as Dark Void ⛓️ in /bounty market once their bounty is over)."
+    foot += "\nThe copies are gone for good (the clubs go on sale as Dark Void ⛓️ in the Dark Void Market (/sacrifice market) once their bounty is over)."
     lines = []
     for e in entries:
         line = f"**{e['number']}. {e['bounty'].club.name}**: {bounty_plan_parts(e['plan'])} → **{e['coins']:,}**"
@@ -11851,8 +11861,8 @@ def bounty_embed(bounties: list, selected: int | None, balance: int | None, page
     text += "\n\n".join(lines) if lines else "No bounties right now."
     if balance is not None and settings.currency_name:
         text += f"\n\n💰 Your balance: **{balance:,}** {settings.currency_name}"
-    embed = discord.Embed(title="🎯 Club bounties", description=text, color=GOLD)
-    embed.set_footer(text=f"Everyone fills the same bounties. Whoever gives the last copy that fills a bounty gets an extra +{BOUNTY_FINISH_BONUS} {money_name()}. Sacrificed copies go on sale as Dark Void ⛓️ in /bounty market.")
+    embed = discord.Embed(title="🩸 The Sacrifice Altar", description=text, color=GOLD)
+    embed.set_footer(text=f"Everyone fills the same bounties. Whoever gives the last copy that fills a bounty gets an extra +{BOUNTY_FINISH_BONUS} {money_name()}. Sacrificed copies go on sale as Dark Void ⛓️ in the Dark Void Market (/sacrifice market).")
     return embed
 
 
@@ -11923,7 +11933,7 @@ class BountyTierPick(discord.ui.View):
 
 
 class BountyView(discord.ui.View):
-    """/bounty list: the running bounties. Pick one, then press Sacrifice."""
+    """/sacrifice altar: the running bounties. Pick one, then press Sacrifice."""
 
     def __init__(self, user_id: int, bounties: list):
         super().__init__(timeout=300)
@@ -11989,7 +11999,7 @@ class BountyView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
-            await interaction.response.send_message("This isn't your bounty board. Run /bounty list yourself!", ephemeral=True)
+            await interaction.response.send_message("This isn't your sacrifice altar. Run /sacrifice altar yourself!", ephemeral=True)
             return False
         return True
 
@@ -12084,7 +12094,7 @@ class BountyView(discord.ui.View):
 LAST_SOURCE_TEXT = {
     "catch": "(caught)", "pack": "(from a pack)", "club pass": "(from the club pass)", "shop": "(bought in the shop)",
     "spotlight token": "(spotlight token)", "puzzle": "(won in a puzzle)", "lottery": "(won in the lottery)",
-    "scouting": "(found scouting)", "auction": "(won at auction)", "trade": "(from a trade)", "market": "(bought in the bounty market)",
+    "scouting": "(found scouting)", "auction": "(won at auction)", "trade": "(from a trade)", "market": "(bought in the Dark Void Market)",
     "agent": "(signed from the Transfer Agent)",
 }
 
@@ -17031,15 +17041,15 @@ class TradeEditView(discord.ui.View):
         await interaction.response.edit_message(content="Done. Press **Confirm** under the trade when you're happy with it.", embed=None, view=None)
 
 
-class BountyGroup(commands.GroupCog, name="bounty"):
-    """Sacrifice clubs to the bounties, and buy Dark Void copies in the market."""
+class BountyGroup(commands.GroupCog, name="sacrifice"):
+    """Sacrifice clubs on the altar, and buy Dark Void copies in the Dark Void Market."""
 
     def __init__(self, bot):
         self.bot = bot
 
-    @app_commands.command(name="list", description="Sacrifice clubs to the running bounties for coins")
+    @app_commands.command(name="altar", description="Sacrifice clubs on the altar to the running bounties for coins")
     async def list_bounties(self, interaction: discord.Interaction):
-        """Sacrifice clubs to the running bounties for coins. When one is full, a new one appears."""
+        """Sacrifice clubs on the altar to the running bounties for coins. When one is full, a new one appears."""
         if not settings.currency_name:
             await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
             return
@@ -17053,7 +17063,7 @@ class BountyGroup(commands.GroupCog, name="bounty"):
         payload = await view.payload()
         await interaction.followup.send(embed=payload["embed"], view=view, files=payload["attachments"])
 
-    @app_commands.command(name="market", description="Buy Dark Void ⛓️ copies of sacrificed clubs (3 for everyone, 1 per player each)")
+    @app_commands.command(name="market", description="Dark Void Market: buy Dark Void ⛓️ copies of sacrificed clubs")
     async def market(self, interaction: discord.Interaction):
         if not settings.currency_name:
             await interaction.response.send_message("Currency is not enabled.", ephemeral=True)
