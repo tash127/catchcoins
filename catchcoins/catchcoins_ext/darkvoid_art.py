@@ -1,4 +1,4 @@
-"""The Dark Void art: the dark red gothic card of the bounty market tier (a storm over a castle, a pentagram in a sigil ring, chains, a spiked fence,
+"""The Dark Void art: the dark red gothic card of the Dark Void Market tier (a storm over a castle, a pentagram in a sigil ring, chains, a spiked fence,
 embers and two hazard signs). No text, no people, no animals.
 
 This file sits next to __init__.py and is loaded with load_sibling("darkvoid_art"). It only needs Pillow, and it borrows a few drawing helpers
