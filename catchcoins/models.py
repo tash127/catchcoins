@@ -684,6 +684,10 @@ class SpawnSettings(models.Model):
         blank=True,
         help_text="The last spawn message, so it can be closed if the bot restarts. The bot fills this in by itself.",
     )
+    blood_moon = models.BooleanField(
+        default=False,
+        help_text="Blood Moon: while this is ticked, the clubs on the Sacrifice Altar (the running bounties) spawn 3 times more often, and their natural spawns get a red background. Untick it to end the event.",
+    )
 
     class Meta:
         verbose_name = "spawn settings"
