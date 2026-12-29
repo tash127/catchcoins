@@ -180,7 +180,7 @@ class AgentSettingsAdmin(admin.ModelAdmin):
 
 @admin.register(SpawnSettings)
 class SpawnSettingsAdmin(admin.ModelAdmin):
-    list_display = ("__str__", "channel_id", "next_due")
+    list_display = ("__str__", "channel_id", "next_due", "blood_moon")
 
     def has_add_permission(self, request):
         return not SpawnSettings.objects.exists()  # one row only
