@@ -13,7 +13,7 @@ How it works
 - Any club that goes through record_find ticks a tile (catches, guess games, packs, scouting, picks, rewards ...), except copies from
   a trade or an auction and copies that are only given back.
 - Each tick pays 100 coins (a shiny tile pays 250 and the wildcard 500). Each full row or column pays 1,000 coins and a club pack (diagonals don't count). A full card pays
-  5,000 coins, an attack chest and a prismatic pack, and a new card starts at once. Everything waits for /bingo claim.
+  5,000 coins, an attack chest and a prismatic pack, and a new card starts at once. Everything waits for the Claim button under /bingo card.
 - Rerolls: replace one unticked tile (not the middle) with another club of the same kind. 1 free a week, then 2 more at 500 coins
   (the week starts on Monday, UK time).
 - A private message tells you when a row, a column or the whole card is done (it is sent the next time the bot talks to you).
@@ -178,10 +178,10 @@ def apply_gain(card: dict, club_id: int, tier: str, catch: bool = True):
             continue
         card["lines_paid"].append(index)
         card["pending"]["lines"] += 1
-        events.append(f"🎯 **Bingo!** You finished **{LINE_NAMES[index]}**: +{LINE_COINS:,} coins and {LINE_PACKS} club pack are waiting in /{BINGO_GROUP} claim.")
+        events.append(f"🎯 **Bingo!** You finished **{LINE_NAMES[index]}**: +{LINE_COINS:,} coins and {LINE_PACKS} club pack are waiting. Press Claim under /{BINGO_GROUP} card.")
     if card_full(card):
         card["pending"]["full"] += 1
-        events.append(f"🏆 **Full card!** +{FULL_COINS:,} coins, {FULL_CHESTS} attack chest and {FULL_PRISMATIC_PACKS} prismatic pack are waiting in /{BINGO_GROUP} claim. A new card has started.")
+        events.append(f"🏆 **Full card!** +{FULL_COINS:,} coins, {FULL_CHESTS} attack chest and {FULL_PRISMATIC_PACKS} prismatic pack are waiting. Press Claim under /{BINGO_GROUP} card. A new card has started.")
         events.insert(0, "FULL")
     return True, events
 
@@ -252,7 +252,7 @@ async def family_pools() -> dict:
 
 async def upgrade_card(row) -> bool:
     """Redraw a card made by the old rule (clubs from up to 3 families, which usually meant one family) once. The tiles are new, so the
-    ticks and rows of the old card are gone, but prizes waiting for /bingo claim, this week's rerolls and the finished-cards count stay.
+    ticks and rows of the old card are gone, but prizes waiting for the Claim button, this week's rerolls and the finished-cards count stay.
     Caller holds the bingo lock."""
     card = row.data
     if int(card.get("v", 1) or 1) >= CARD_VERSION:
@@ -265,7 +265,7 @@ async def upgrade_card(row) -> bool:
     if card.get("pending"):
         fix_pending(card)  # the old card's shiny and wildcard ticks are still known here
     fresh["pending"] = card.get("pending") or fresh["pending"]
-    fresh["notices"] = list(card.get("notices") or []) + ["🔄 Your bingo card was redrawn with new clubs. Prizes already waiting in /bingo claim are kept."]
+    fresh["notices"] = list(card.get("notices") or []) + ["🔄 Your bingo card was redrawn with new clubs. Prizes already waiting under the Claim button are kept."]
     if card.get("rerolls") is not None:
         fresh["rerolls"] = card["rerolls"]
     if card.get("stats") is not None:
@@ -515,7 +515,7 @@ def card_embed(card: dict, clubs: dict) -> discord.Embed:
         for key, label in (("club_pack", "club pack"), ("attack_chest", "attack chest"), ("prismatic_pack", "prismatic pack")):
             if totals[key]:
                 bits.append(f"{totals[key]} {label}{'s' if totals[key] != 1 else ''}")
-        lines.append(f"🎁 **Waiting for you:** {', '.join(bits)}. Press **Claim** or use /{BINGO_GROUP} claim.")
+        lines.append(f"🎁 **Waiting for you:** {', '.join(bits)}. Press **Claim rewards** below.")
     lines.append(f"🔄 {reroll_text(card)}")
     embed.description = "\n".join(lines)
     embed.set_image(url="attachment://bingo_card.png")
@@ -695,11 +695,6 @@ class BingoGroup(commands.GroupCog, name=BINGO_GROUP):
         embed, file, card, _clubs = payload
         view = BingoCardView(interaction.user.id, card, interaction)
         await interaction.followup.send(embed=embed, file=file, view=view)
-
-    @app_commands.command(name="claim", description="Collect your bingo prizes: coins for ticks, rows and columns, and the full-card prizes")
-    async def claim(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
-        await do_claim(interaction)
 
 
 async def setup(bot):
