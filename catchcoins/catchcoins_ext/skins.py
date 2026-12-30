@@ -19,11 +19,11 @@ PX0, PY0, PX1, PY1 = 24, 96, PW - 24, PH - 32  # the pitch inside the picture (t
 HEADER_DARK = (20, 24, 34)
 CY = (PY0 + PY1) // 2
 LINE = {"classic": (225, 240, 225), "night": (170, 205, 235), "snow": (120, 160, 195), "sand": (122, 84, 44), "neon": (255, 120, 220), "tidebound": (206, 244, 252),
-        "sunset": (255, 236, 210), "lava": (255, 190, 110), "gold": (246, 214, 110), "cherry": (255, 248, 250), "cage": (240, 150, 30)}
+        "sunset": (255, 236, 210), "lava": (255, 190, 110), "gold": (246, 214, 110), "cherry": (255, 248, 250), "cage": (240, 150, 30), "sangue": (226, 104, 104)}
 BOARDS = {"classic": [(200, 40, 40), (240, 240, 240), (40, 90, 200)], "night": [(40, 60, 110), (200, 200, 220), (30, 40, 80)], "snow": [(60, 110, 170), (235, 245, 252), (90, 150, 200)],
           "sand": [(220, 120, 50), (250, 230, 190), (60, 150, 160)], "neon": [(255, 40, 190), (40, 230, 255), (140, 70, 255)], "tidebound": [(20, 90, 160), (210, 245, 252), (40, 160, 190)],
           "sunset": [(230, 90, 60), (255, 220, 180), (150, 70, 130)], "lava": [(90, 30, 20), (230, 110, 30), (50, 40, 40)], "gold": [(30, 44, 96), (230, 190, 70), (20, 30, 70)],
-          "cherry": [(230, 130, 170), (255, 240, 245), (150, 90, 90)], "cage": [(70, 72, 80), (230, 140, 30), (50, 52, 60)]}
+          "cherry": [(230, 130, 170), (255, 240, 245), (150, 90, 90)], "cage": [(70, 72, 80), (230, 140, 30), (50, 52, 60)], "sangue": [(54, 14, 20), (120, 22, 30), (30, 10, 14)]}
 
 
 def L(a=None):
@@ -229,6 +229,47 @@ def finish(bg, skin, goal_net=(255, 255, 255, 110)):
     extra_lines(bg, LINE[skin])
     goals(bg, LINE[skin], goal_net)
     flags(bg)
+
+
+def sangue_detail(bg):
+    """The Sangue arena (only /sangue play): the Dark Void card scene (a blood moon over ruined spires, chains, a faint sigil, embers) on the pitch,
+    with one hazard sign in the open space between the two active clubs. Drawn at double size and scaled down, so the lines are crisp."""
+    DV = CORE.load_sibling("darkvoid_art")
+    MA = CORE.load_sibling("market_art")
+    w, h = PX1 - PX0, PY1 - PY0
+    K = 2
+    ww, hh = w * K, h * K
+    scene, _cx, _cy = DV._below(ww, hh)
+    scene = scene.copy()
+    r2 = random.Random(33)
+    front = Image.new("RGBA", (ww, hh), (0, 0, 0, 0))  # the card's front layer, without its hazard signs
+    _glow, fence = DV._spikes(ww, hh, random.Random(5))
+    front.alpha_composite(fence)
+    front.alpha_composite(DV._chain(ww, hh, int(ww * .045), -10, int(hh * .62), r2))
+    front.alpha_composite(DV._chain(ww, hh, int(ww * .955), -10, int(hh * .55), random.Random(4)))
+    front.alpha_composite(DV._streaks(ww, hh, r2))
+    front.alpha_composite(DV._embers(ww, hh, r2))
+    fd = ImageDraw.Draw(front, "RGBA")
+    front.alpha_composite(DV._hazard_bar(ww - 40, 16), (20, 17))
+    fd.rectangle([20, 33, ww - 20, 34], fill=(190, 40, 48, 255))
+    vig = Image.radial_gradient("L").resize((ww, hh)).point(lambda v: int(.45 * v * v / 255))
+    front.alpha_composite(Image.merge("RGBA", (Image.new("L", (ww, hh), 0),) * 3 + (vig,)))
+    for y in range(0, hh, 4):
+        fd.line([(0, y), (ww, y)], fill=(0, 0, 0, 30))
+    scene.alpha_composite(front)
+    sign = MA._distort(MA._hazard(int(h * K * 0.22)), random.Random(3))
+    scene.alpha_composite(sign, (ww // 2 - sign.width // 2, int(hh * 0.635)))
+    scene = scene.resize((w, h), Image.LANCZOS).filter(ImageFilter.UnsharpMask(1.2, 70, 2))
+    bg.paste(scene, (PX0, PY0))
+    lay = L()
+    d = ImageDraw.Draw(lay)
+    CORE.load_sibling("derby")._lines(d, (240, 160, 160, 190), 3)
+    bg.alpha_composite(lay)
+    pitch_vignette(bg, 90)
+    extra_lines(bg, LINE["sangue"])
+    goals(bg, LINE["sangue"], (200, 120, 120, 90))
+    flags(bg, (200, 40, 50))
+    boards(bg, "sangue")
 
 
 def draw_detailed(skin: str, base: Image.Image) -> Image.Image:
@@ -468,6 +509,8 @@ def draw_detailed(skin: str, base: Image.Image) -> Image.Image:
         for cx in (PX0 + 60, PX1 - 60): d.rectangle([cx - 20, 6, cx + 20, 18], fill=(70, 72, 80, 255)); d.ellipse([cx - 30, 10, cx + 30, 40], fill=(255, 240, 190, 80))
         comp(bg, lay, 6)
         mow(bg, 10); grain(bg, (PX0, PY0, PX1, PY1), 14); pitch_vignette(bg, 100); finish(bg, skin)
+    elif skin == "sangue":
+        sangue_detail(bg)
     out = bg.convert("RGB")
     out.paste(base.convert("RGB").crop((0, 0, PW, PY0)), (0, 0))  # the top band (names, round, HP) is left exactly as it is
     return out
