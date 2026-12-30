@@ -177,6 +177,8 @@ SHOP_ITEM_CHOICES = [
     ("legacy_pack", "Legacy Pack"),
     ("shiny_pack", "Shiny Pack"),
     ("prismatic_pack", "Prismatic Pack"),
+    ("cosmic_pack", "Cosmic Pack"),
+    ("blood_chest", "Blood Moon Chest"),
     ("lottery_ticket", "Lottery Ticket"),
     ("gold_ticket", "Gold Lottery Ticket"),
     ("quest_reroll", "Quest Reroll"),
@@ -283,6 +285,8 @@ PASS_ITEMS = [
     ("legacy_pack", "Legacy Pack"),
     ("shiny_pack", "Shiny Pack"),
     ("prismatic_pack", "Prismatic Pack"),
+    ("cosmic_pack", "Cosmic Pack"),
+    ("blood_chest", "Blood Moon Chest"),
     ("quest_reroll", "Quest Reroll"),
     ("streak_revive", "Streak Revive Token"),
     ("spotlight_token", "Spotlight Club Token"),
@@ -641,9 +645,11 @@ class AgentSettings(models.Model):
     expires_at = models.DateTimeField(null=True, blank=True, help_text="When the current visit ends. The bot fills this in by itself.")
     message_id = models.BigIntegerField(null=True, blank=True, help_text="The current visit's message. The bot fills this in by itself.")
     offers = models.JSONField(default=list, blank=True, help_text="The 3 clubs of the current visit, their prices and what is left. The bot fills this in by itself.")
-    earliest_hour = models.PositiveIntegerField(default=8, validators=[MaxValueValidator(23)], help_text="He may arrive from this hour (UK time, 0 to 23).")
-    latest_hour = models.PositiveIntegerField(default=12, validators=[MinValueValidator(1), MaxValueValidator(24)], help_text="...until this hour (UK time, 1 to 24). The arrival time is random in between.")
+    earliest_hour = models.PositiveIntegerField(default=13, validators=[MaxValueValidator(23)], help_text="His visits start from this hour (UK time, 0 to 23).")
+    latest_hour = models.PositiveIntegerField(default=23, validators=[MinValueValidator(1), MaxValueValidator(24)], help_text="...and every visit is over by this hour (UK time, 1 to 24). The times in between are random.")
     open_minutes = models.PositiveIntegerField(default=120, validators=[MinValueValidator(1)], help_text="How many minutes he stays before he leaves.")
+    visits_per_day = models.PositiveIntegerField(default=2, validators=[MinValueValidator(1), MaxValueValidator(4)], help_text="How many times he visits each day (1 to 4). If they do not fit in the hours above, he visits less often.")
+    min_gap_minutes = models.PositiveIntegerField(default=180, help_text="The least time between the END of one visit and the START of the next one on the same day.")
     stock_shiny = models.PositiveIntegerField(default=3, validators=[MinValueValidator(1)], help_text="How many copies the shiny card has (every player can still buy it once).")
     stock_other = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)], help_text="How many copies every other card has (prismatic, cosmic, eclipse, supernova).")
     price_shiny = models.PositiveIntegerField(default=1000, help_text="Coins for a shiny club.")
@@ -684,10 +690,6 @@ class SpawnSettings(models.Model):
         blank=True,
         help_text="The last spawn message, so it can be closed if the bot restarts. The bot fills this in by itself.",
     )
-    blood_moon = models.BooleanField(
-        default=False,
-        help_text="Blood Moon: while this is ticked, the clubs on the Sacrifice Altar (the running bounties) spawn 3 times more often, and their natural spawns get a red background. Untick it to end the event.",
-    )
 
     class Meta:
         verbose_name = "spawn settings"
@@ -695,6 +697,30 @@ class SpawnSettings(models.Model):
 
     def __str__(self):
         return "Natural spawn settings"
+
+
+class SpecialEvents(models.Model):
+    """The switches of the special events (admin panel: Special events). There is only one row. Tick a box to start an event, untick it to end it."""
+
+    blood_moon = models.BooleanField(
+        default=False,
+        help_text="Blood Moon: the clubs on the Sacrifice Altar (the running bounties) are 3 times as likely to turn up, and they appear on a red background.",
+    )
+    blue_hour = models.BooleanField(
+        default=False,
+        help_text="Blue Hour: shiny clubs are 3 times as likely to turn up (spawns, guess modes, packs and everything else that rolls a version).",
+    )
+    singularity_night = models.BooleanField(
+        default=False,
+        help_text="Singularity Night: the 3 rarest versions are twice as likely: cosmic 1 in 75, eclipse 1 in 250, supernova 1 in 500.",
+    )
+
+    class Meta:
+        verbose_name = "special events"
+        verbose_name_plural = "special events"
+
+    def __str__(self):
+        return "Special events"
 
 
 class Auction(models.Model):
