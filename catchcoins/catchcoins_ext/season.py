@@ -1492,8 +1492,10 @@ class SeasonMatch(D.Match):
         snap["heading"] = "SEASON"
         b = self.battle
         if not b.finished:
+            total = max(1, (b.round_limit or 0) // 2)  # attacks each in this match
             left = max(0, (b.round_limit or 0) - b.rounds)
-            snap["title"] = snap["title"] + f"  ·  {(left + 1) // 2} turns each left"
+            turn = min(total, max(1, total - (left + 1) // 2 + 1))
+            snap["title"] = snap["title"] + f"  ·  Turn {turn}/{total}"
         return snap
 
     def reward_footer(self) -> str:
@@ -1714,16 +1716,16 @@ def table_line(cur: dict, name: str) -> str:
 
 
 async def show_table(interaction: discord.Interaction, snapshot: dict | None = None):
-    """The League table button: the same picture as /season table, shown only to you."""
-    await interaction.response.defer(ephemeral=True, thinking=True)
-    s = await load_settings()
+    """The League table button: the same picture as /season table, posted in the channel for everyone (like Cup brackets)."""
     got = await table_for(interaction.user.id, snapshot)
     if got is None:
-        await interaction.followup.send(f"You don't have a season going. Start one with /{GROUP} start.", ephemeral=True)
+        await interaction.response.send_message(f"You don't have a season going. Start one with /{GROUP} start.", ephemeral=True)
         return
+    await interaction.response.defer(thinking=True)
+    s = await load_settings()
     cur, arrows = got
     data = await asyncio.to_thread(render_table, cur, s, interaction.user.display_name, arrows)
-    await interaction.followup.send(content=table_line(cur, interaction.user.display_name), embed=table_embed(cur, s), file=discord.File(io.BytesIO(data), filename="table.png"), ephemeral=True,
+    await interaction.followup.send(content=table_line(cur, interaction.user.display_name), embed=table_embed(cur, s), file=discord.File(io.BytesIO(data), filename="table.png"),
                                     allowed_mentions=discord.AllowedMentions.none())
 
 
