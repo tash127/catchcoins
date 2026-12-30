@@ -27,7 +27,7 @@ from django.utils import timezone
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from bd_models.models import BallInstance, Player
-from catchcoins.models import Auction, AuctionSettings, Bounty, BountyListing, Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, RedCardPrize, RedCardSettings, ShopItem, SpotlightClub
+from catchcoins.models import Auction, AuctionSettings, Bounty, BountyListing, Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, RedCardPrize, RedCardSettings, ShopItem, SpawnSettings, SpotlightClub
 from settings.models import settings
 
 CATCH_REWARD = 5  # coins for catching a ball
@@ -195,7 +195,8 @@ QSTATS_KEY = "catchcoins_progress"  # lifetime counters used to unlock frames (b
 FRAME_HOT_STREAK = 20  # endless streak that unlocks the Hot streak frame
 FRAME_PITCH_WINS = 25  # /penalty bot wins that unlock the Pitch frame
 FRAME_MIDNIGHT_STREAK = 30  # daily streak that unlocks the Midnight frame
-PRISMATIC_PACK_PRICE = 12500  # price of a prismatic pack in /club shop (one guaranteed prismatic club, may be a duplicate)
+PRISMATIC_PACK_PRICE = 10000  # price of a prismatic pack in /club shop (one guaranteed prismatic club, may be a duplicate)
+COSMIC_PACK_PRICE = 15000  # price of a cosmic pack in /club shop (one guaranteed cosmic club, may be a duplicate)
 SHINY_PACK_PRICE = 1250  # price of a shiny pack in /club shop (one guaranteed shiny club, may be a duplicate)
 SPOTLIGHT_KEY = "catchcoins_spotlight"  # saved per player: {club id: copies bought}
 SPOTLIGHT_LIMIT = 2  # copies of each spotlight club one player can buy
@@ -547,6 +548,12 @@ SHOP_ITEMS = {
         "emoji": "🌈",
         "price": PRISMATIC_PACK_PRICE,
         "info": "1 random prismatic club, guaranteed",
+    },
+    "cosmic_pack": {
+        "name": "Cosmic Pack",
+        "emoji": "🌌",
+        "price": COSMIC_PACK_PRICE,
+        "info": "1 random cosmic club, guaranteed",
     },
     "lottery_ticket": {
         "name": "Lottery Ticket",
@@ -1151,7 +1158,9 @@ def club_xp(is_legacy: bool, tier: str = "normal") -> int:
 
 
 class PackLines(list):
-    """The lines of an opened pack. `.xp` is the club pass XP those clubs are worth."""
+    """The lines of an opened pack. `.xp` is the club pass XP those clubs are worth. `.tier` is the version of the pictured club."""
+
+    tier = "normal"
 
     xp = 0
 
@@ -1161,7 +1170,7 @@ async def grant_pack(player: Player, size: int):
     rows = [row async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "is_legacy")]
     if not rows:
         return [], None, None
-    chosen_ids = pack_sample(rows, size)
+    chosen_ids = pack_sample(rows, size, await moon_ids())
     found = {club.id: club async for club in Club.objects.filter(id__in=chosen_ids)}
     clubs = [found[club_id] for club_id in chosen_ids]
     featured = next((club for club in clubs if club.is_legacy), clubs[0])
@@ -1181,7 +1190,7 @@ async def grant_weekly_pack(player: Player, size: int = WEEKLY_PACK_SIZE):
     rows = [row async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "is_legacy")]
     if not rows:
         return [], None, None
-    chosen_ids = pack_sample(rows, size)
+    chosen_ids = pack_sample(rows, size, await moon_ids())
     found = {club.id: club async for club in Club.objects.filter(id__in=chosen_ids)}
     clubs = [found[club_id] for club_id in chosen_ids]
     tiers = ["shiny"] * len(clubs)
@@ -1196,12 +1205,32 @@ async def grant_weekly_pack(player: Player, size: int = WEEKLY_PACK_SIZE):
         status = "(New)" if await record_find(player, club, tier=tier, source="pack") else "(Duplicate)"
         lines.append(f"{TIER_EMOJI[tier]} {star}**{club.name}** ({TIER_NAME[tier]}) {status}")
         lines.xp += club_xp(bool(club.is_legacy), tier)
+    lines.tier = tiers[best]
     return lines, featured, data
 
 
-def pack_embed(title: str, lines, featured: Club, data: bytes, footer: str):
-    ext = os.path.splitext(featured.image.name)[1] or ".png"
-    filename = f"club{ext}"
+def tier_card(data: bytes, club: Club, tier: str) -> bytes:
+    """The club's logo on its card for a version (the same picture a spawn or a guess round shows): the shiny, prismatic... art, or the
+    plain, featured, legacy (or Blood Moon red) backdrop for a normal copy. The plain logo comes back when the card can't be drawn."""
+    try:
+        return build_spawn_image(data, moon_kind(club, tier), tier)
+    except Exception:
+        log.exception("Could not draw the card for %s", getattr(club, "name", "?"))
+        return data
+
+
+def card_filename(club: Club, picture: bytes, original: bytes) -> str:
+    """club.png when the card was drawn (it is always a PNG), else the club's own file name."""
+    if picture is not original:
+        return "club.png"
+    return f"club{os.path.splitext(club.image.name)[1] or '.png'}"
+
+
+def pack_embed(title: str, lines, featured: Club, data: bytes, footer: str, tier: str | None = None):
+    tier = tier or getattr(lines, "tier", None) or "normal"
+    picture = tier_card(data, featured, tier)
+    filename = card_filename(featured, picture, data)
+    data = picture
     embed = discord.Embed(title=title, description="\n".join(lines))
     embed.set_image(url=f"attachment://{filename}")
     embed.set_footer(text=f"Pictured: {featured.name} • {footer}")
@@ -2790,16 +2819,16 @@ def draw_pass_frame(canvas, box, style: str, radius: int = 28):
         frame_ring(canvas, box, 8, 3, (120, 80, 62), radius)
         frame_ring(canvas, box, 12, 4, (60, 38, 32), radius)
         pen = ImageDraw.Draw(canvas)
-        for x, y, ang in frame_samples(box, 10, radius, 14):
+        for x, y, ang in frame_samples(box, 10, radius, 14):  # twigs: short, so the frame stays in a thin band around the card
             if rng.random() < 0.5:
-                length = rng.uniform(10, 22)
+                length = rng.uniform(6, 12)
                 a = ang + rng.uniform(-0.9, 0.9)
                 pen.line([(x, y), (x + math.cos(a) * length, y + math.sin(a) * length)], fill=(84, 52, 42), width=3)
-        for x, y, ang in frame_samples(box, 14, radius, 44):
-            draw_blossom(pen, x + math.cos(ang) * rng.uniform(0, 10), y + math.sin(ang) * rng.uniform(0, 10), rng.uniform(14, 20), rng)
-        for x, y, _ang in frame_samples(box, 34, radius, 38):
-            if rng.random() < 0.7:
-                draw_petal(pen, x, y, rng.uniform(0, 6.28), rng.uniform(7, 11), (255, 205, 218), (240, 150, 175))
+        for x, y, ang in frame_samples(box, 9, radius, 40):  # blossoms sit on the branch, smaller than before
+            draw_blossom(pen, x + math.cos(ang) * rng.uniform(0, 4), y + math.sin(ang) * rng.uniform(0, 4), rng.uniform(8, 12), rng)
+        for x, y, _ang in frame_samples(box, 15, radius, 40):  # a few loose petals just outside it (never inside the card or over the text)
+            if rng.random() < 0.6:
+                draw_petal(pen, x, y, rng.uniform(0, 6.28), rng.uniform(4, 7), (255, 205, 218), (240, 150, 175))
     elif style == "frost":
         frame_ring(canvas, box, 14, 22, (120, 200, 255), radius, blur=10)
         frame_ring(canvas, box, 12, 12, ImageOps.colorize(diagonal(canvas.size), black=(120, 185, 235), white=(235, 250, 255)), radius)
@@ -3587,9 +3616,10 @@ def legacy_sample(rows, k: int, legacy_chance: float, repeat: bool = False) -> l
     return chosen
 
 
-def pack_sample(rows, k: int) -> list:
-    """Pick k different club ids for a pack from rows of (id, is_legacy): the legacy chance is LEGACY_PACK_CHANCE (1 in 15)."""
-    return legacy_sample([(row[0], row[1], 1.0) for row in rows], k, LEGACY_PACK_CHANCE)
+def pack_sample(rows, k: int, boost=()) -> list:
+    """Pick k different club ids for a pack from rows of (id, is_legacy): the legacy chance is LEGACY_PACK_CHANCE (1 in 15).
+    `boost`: club ids that have BLOOD_MOON_WEIGHT times the weight (the altar clubs during the Blood Moon)."""
+    return legacy_sample([(row[0], row[1], float(BLOOD_MOON_WEIGHT) if row[0] in boost else 1.0) for row in rows], k, LEGACY_PACK_CHANCE)
 
 
 async def altar_club_ids() -> set:
@@ -3597,10 +3627,35 @@ async def altar_club_ids() -> set:
     return {club_id async for club_id in Bounty.objects.filter(active=True).values_list("club_id", flat=True)}
 
 
-async def pick_clubs(count: int, secret: bool = False, blood_moon: bool = False):
+MOON_IDS: frozenset = frozenset()  # the altar clubs while the Blood Moon is on (kept fresh by moon_ids(), used by moon_kind())
+
+
+async def moon_ids() -> frozenset:
+    """The ids of the clubs on the Sacrifice Altar while the Blood Moon is on, or an empty set while it is off (admin panel: Spawn settings)."""
+    global MOON_IDS
+    try:
+        row = await SpawnSettings.objects.afirst()
+        MOON_IDS = frozenset(await altar_club_ids()) if row is not None and row.blood_moon else frozenset()
+    except Exception:
+        log.exception("Could not read the Blood Moon switch")
+        MOON_IDS = frozenset()
+    return MOON_IDS
+
+
+def moon_kind(club: Club, tier: str) -> str:
+    """club_kind(), except that the plain version of an altar club drawn during the Blood Moon gets the red background."""
+    if tier == "normal" and club.id in MOON_IDS:
+        return "bloodmoon"
+    return club_kind(club, tier)
+
+
+async def pick_clubs(count: int, secret: bool = False, blood_moon: bool | None = None):
     """Pick clubs like a spawn does. Secret clubs (only from natural spawns and the guess games) are included only when `secret` is on.
-    `blood_moon`: the clubs on the Sacrifice Altar have BLOOD_MOON_WEIGHT times the weight."""
-    altar = await altar_club_ids() if blood_moon else set()
+    The clubs on the Sacrifice Altar have BLOOD_MOON_WEIGHT times the weight while the Blood Moon is on (`blood_moon` None: read the switch, True/False: force it)."""
+    if blood_moon is None:
+        altar = set(await moon_ids())
+    else:
+        altar = await altar_club_ids() if blood_moon else set()
     boost = lambda club_id: BLOOD_MOON_WEIGHT if club_id in altar else 1  # noqa: E731
     query = Club.objects.filter(enabled=True)
     if not secret:
@@ -5101,7 +5156,7 @@ def draw_reward_icon(canvas, box, tier, theme):
         text = f"#{tier.fragment_piece}"
     elif kind == "item":
         colour = {
-            "club_pack": (70, 120, 220), "legacy_pack": (214, 160, 40), "shiny_pack": (90, 190, 240), "prismatic_pack": (170, 90, 220),
+            "club_pack": (70, 120, 220), "legacy_pack": (214, 160, 40), "shiny_pack": (90, 190, 240), "prismatic_pack": (170, 90, 220), "cosmic_pack": (60, 40, 150),
             "quest_reroll": (60, 170, 110), "streak_revive": (230, 100, 30), "penalty_pass": (200, 50, 70), "spotlight_token": (226, 150, 30),
             "lottery_ticket": (60, 150, 200), "gold_ticket": (214, 160, 30), "attack_chest": (150, 70, 200), "shard_box": (40, 170, 180),
         }.get(tier.item, theme["accent"])
@@ -6775,8 +6830,9 @@ class RankupAllView(discord.ui.View):
         file = None
         try:
             first = done[0][0]
-            data = await asyncio.to_thread(read_image, first)
-            filename = f"club{os.path.splitext(first.image.name)[1] or '.png'}"
+            raw = await asyncio.to_thread(read_image, first)
+            data = await asyncio.to_thread(tier_card, raw, first, tier)  # the first club on its shiny / prismatic card
+            filename = card_filename(first, data, raw)
             embed.set_image(url=f"attachment://{filename}")
             embed.set_footer(text=f"Pictured: {first.name}")
             file = discord.File(io.BytesIO(data), filename=filename)
@@ -6835,7 +6891,7 @@ async def roll_club_pack(player: Player):
     rows = [row async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "is_legacy")]
     if not rows:
         raise ValueError("There are no clubs yet.")
-    chosen_ids = pack_sample(rows, PACK_SIZE)
+    chosen_ids = pack_sample(rows, PACK_SIZE, await moon_ids())
     found = {club.id: club async for club in Club.objects.filter(id__in=chosen_ids)}
     clubs = [found[club_id] for club_id in chosen_ids]
     featured = next((club for club in clubs if club.is_legacy), clubs[0])
@@ -6872,10 +6928,22 @@ async def roll_shiny_pack(player: Player):
     rows = [row async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "is_legacy")]
     if not rows:
         raise ValueError("There are no clubs yet.")
-    club_id = pack_sample(rows, 1)[0]
+    club_id = pack_sample(rows, 1, await moon_ids())[0]
     club = await Club.objects.aget(id=club_id)
     data = await asyncio.to_thread(read_image, club)
     is_new = await record_find(player, club, "shiny", source="pack")
+    return club, data, is_new
+
+
+async def roll_cosmic_pack(player: Player):
+    """Open a cosmic pack: one random club that is always cosmic (it may be one you already have). Returns (club, image bytes, is_new)."""
+    rows = [row async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "is_legacy")]
+    if not rows:
+        raise ValueError("There are no clubs yet.")
+    club_id = pack_sample(rows, 1, await moon_ids())[0]
+    club = await Club.objects.aget(id=club_id)
+    data = await asyncio.to_thread(read_image, club)
+    is_new = await record_find(player, club, "cosmic", source="pack")
     return club, data, is_new
 
 
@@ -6884,14 +6952,14 @@ async def roll_prismatic_pack(player: Player):
     rows = [row async for row in Club.objects.filter(enabled=True, is_secret=False).values_list("id", "is_legacy")]
     if not rows:
         raise ValueError("There are no clubs yet.")
-    club_id = pack_sample(rows, 1)[0]
+    club_id = pack_sample(rows, 1, await moon_ids())[0]
     club = await Club.objects.aget(id=club_id)
     data = await asyncio.to_thread(read_image, club)
     is_new = await record_find(player, club, "prismatic", source="pack")
     return club, data, is_new
 
 
-STORED_PACKS = ("club_pack", "legacy_pack", "shiny_pack", "prismatic_pack")  # packs you can open from your inventory
+STORED_PACKS = ("club_pack", "legacy_pack", "shiny_pack", "prismatic_pack", "cosmic_pack")  # packs you can open from your inventory
 
 
 async def take_stored_item(user_id: int, key: str):
@@ -6936,15 +7004,18 @@ async def open_stored_pack(player: Player, key: str):
     elif key == "prismatic_pack":
         club, data_bytes, is_new = await roll_prismatic_pack(player)
         title, mark = "Prismatic Pack opened!", TIER_EMOJI["prismatic"]
+    elif key == "cosmic_pack":
+        club, data_bytes, is_new = await roll_cosmic_pack(player)
+        title, mark = "Cosmic Pack opened!", TIER_EMOJI["cosmic"]
     else:
         club, data_bytes, is_new = await roll_legacy_pack(player)
         title, mark = "Legacy Pack opened!", LEGACY_MARK
-    ext = os.path.splitext(club.image.name)[1] or ".png"
-    filename = f"club{ext}"
+    card = tier_card(data_bytes, club, {"shiny_pack": "shiny", "prismatic_pack": "prismatic", "cosmic_pack": "cosmic"}.get(key, "normal"))
+    filename = card_filename(club, card, data_bytes)
     embed = discord.Embed(title=title, description=f"{mark} **{club.name}** {'(New)' if is_new else '(Duplicate)'}")
     embed.set_image(url=f"attachment://{filename}")
     embed.set_footer(text="From your inventory")
-    return embed, discord.File(io.BytesIO(data_bytes), filename=filename)
+    return embed, discord.File(io.BytesIO(card), filename=filename)
 
 
 def get_spotlight_bought(extra_data) -> dict[int, int]:
@@ -7183,6 +7254,9 @@ class ShopView(discord.ui.View):
         legacy_packs = self.inventory.get("legacy_pack", 0)
         shiny_packs = self.inventory.get("shiny_pack", 0)
         prismatic_packs = self.inventory.get("prismatic_pack", 0)
+        cosmic_packs = self.inventory.get("cosmic_pack", 0)
+        self.open_cosmic.label = f"Open a cosmic pack ({cosmic_packs})"
+        self.open_cosmic.disabled = cosmic_packs <= 0
         self.open_prismatic.label = f"Open a prismatic pack ({prismatic_packs})"
         self.open_prismatic.disabled = prismatic_packs <= 0
         self.open_club.label = f"Open a club pack ({club_packs})"
@@ -7875,6 +7949,10 @@ class ShopView(discord.ui.View):
     async def open_prismatic(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.open_stored(interaction, "prismatic_pack")
 
+    @discord.ui.button(label="Open a cosmic pack", emoji="🌌", style=discord.ButtonStyle.primary, row=3)
+    async def open_cosmic(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.open_stored(interaction, "cosmic_pack")
+
     @discord.ui.button(label="Use spotlight token", emoji="🌟", style=discord.ButtonStyle.primary, row=2)
     async def use_token(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.redeem_token(interaction)
@@ -7890,7 +7968,7 @@ class DerbyShopView(ShopView):
 
     def __init__(self, user_id: int, money: int, extra_data, catalog=None):
         super().__init__(user_id, money, extra_data, None, catalog)
-        for button in (self.open_club, self.open_legacy, self.open_shiny, self.open_prismatic, self.use_token):
+        for button in (self.open_club, self.open_legacy, self.open_shiny, self.open_prismatic, self.open_cosmic, self.use_token):
             self.remove_item(button)  # no packs or spotlight tokens in this shop
 
 
@@ -9852,7 +9930,7 @@ class LotteryBoxView(discord.ui.View):
         else:
             club, tier = picked
             try:
-                image = await asyncio.to_thread(build_spawn_image, data, club_kind(club, tier), tier)
+                image = await asyncio.to_thread(build_spawn_image, data, moon_kind(club, tier), tier)
                 filename = "club.png"
                 result = discord.Embed(
                     title="🥇 Gold lottery winner!" if self.gold else "🎰 Lottery winner!",
@@ -10176,13 +10254,14 @@ INVENTORY_NOTES = {
 }
 
 
-USE_ITEMS = ("club_pack", "legacy_pack", "shiny_pack", "prismatic_pack", "lottery_ticket", "gold_ticket", "rc_ticket", "rc_extreme_ticket", "attack_box", "attack_chest", "shard_box", "attack_chest_plus", "attack_chest_ultra", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # in the "Use an item" menu
+USE_ITEMS = ("club_pack", "legacy_pack", "shiny_pack", "prismatic_pack", "cosmic_pack", "lottery_ticket", "gold_ticket", "rc_ticket", "rc_extreme_ticket", "attack_box", "attack_chest", "shard_box", "attack_chest_plus", "attack_chest_ultra", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # in the "Use an item" menu
 DERBY_USE_ITEMS = ("attack_box", "attack_chest", "attack_chest_plus", "attack_chest_ultra", "shard_box", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # opened by the Derby Clash file
 USE_ITEM_TEXT = {
     "club_pack": "Open it: you get a random club",
     "legacy_pack": "Open it: you get a legacy club",
     "shiny_pack": "Open it: you get a shiny club",
     "prismatic_pack": "Open it: you get a prismatic club",
+    "cosmic_pack": "Open it: you get a cosmic club",
     "lottery_ticket": "Play the normal lottery for free",
     "gold_ticket": "Play the gold lottery for free",
     "rc_ticket": "Start a Red Card Run now (no cooldown)",
@@ -10891,7 +10970,8 @@ async def scout_rows(family_id: int | None) -> list[tuple[int, bool, float]]:
         query = query.filter(Q(family__isnull=True) | Q(family__name__iexact="other clubs") | Q(family__name__iexact="other"))
     elif family_id is not None:
         query = query.filter(family_id=family_id)
-    return [(row[0], bool(row[1]), FEATURED_WEIGHT if row[2] else 1.0) async for row in query.values_list("id", "is_legacy", "featured")]
+    moon = await moon_ids()
+    return [(row[0], bool(row[1]), (FEATURED_WEIGHT if row[2] else 1.0) * (BLOOD_MOON_WEIGHT if row[0] in moon else 1)) async for row in query.values_list("id", "is_legacy", "featured")]
 
 
 def scout_choose(rows: list[tuple[int, bool, float]], count: int) -> list[int]:
@@ -11109,7 +11189,7 @@ async def scout_report(user_id: int, mission: dict, public: bool):
                 if club is None:
                     continue
                 data = await asyncio.to_thread(read_image, club)
-                items.append((data, club_kind(club, entry["tier"]), entry["tier"], entry["name"], entry["source"]))
+                items.append((data, moon_kind(club, entry["tier"]), entry["tier"], entry["name"], entry["source"]))
             if items:
                 image = await asyncio.to_thread(
                     build_scout_report, items, "INTERSTELLAR SCOUT REPORT" if stars else "GOLD SCOUT REPORT" if gold else "SCOUT REPORT", f"{league}  -  {len(items)} club{'s' if len(items) != 1 else ''} found"
@@ -11595,6 +11675,10 @@ async def stock_listing(club_id: int):
     listing = await BountyListing.objects.filter(club_id=club_id).afirst()
     if listing is None:
         await BountyListing.objects.acreate(club_id=club_id, stock=MARKET_STOCK, buyers=[])
+    elif listing.stock <= 0:  # it sold out (and was still shown as sold out): a fresh listing, everyone can buy again
+        listing.stock = MARKET_STOCK
+        listing.buyers = []
+        await listing.asave(update_fields=["stock", "buyers", "updated"])
     elif listing.stock < MARKET_STOCK:
         listing.stock = MARKET_STOCK
         await listing.asave(update_fields=["stock", "updated"])
@@ -13964,7 +14048,7 @@ class ClubGame(commands.GroupCog, name=GUESS_GROUP):
         try:
             data = await asyncio.to_thread(read_image, club)
             pie = await asyncio.to_thread(build_palette_image, data)
-            reveal = await asyncio.to_thread(build_spawn_image, data, club_kind(club, "normal"), "normal")
+            reveal = await asyncio.to_thread(build_spawn_image, data, moon_kind(club, "normal"), "normal")
         except Exception:
             log.exception("Could not build the palette round for club %s", club.name)
             await interaction.followup.send("Couldn't load this club's image, try again.")
@@ -13988,7 +14072,7 @@ class ClubGame(commands.GroupCog, name=GUESS_GROUP):
         try:
             data = await asyncio.to_thread(read_image, club)
             piece = await asyncio.to_thread(build_piece_image, data)
-            reveal = await asyncio.to_thread(build_spawn_image, data, club_kind(club, tier), tier)
+            reveal = await asyncio.to_thread(build_spawn_image, data, moon_kind(club, tier), tier)
         except Exception:
             log.exception("Could not build the piece round for club %s", club.name)
             await interaction.followup.send("Couldn't load this club's image, try again.")
@@ -14018,7 +14102,7 @@ class ClubGame(commands.GroupCog, name=GUESS_GROUP):
                     best = (score, other, other_data)
             _, club, data = best
             shape = await asyncio.to_thread(build_silhouette_image, data)
-            reveal = await asyncio.to_thread(build_spawn_image, data, club_kind(club, "normal"), "normal")
+            reveal = await asyncio.to_thread(build_spawn_image, data, moon_kind(club, "normal"), "normal")
         except Exception:
             log.exception("Could not build the silhouette round for club %s", club.name)
             await interaction.followup.send("Couldn't load this club's image, try again.")
@@ -14034,7 +14118,7 @@ class ClubGame(commands.GroupCog, name=GUESS_GROUP):
         try:
             data = await asyncio.to_thread(read_image, club)
             frames = await asyncio.to_thread(build_zoom_frames, data)
-            reveal = await asyncio.to_thread(build_spawn_image, data, club_kind(club, "normal"), "normal")
+            reveal = await asyncio.to_thread(build_spawn_image, data, moon_kind(club, "normal"), "normal")
         except Exception:
             log.exception("Could not build the zoom round for club %s", club.name)
             await interaction.followup.send("Couldn't load this club's image, try again.")
@@ -14052,7 +14136,7 @@ class ClubGame(commands.GroupCog, name=GUESS_GROUP):
         try:
             data = await asyncio.to_thread(read_image, club)
             board = await asyncio.to_thread(build_scramble_image, data)
-            reveal = await asyncio.to_thread(build_spawn_image, data, club_kind(club, "normal"), "normal")
+            reveal = await asyncio.to_thread(build_spawn_image, data, moon_kind(club, "normal"), "normal")
         except Exception:
             log.exception("Could not build the scramble round for club %s", club.name)
             await interaction.followup.send("Couldn't load this club's image, try again.")
@@ -14067,7 +14151,7 @@ class ClubGame(commands.GroupCog, name=GUESS_GROUP):
     async def start_blur(self, interaction: discord.Interaction, club: Club, tier: str, now: float):
         try:
             data = await asyncio.to_thread(read_image, club)
-            image = await asyncio.to_thread(build_spawn_image, data, club_kind(club, tier), tier, BLUR_MAX_RADIUS)
+            image = await asyncio.to_thread(build_spawn_image, data, moon_kind(club, tier), tier, BLUR_MAX_RADIUS)
         except Exception:
             log.exception("Could not load the image for club %s", club.name)
             await interaction.followup.send("Couldn't load this club's image, try again.")
@@ -14100,7 +14184,7 @@ class ClubGame(commands.GroupCog, name=GUESS_GROUP):
     async def start_single(self, interaction: discord.Interaction, club: Club, tier: str, now: float):
         try:
             data = await asyncio.to_thread(read_image, club)
-            image = await asyncio.to_thread(build_spawn_image, data, club_kind(club, tier), tier, 0)
+            image = await asyncio.to_thread(build_spawn_image, data, moon_kind(club, tier), tier, 0)
         except Exception:
             log.exception("Could not load the image for club %s", club.name)
             await interaction.followup.send("Couldn't load this club's image, try again.")
@@ -14126,7 +14210,7 @@ class ClubGame(commands.GroupCog, name=GUESS_GROUP):
         sides = side_names(count)
         try:
             datas = [await asyncio.to_thread(read_image, club) for club in clubs]
-            items = [(datas[i], club_kind(clubs[i], tiers[i]), tiers[i]) for i in range(count)]
+            items = [(datas[i], moon_kind(clubs[i], tiers[i]), tiers[i]) for i in range(count)]
             image = await asyncio.to_thread(build_twin_image, items)
         except Exception:
             log.exception("Could not build the twin image")
@@ -17332,6 +17416,10 @@ async def setup(bot):
         await load_sibling("bank").setup(bot)
     except Exception:
         log.exception("Could not add the bank commands")
+    try:
+        await load_sibling("events").setup(bot)
+    except Exception:
+        log.exception("Could not add the events commands")
     try:
         await load_sibling("find").setup(bot)
     except Exception:
