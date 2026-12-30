@@ -406,37 +406,7 @@ def draw_detailed(skin: str, base: Image.Image) -> Image.Image:
         comp(bg, lay, 18)
         grain(bg, (PX0, PY0, PX1, PY1), 8); boards(bg, "sunset"); pitch_vignette(bg, 60); finish(bg, skin)
     elif skin == "lava":
-        lay = L(); d = ImageDraw.Draw(lay)  # a volcano with a glowing crater and an ash cloud
-        d.rectangle([0, 0, PW, PY0 - 16], fill=(22, 12, 14, 255))
-        d.polygon([(PW / 2 - 330, PY0 - 16), (PW / 2 - 70, 26), (PW / 2 + 70, 26), (PW / 2 + 330, PY0 - 16)], fill=(36, 22, 24, 255))
-        d.polygon([(PW / 2 - 60, 26), (PW / 2 + 60, 26), (PW / 2 + 36, 44), (PW / 2 - 36, 44)], fill=(255, 110, 30, 255))
-        for sx in (-1, 1): d.line([(PW / 2 + sx * 20, 40), (PW / 2 + sx * 60, PY0 - 16)], fill=(255, 100, 30, 255), width=4)
-        for x in (150, 420, 900, 1120): d.polygon([(x - 60, PY0 - 16), (x - 20, PY0 - 54), (x + 14, PY0 - 40), (x + 60, PY0 - 16)], fill=(30, 20, 22, 255))
-        comp(bg, lay); comp(bg, lay, 6)
-        header_fade(bg, 110)
-        lay = L(); d = ImageDraw.Draw(lay)
-        for _ in range(26):
-            x, y = rng.randint(200, PW - 200), rng.randint(2, 40); r_ = rng.randint(12, 26); d.ellipse([x - r_ * 2, y - r_, x + r_ * 2, y + r_], fill=(60, 48, 50, 110))
-        comp(bg, lay, 8)
-        lay = L(); d = ImageDraw.Draw(lay)  # lava rivers: thick glowing cracks that branch
-        def river(x, y, steps, w, ang=None):
-            ang = rng.uniform(0, 6.28) if ang is None else ang
-            for _ in range(steps):
-                ang += rng.uniform(-0.45, 0.45)  # a slow bend, so it flows like a river
-                nx, ny = x + math.cos(ang) * 22, y + math.sin(ang) * 22
-                if not (PX0 + 6 < nx < PX1 - 6 and PY0 + 6 < ny < PY1 - 6): break
-                d.line([(x, y), (nx, ny)], fill=(255, 80, 20, 235), width=w + 2); d.line([(x, y), (nx, ny)], fill=(255, 190, 80, 255), width=max(1, w - 1))
-                if w > 2 and rng.random() < 0.12: river(nx, ny, steps // 2, w - 1, ang + rng.choice((-0.9, 0.9)))
-                x, y = nx, ny
-        for _ in range(7): river(rng.randint(PX0 + 60, PX1 - 60), rng.randint(PY0 + 60, PY1 - 60), 14, 4)
-        comp(bg, lay, 5); comp(bg, lay)
-        lay = L(); d = ImageDraw.Draw(lay)
-        for _ in range(150):
-            x, y = rng.randint(PX0, PX1), rng.randint(PY0 - 30, PY1); s = rng.choice((1, 2, 2, 3)); d.ellipse([x - s, y - s, x + s, y + s], fill=rng.choice(((255, 180, 70, 230), (255, 120, 40, 220))))
-        for _ in range(40):
-            x, y = rng.randint(PX0, PX1), rng.randint(PY0, PY1); r_ = rng.randint(4, 12); d.ellipse([x - r_, y - r_ * 0.6, x + r_, y + r_ * 0.6], fill=(20, 14, 16, 160))
-        comp(bg, lay)
-        grain(bg, (PX0, PY0, PX1, PY1), 12); boards(bg, "lava"); pitch_vignette(bg, 110); finish(bg, skin)
+        CORE.load_sibling("skin_lava").lava_detail(bg)  # drawn by skin_lava.py: basalt plates, magma cracks, small flames round the border
     elif skin == "gold":
         lay = L(); d = ImageDraw.Draw(lay)  # a royal hall: arches with gold trim
         d.rectangle([0, 0, PW, PY0 - 16], fill=(10, 16, 40, 255))
@@ -480,35 +450,7 @@ def draw_detailed(skin: str, base: Image.Image) -> Image.Image:
         comp(bg, lay)
         grain(bg, (PX0, PY0, PX1, PY1), 6); pitch_vignette(bg, 30); finish(bg, skin)
     elif skin == "cage":
-        lay = L(); d = ImageDraw.Draw(lay)  # a street court at night: brick wall, graffiti
-        d.rectangle([0, 0, PW, PY0 - 16], fill=(34, 30, 34, 255))
-        for y in range(0, PY0 - 16, 12):
-            for x in range(-(y // 12 % 2) * 24, PW, 48): d.rectangle([x, y, x + 46, y + 10], outline=(52, 44, 46, 255))
-        for txt, x, col in (("DERBY", 120, (240, 150, 30)), ("FC", 480, (80, 200, 230)), ("CLASH", 760, (240, 70, 110)), ("1v1", 1100, (150, 230, 90))):
-            d.text((x, 14), txt, font=CORE.get_font(46), fill=col + (230,))
-        comp(bg, lay); header_fade(bg, 130)
-        lay = L(); d = ImageDraw.Draw(lay)  # chain-link fence on all four sides, posts and barbed wire
-        for (xa, ya, xb, yb) in ((PX0 - 22, PY0 - 16, PX1 + 22, PY0 - 2), ):
-            for x in range(xa, xb, 12):
-                d.line([(x, ya), (x + 12, yb)], fill=(150, 154, 164, 120), width=1); d.line([(x + 12, ya), (x, yb)], fill=(150, 154, 164, 120), width=1)
-        for x in range(PX0, PX1, 14): d.line([(x, PY0 - 3), (x + 7, PY0 + 5), (x + 14, PY0 - 3)], fill=(150, 154, 164, 210), width=2); d.line([(x, PY1 + 3), (x + 7, PY1 - 5), (x + 14, PY1 + 3)], fill=(150, 154, 164, 210), width=2)
-        for y in range(PY0, PY1, 14): d.line([(PX0 - 2, y), (PX0 + 6, y + 7), (PX0 - 2, y + 14)], fill=(150, 154, 164, 200), width=2); d.line([(PX1 + 2, y), (PX1 - 6, y + 7), (PX1 + 2, y + 14)], fill=(150, 154, 164, 200), width=2)
-        for x in range(PX0, PX1 + 1, 160): d.rectangle([x - 3, PY0 - 34, x + 3, PY0 - 2], fill=(110, 114, 124, 255))
-        for x in range(PX0, PX1, 22): d.ellipse([x, PY0 - 40, x + 8, PY0 - 32], outline=(120, 124, 134, 255), width=1)
-        comp(bg, lay)
-        lay = L(); d = ImageDraw.Draw(lay)  # puddles with a reflection, oil stains, cracks
-        for _ in range(7):
-            x, y = rng.randint(PX0 + 40, PX1 - 140), rng.randint(PY0 + 30, PY1 - 40); w = rng.randint(60, 130); d.ellipse([x, y, x + w, y + w // 4], fill=(70, 90, 120, 110)); d.arc([x + 6, y + 2, x + w - 6, y + w // 4 - 2], 200, 340, fill=(220, 230, 250, 120), width=2)
-        for _ in range(8): x, y = rng.randint(PX0, PX1), rng.randint(PY0, PY1); r_ = rng.randint(14, 34); d.ellipse([x - r_, y - r_ // 2, x + r_, y + r_ // 2], fill=(16, 14, 18, 100))
-        for _ in range(18):
-            x, y = rng.randint(PX0, PX1), rng.randint(PY0, PY1); pts = [(x, y)]
-            for _ in range(rng.randint(3, 7)): x += rng.randint(-30, 30); y += rng.randint(-14, 14); pts.append((x, y))
-            d.line(pts, fill=(12, 12, 14, 150), width=2)
-        comp(bg, lay)
-        lay = L(); d = ImageDraw.Draw(lay)  # floodlights
-        for cx in (PX0 + 60, PX1 - 60): d.rectangle([cx - 20, 6, cx + 20, 18], fill=(70, 72, 80, 255)); d.ellipse([cx - 30, 10, cx + 30, 40], fill=(255, 240, 190, 80))
-        comp(bg, lay, 6)
-        mow(bg, 10); grain(bg, (PX0, PY0, PX1, PY1), 14); pitch_vignette(bg, 100); finish(bg, skin)
+        CORE.load_sibling("skin_street").street_detail(bg)  # drawn by skin_street.py: a concrete street court with graffiti
     elif skin == "sangue":
         sangue_detail(bg)
     out = bg.convert("RGB")
