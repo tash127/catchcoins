@@ -641,6 +641,15 @@ SHOP_ITEMS = {
         "shop": "derby",
         "group": "ATTACKS",
     },
+    "blood_chest": {
+        "name": "Blood Moon Chest",
+        "emoji": "🩸",
+        "price": 5000,
+        "info": "1 sangue attack you don't own, all 10 equally likely. They only work in /sangue play. Open it from /club inventory",
+        "derby_cap": True,
+        "shop": "derby",
+        "group": "ATTACKS",
+    },
     "attack_token": {
         "name": "Attack Token",
         "emoji": "💥",
@@ -3586,6 +3595,139 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
     out = io.BytesIO()
     canvas.save(out, format="PNG")
     return out.getvalue()
+
+
+GRAVEYARD_KEY = "catchcoins_graveyard"  # extra_data: {club id: {tier: copies sacrificed}}
+GRAVEYARD_THEME = {"bg": (22, 8, 12), "slot": (24, 12, 16), "text": (236, 214, 214), "accent": (230, 90, 100), "line": (120, 40, 50)}
+
+
+def graveyard_of(extra_data) -> dict:
+    """The sacrificed copies of a player: {club id: {tier: count}} (only whole positive numbers are kept)."""
+    raw = (extra_data or {}).get(GRAVEYARD_KEY)
+    out: dict = {}
+    if not isinstance(raw, dict):
+        return out
+    for club_id, tiers in raw.items():
+        try:
+            cid = int(club_id)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(tiers, dict):
+            continue
+        kept = {t: int(n) for t, n in tiers.items() if (t in TIER_NAME or t == "normal") and isinstance(n, int) and n > 0}
+        if kept:
+            out[cid] = kept
+    return out
+
+
+async def bury_copies(user_id: int, club_id: int, tier: str, qty: int) -> None:
+    """Write sacrificed copies in the player's graveyard (/sacrifice graveyard)."""
+    if qty <= 0:
+        return
+    async with user_lock(user_id):
+        player, _ = await Player.objects.aget_or_create(discord_id=user_id)
+        extra = dict(player.extra_data or {})
+        grave = {str(k): dict(v) for k, v in graveyard_of(extra).items()}
+        tiers = grave.setdefault(str(club_id), {})
+        tiers[tier] = tiers.get(tier, 0) + int(qty)
+        extra[GRAVEYARD_KEY] = grave
+        player.extra_data = extra
+        await player.asave(update_fields=["extra_data"])
+
+
+def ghostly(logo: Image.Image) -> Image.Image:
+    """A club logo as a faded, reddish ghost."""
+    grey = ImageOps.grayscale(logo.convert("RGB"))
+    tinted = ImageOps.colorize(grey, (30, 10, 14), (205, 160, 165)).convert("RGBA")
+    alpha = logo.convert("RGBA").getchannel("A").point(lambda v: int(v * 0.62))
+    tinted.putalpha(alpha)
+    return tinted
+
+
+def build_graveyard_page(page, images) -> bytes:
+    """One page of /sacrifice graveyard: the gallery slots in a faded, ghost style on the Dark Void Market backdrop.
+    page["entries"]: (club, True, tier, number, copies, tiers) like the gallery."""
+    cols, rows = GALLERY_COLS, GALLERY_ROWS
+    sw, sh, pad, header = GALLERY_SLOT_W, GALLERY_SLOT_H, GALLERY_PAD, GALLERY_HEADER
+    theme = GRAVEYARD_THEME
+    width = cols * sw + (cols + 1) * pad
+    height = header + rows * sh + (rows + 1) * pad
+    try:
+        back = ImageOps.fit(load_sibling("market").backdrop().convert("RGB"), (width, height), method=Image.LANCZOS)
+        canvas = Image.alpha_composite(back.convert("RGBA"), Image.new("RGBA", (width, height), (0, 0, 0, 110))).convert("RGB")
+    except Exception:
+        log.exception("Could not draw the graveyard backdrop")
+        canvas = Image.new("RGB", (width, height), theme["bg"])
+    draw = ImageDraw.Draw(canvas, "RGBA")
+    draw.rectangle([0, 0, width, header - 8], fill=(10, 4, 6, 150))
+    album_font, title_font, count_font = get_font(30), get_font(58), get_font(40)
+    name_font, badge_font = get_font(25), get_font(22)
+    count_text = page["count_text"]
+    count_width = draw.textlength(count_text, font=count_font)
+    draw.text((pad, 14), fit_text(draw, page["album"], album_font, width - 2 * pad), font=album_font, fill=theme["accent"])
+    draw.text((pad, 52), "GRAVEYARD", font=title_font, fill=theme["text"], stroke_width=2, stroke_fill=(0, 0, 0, 220))
+    draw.text((width - pad - count_width, 66), count_text, font=count_font, fill=theme["accent"], stroke_width=2, stroke_fill=(0, 0, 0, 220))
+    draw.line([(pad, header - 8), (width - pad, header - 8)], fill=theme["line"], width=4)
+    for position, (club, _owned, tier, _number, count, marks) in enumerate(page["entries"]):
+        x = pad + (position % cols) * (sw + pad)
+        y = header + pad + (position // cols) * (sh + pad)
+        box = [x, y, x + sw, y + sh]
+        outline = tuple(int(c * 0.55) for c in TIER_OUTLINE.get(tier, (150, 60, 70)))
+        draw.rounded_rectangle(box, radius=22, fill=(14, 6, 9, 175), outline=outline + (255,), width=4)
+        data = images.get(club.id)
+        if data:
+            try:
+                with Image.open(io.BytesIO(data)) as source:
+                    logo = ImageOps.contain(source.convert("RGBA"), (sw - 40, sh - 100))
+                logo = ghostly(logo)
+                canvas.paste(logo, (x + (sw - logo.width) // 2, y + 36 + (sh - 100 - logo.height) // 2), logo)
+            except Exception:
+                log.exception("Could not draw a graveyard image")
+        name = fit_text(draw, club.name, name_font, sw - 24)
+        name_width = draw.textlength(name, font=name_font)
+        draw.text((x + (sw - name_width) / 2, y + sh - 44), name, font=name_font, fill=(214, 190, 192, 235), stroke_width=2, stroke_fill=(0, 0, 0, 210))
+        badge = f"x{count}"
+        badge_width = draw.textlength(badge, font=badge_font)
+        draw.rounded_rectangle([x + 10, y + 10, x + 10 + badge_width + 16, y + 38], radius=10, fill=(0, 0, 0, 170))
+        draw.text((x + 18, y + 12), badge, font=badge_font, fill=(235, 120, 126, 255))
+        draw_tier_symbols(canvas, draw, x + sw - 10, y + 8, marks)
+    for position in range(len(page["entries"]), cols * rows):  # an empty plot
+        x = pad + (position % cols) * (sw + pad)
+        y = header + pad + (position // cols) * (sh + pad)
+        draw.rounded_rectangle([x, y, x + sw, y + sh], radius=22, fill=(8, 3, 5, 70), outline=(90, 34, 42, 120), width=2)
+    out = io.BytesIO()
+    canvas.save(out, format="PNG")
+    return out.getvalue()
+
+
+def build_graveyard_pages(album, grave: dict, album_title: str):
+    """(pages, family_pages, clubs, copies) of the graveyard: the sacrificed clubs in the order of the album, 15 to a page, with no gaps."""
+    entries = []
+    family_starts: list = []
+    copies = 0
+    for title, members, _owned, _total in album.groups:
+        first = len(entries)
+        for club in members:
+            tiers = grave.get(club.id)
+            if not tiers:
+                continue
+            total = sum(tiers.values())
+            copies += total
+            best = next((t for t in ("supernova", "eclipse", "darkvoid", "cosmic", "prismatic", "shiny", "normal") if tiers.get(t)), "normal")
+            marks = owned_tiers(*(tiers.get(t, 0) for t in ("shiny", "prismatic", "cosmic", "eclipse", "supernova", "darkvoid")))
+            entries.append((club, True, best, album.numbers.get(club.id, 0), total, marks))
+        if title is not None and len(entries) > first:
+            family_starts.append((title, first))
+    pages = []
+    for start in range(0, len(entries), GALLERY_PER_PAGE):
+        pages.append(
+            {
+                "album": album_title,
+                "count_text": f"{copies} laid to rest",
+                "entries": entries[start : start + GALLERY_PER_PAGE],
+            }
+        )
+    return pages, {title: first // GALLERY_PER_PAGE for title, first in family_starts}, len(entries), copies
 
 
 def weighted_sample(items, weights, k):
@@ -6623,6 +6765,39 @@ class GalleryView(PagedView):
         embed.set_image(url="attachment://gallery.png")
         embed.set_footer(text=f"Page {self.page + 1}/{self.pages}")
         return embed, discord.File(io.BytesIO(png), filename="gallery.png")
+
+    async def show(self, interaction: discord.Interaction):
+        self.update_buttons()
+        await interaction.response.defer()
+        embed, file = await self.render()
+        await interaction.edit_original_response(embed=embed, attachments=[file], view=self)
+
+
+class GraveyardView(PagedView):
+    def __init__(self, user_id, pages_data, family_pages, album_title, clubs, copies):
+        super().__init__(user_id, len(pages_data), family_pages)
+        self.pages_data = pages_data
+        self.album_title = album_title
+        self.clubs = clubs
+        self.copies = copies
+
+    async def render(self):
+        page = self.pages_data[self.page]
+        images = {}
+        for club, *_ in page["entries"]:
+            try:
+                images[club.id] = await asyncio.to_thread(read_image, club)
+            except Exception:
+                log.exception("Could not load the image for club %s", club.name)
+        png = await asyncio.to_thread(build_graveyard_page, page, images)
+        embed = discord.Embed(
+            title="⚰️ Graveyard",
+            description=f"**{self.copies}** club{'s' if self.copies != 1 else ''} laid to rest on the altar ({self.clubs} different)",
+            color=discord.Color.from_rgb(150, 30, 42),
+        )
+        embed.set_image(url="attachment://graveyard.png")
+        embed.set_footer(text=f"Page {self.page + 1}/{self.pages} · x = copies sacrificed")
+        return embed, discord.File(io.BytesIO(png), filename="graveyard.png")
 
     async def show(self, interaction: discord.Interaction):
         self.update_buttons()
@@ -10246,6 +10421,7 @@ INVENTORY_NOTES = {
     "attack_box": "use it with the menu below",
     "attack_chest_plus": "use it with the menu below",
     "attack_chest_ultra": "use it with the menu below",
+    "blood_chest": "use it with the menu below",
     "attack_token": "use it with the menu below",
     "hp_token": "use it with the menu below",
     "odyssey_charm": "use it with the menu below",
@@ -10254,8 +10430,8 @@ INVENTORY_NOTES = {
 }
 
 
-USE_ITEMS = ("club_pack", "legacy_pack", "shiny_pack", "prismatic_pack", "cosmic_pack", "lottery_ticket", "gold_ticket", "rc_ticket", "rc_extreme_ticket", "attack_box", "attack_chest", "shard_box", "attack_chest_plus", "attack_chest_ultra", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # in the "Use an item" menu
-DERBY_USE_ITEMS = ("attack_box", "attack_chest", "attack_chest_plus", "attack_chest_ultra", "shard_box", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # opened by the Derby Clash file
+USE_ITEMS = ("club_pack", "legacy_pack", "shiny_pack", "prismatic_pack", "cosmic_pack", "lottery_ticket", "gold_ticket", "rc_ticket", "rc_extreme_ticket", "attack_box", "attack_chest", "shard_box", "attack_chest_plus", "attack_chest_ultra", "blood_chest", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # in the "Use an item" menu
+DERBY_USE_ITEMS = ("attack_box", "attack_chest", "attack_chest_plus", "attack_chest_ultra", "blood_chest", "shard_box", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # opened by the Derby Clash file
 USE_ITEM_TEXT = {
     "club_pack": "Open it: you get a random club",
     "legacy_pack": "Open it: you get a legacy club",
@@ -10271,6 +10447,7 @@ USE_ITEM_TEXT = {
     "shard_box": "Open it: you get a manager shard",
     "attack_chest_plus": "Open it: a rare, legendary or ultimate attack",
     "attack_chest_ultra": "Open it: a legendary or ultimate attack",
+    "blood_chest": "Open it: a sangue attack (for /sangue play)",
     "attack_token": "Choose an attack: +10 to the active club, +5 to the bench",
     "hp_token": "Choose a club: +25 HP for good",
     "odyssey_charm": "Open it: a random Odyssey Charm",
@@ -11527,7 +11704,7 @@ async def load_scout_rows() -> list[tuple[int, int, int, int]]:
 # /club help: every command of the package, sorted into categories
 # ---------------------------------------------------------------------------
 
-HELP_GROUPS = ("earncoins", GUESS_GROUP, CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "season", "bank", "find", "clubtrade", "bingo", "picks", "sacrifice", "transferagent", "champions", "adminclub")  # command groups that belong to the package
+HELP_GROUPS = ("earncoins", GUESS_GROUP, CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "sangue", "season", "bank", "find", "clubtrade", "bingo", "picks", "sacrifice", "events", "transferagent", "champions", "adminclub")  # command groups that belong to the package
 HELP_TOP: tuple = ()  # single commands (none left: the guess modes are all in /guess now) that belong to the package
 HELP_ADMIN = ("club resetprogress", "adminclub itemgive", "adminclub spawnchannel", "auction channel", "auction pingrole", "derbyclash grant", "bank channel", "transferagent channel", "transferagent postnow", "transferagent role", "earncoins admin")  # only shown to admins
 HELP_CATEGORIES = (
@@ -11536,8 +11713,8 @@ HELP_CATEGORIES = (
     ("🎁", "Rewards", ("earncoins daily", "earncoins weekly", "earncoins club", "earncoins income", "clubpack daily", "clubpack weekly", "picks daily", "picks weekly", "club pass", "quests daily", "quests weekly", "club rankup")),
     ("🔍", "Guessing", tuple(f"{GUESS_GROUP} {mode}" for mode in GUESS_MODES) + ("club puzzle", "club puzzle-hard")),
     ("⚽", "Penalties & Matches", ("penalty", "club quickmatch")),
-    ("🎮", "Games", ("redcard", "find", "club lottery", "club scout", "sacrifice altar", "sacrifice market", "club coindrop", "bingo card")),
-    ("⚔️", "Derby Clash", ("derbyclash",)),
+    ("🎮", "Games", ("redcard", "find", "club lottery", "club scout", "sacrifice altar", "sacrifice market", "sacrifice graveyard", "events list", "club coindrop", "bingo card")),
+    ("⚔️", "Derby Clash", ("derbyclash", "sangue")),
     ("🏟️", "Season", ("season setup", "season league", "season start", "season matchday", "season table", "season fixtures", "season brackets", "season cup", "season opponent", "season team", "season prizes", "season history", "season abandon", "champions matchday", "champions groups", "champions bracket", "champions tie", "champions abandon")),
 )
 
@@ -11745,6 +11922,11 @@ async def sacrifice_copies(user_id: int, bounty_id: int, tier: str, qty: int):
                 await stock_listing(bounty.club_id)
             except Exception:
                 log.exception("Could not put the sacrificed copies in the Dark Void Market")
+    if taken > 0:
+        try:
+            await bury_copies(user_id, bounty.club_id, tier, taken)
+        except Exception:
+            log.exception("Could not write the sacrificed copies in the graveyard")
     total = coins * taken
     bonus = BOUNTY_FINISH_BONUS if finished else 0
     total += bonus
@@ -17131,6 +17313,27 @@ class BountyGroup(commands.GroupCog, name="sacrifice"):
     def __init__(self, bot):
         self.bot = bot
 
+    @app_commands.command(name="graveyard", description="See every club you have sacrificed, like your gallery")
+    async def graveyard(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        grave = graveyard_of(player.extra_data)
+        if not grave:
+            await interaction.followup.send(f"Your graveyard is empty. Clubs you give to the altar (/sacrifice altar) will rest here from now on.")
+            return
+        album = await load_groups(player)
+        album_title = clean_title((player.extra_data or {}).get(TITLE_KEY, ""))
+        if not album_title:
+            name = clean_title(interaction.user.display_name, 18)
+            album_title = f"{name}'s album" if name else "My album"
+        pages, family_pages, clubs, copies = build_graveyard_pages(album, grave, album_title)
+        if not pages:
+            await interaction.followup.send("Your graveyard is empty.")
+            return
+        view = GraveyardView(interaction.user.id, pages, family_pages, album_title, clubs, copies)
+        embed, file = await view.render()
+        view.message = await interaction.followup.send(embed=embed, file=file, view=view, wait=True)
+
     @app_commands.command(name="altar", description="Sacrifice clubs on the altar to the running bounties for coins")
     async def list_bounties(self, interaction: discord.Interaction):
         """Sacrifice clubs on the altar to the running bounties for coins. When one is full, a new one appears."""
@@ -17416,6 +17619,10 @@ async def setup(bot):
         await load_sibling("bank").setup(bot)
     except Exception:
         log.exception("Could not add the bank commands")
+    try:
+        await load_sibling("sangue").setup(bot)
+    except Exception:
+        log.exception("Could not add the Sangue commands")
     try:
         await load_sibling("events").setup(bot)
     except Exception:
