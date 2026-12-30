@@ -68,11 +68,11 @@ ROULETTE_SQUADS = {  # the bot's squad in Roulette, one entry per club: a versio
 }
 STANDARD_SQUADS = {  # the bot's squad in standard matches, one entry per club (see plan_from_kinds)
     "easy": ("legacy", "normal", "normal"),
-    "medium": ("shiny", "shiny", "shiny"),
-    "hard": ("legacy-prismatic", "shiny", "legacy"),
-    "extreme": ("prismatic", "cosmic", "legacy-shiny"),
+    "medium": ("legacy-shiny", "prismatic", "cosmic"),  # 150 + 150 + 175 = 475 HP
+    "hard": ("legacy-cosmic", "cosmic", "darkvoid"),  # 200 + 175 + 250 = 625 HP
+    "extreme": ("legacy-eclipse", "legacy-darkvoid", "cosmic"),  # 325 + 275 + 175 = 775 HP
 }
-SKIN_ORDER = ("classic", "night", "snow", "sand", "neon", "tidebound", "sunset", "lava", "gold", "cherry", "cage")
+SKIN_ORDER = ("classic", "night", "snow", "sand", "neon", "tidebound", "sunset", "lava", "gold", "cherry", "cage", "sangue")
 SKIN_NAMES = {"sangue": "Sangue", "classic": "Classic", "night": "Night Match", "snow": "Snow Pitch", "sand": "Sandy Beach", "neon": "Neon Grid", "tidebound": "Tidebound", "sunset": "Sunset", "lava": "Lava Field", "gold": "Gold Cup", "cherry": "Cherry Blossom", "cage": "Street Cage"}
 SKIN_EMOJI = {"sangue": "🔴", "classic": "🟩", "night": "🌙", "snow": "❄️", "sand": "🏖️", "neon": "🟣", "tidebound": "🌊", "sunset": "🌅", "lava": "🌋", "gold": "🏆", "cherry": "🌸", "cage": "⛓️"}
 LIGHT_SKINS = ("snow", "sand")  # names and BENCH get a dark outline on these
@@ -848,7 +848,7 @@ def draw_skin_plain(skin: str) -> Image.Image:
             for _ in range(rng.randint(3, 6)):
                 x += rng.randint(-28, 28)
                 y += rng.randint(-28, 28)
-                pts.append((x, y))
+                pts.append((x, max(PY0, y)))  # never up into the header band
             cd.line(pts, fill=(255, 120, 30, 200), width=2)
         _overlay(bg, cr, 1)
         d = ImageDraw.Draw(bg)
@@ -915,7 +915,7 @@ def draw_skin(skin: str) -> Image.Image:
 
 
 def pitch_background(skin: str = "classic") -> Image.Image:
-    skin = skin if (skin in SKIN_ORDER or skin == "sangue") else "classic"  # "sangue" is only used by /sangue play (nobody owns it)
+    skin = skin if skin in SKIN_ORDER else "classic"  # Sangue is an arena skin like the others (and /sangue play always uses it)
     if skin not in _PITCH_CACHE:
         _PITCH_CACHE[skin] = draw_skin(skin)
     return _PITCH_CACHE[skin].copy()
