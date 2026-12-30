@@ -8,11 +8,11 @@ from dataclasses import dataclass, field
 # Tiers and numbers
 # ---------------------------------------------------------------------------
 
-TIERS = ("starter", "common", "rare", "legendary", "ultimate")
-TIER_NAME = {"starter": "Starter", "common": "Common", "rare": "Rare", "legendary": "Legendary", "ultimate": "Ultimate"}
-TIER_DOT = {"starter": "⚪", "common": "🟢", "rare": "🔵", "legendary": "🟣", "ultimate": "🟡"}
-TIER_RGB = {"starter": (150, 152, 160), "common": (80, 190, 100), "rare": (70, 140, 230), "legendary": (165, 95, 225), "ultimate": (235, 190, 50)}
-TIER_COOLDOWN = {"starter": 0, "common": 0, "rare": 2, "legendary": 3, "ultimate": 5}  # an attack can be used once every N of your turns
+TIERS = ("starter", "common", "rare", "legendary", "ultimate", "sangue")  # sangue: the red attacks that only work in /sangue play (they are not in ATTACK_LIST)
+TIER_NAME = {"starter": "Starter", "common": "Common", "rare": "Rare", "legendary": "Legendary", "ultimate": "Ultimate", "sangue": "Sangue"}
+TIER_DOT = {"starter": "⚪", "common": "🟢", "rare": "🔵", "legendary": "🟣", "ultimate": "🟡", "sangue": "🔴"}
+TIER_RGB = {"starter": (150, 152, 160), "common": (80, 190, 100), "rare": (70, 140, 230), "legendary": (165, 95, 225), "ultimate": (235, 190, 50), "sangue": (214, 40, 52)}
+TIER_COOLDOWN = {"starter": 0, "common": 0, "rare": 2, "legendary": 3, "ultimate": 5, "sangue": 2}  # a sangue attack sets its own (see Attack.cd)  # an attack can be used once every N of your turns
 CHEST_ODDS = {"common": 58, "rare": 30, "legendary": 10, "ultimate": 2}  # percent, for an attack chest (fixed, not in admin)
 
 SLOTS = 4  # attacks per club; slots 1-3 take anything but an ultimate, slot 4 only a legendary or an ultimate
@@ -131,10 +131,14 @@ class Attack:
     golden: bool = False  # when it knocks out their active club you attack again straight away; that extra attack can't give another (Golden Goal)
     fresh: bool = False  # all your rare and legendary attacks are ready again (Fresh Legs)
     heal_all: int = 0  # heal every living club of yours this much (Fan Chant)
+    cd: int = -1  # this attack's own cooldown (a sangue attack: 2 or 4); -1 = the one of its rarity
+    random_distinct: bool = False  # random_hit hits different clubs each time (Nine Lives)
+    seal: bool = False  # their clubs can't use sangue attacks on their next turn (Sigil Seal)
+    red: bool = False  # knocks out one of their living Dark Void clubs, active or bench, picked at random (a block stops it) (RED)
 
     @property
     def cooldown(self) -> int:
-        return TIER_COOLDOWN[self.tier]
+        return self.cd if self.cd >= 0 else TIER_COOLDOWN[self.tier]
 
     @property
     def dot(self) -> str:
@@ -251,7 +255,23 @@ ATTACK_LIST = (
     _a("starburst", "Starburst", "ultimate", "500 to a supernova club of theirs (even on the bench), else 200 to a random club", starburst=500, starburst_else=200),
     _a("roulette", "Russian Roulette", "ultimate", "Knocks out their club with the most HP (a block stops it), 50% chance yours faints too", roulette=True),
 )
+# Sangue attacks: only for /sangue play (loadouts made with /sangue setup). Not in ATTACK_LIST, so chests, Roulette, bots, Season and the normal loadout never see them.
+# The 5 weakest can be used once every 2 turns, the 5 strongest once every 4. A Blood Moon Chest gives one you don't own, all equally likely.
+SANGUE_LIST = (
+    _a("bite", "Bite", "sangue", "10 to the active club", active=10, cd=2),
+    _a("bloodbite", "Blood Bite", "sangue", "30 to the active club", active=30, cd=2),
+    _a("bloodstrike", "Blood Strike", "sangue", "50 to the active club", active=50, cd=2),
+    _a("transfusion", "Transfusion", "sangue", "30 to the active club and heal your active club 30 HP", active=30, heal=30, cd=2),
+    _a("leech", "Leech", "sangue", "10 to every club each turn for 3 turns", drain=10, drain_turns=3, drain_all=True, cd=2),
+    _a("bloodbath", "Bloodbath", "sangue", "100 to the active club", active=100, cd=4),
+    _a("ninelives", "Nine Lives", "sangue", "90 to 2 different random clubs of theirs", random_hit=90, random_times=2, random_distinct=True, cd=4),
+    _a("pentagram", "Pentagram", "sangue", "50 to every club", all_each=50, cd=4),
+    _a("sigilseal", "Sigil Seal", "sangue", "0 damage, they can't use any sangue attack on their next turn", seal=True, cd=4),
+    _a("red", "RED", "sangue", "Knocks out one of their Dark Void clubs, active or bench (a block stops it)", red=True, cd=4),
+)
+SANGUE_KEYS = tuple(a.key for a in SANGUE_LIST)
 ATTACKS = {a.key: a for a in ATTACK_LIST}
+ATTACKS.update({a.key: a for a in SANGUE_LIST})
 # not in any list: what OHHHH AGAIN AGAIN does when you haven't attacked yet
 FALLBACK = Attack(key="again50", name="OHHHH AGAIN AGAIN", tier="starter", info="50 to the active club", active=50)
 
@@ -309,8 +329,9 @@ def box_options(owned) -> list:
     return options[:3]
 
 
-def validate_loadout(slots, owned=None) -> str | None:
-    """None when a club's four slots are fine, else the reason they aren't."""
+def validate_loadout(slots, owned=None, sangue: bool = False) -> str | None:
+    """None when a club's four slots are fine, else the reason they aren't. Sangue attacks only pass with `sangue` (the /sangue setup loadouts),
+    and there they may go in any slot, slot 4 included."""
     slots = list(slots) + [None] * (SLOTS - len(slots))
     if len(slots) != SLOTS:
         return "A club has 4 attack slots."
@@ -321,8 +342,10 @@ def validate_loadout(slots, owned=None) -> str | None:
         return "That attack doesn't exist."
     if len(set(chosen)) != len(chosen):
         return "A club can't have the same attack twice."
-    if slots[ULTIMATE_SLOT] is not None and ATTACKS[slots[ULTIMATE_SLOT]].tier not in ("legendary", "ultimate"):
-        return "Slot 4 only takes a legendary or an ultimate attack."
+    if not sangue and any(ATTACKS[s].tier == "sangue" for s in chosen):
+        return "Sangue attacks only work in /sangue play. Put them on your clubs with /sangue setup."
+    if slots[ULTIMATE_SLOT] is not None and ATTACKS[slots[ULTIMATE_SLOT]].tier not in (("legendary", "ultimate", "sangue") if sangue else ("legendary", "ultimate")):
+        return "Slot 4 only takes a legendary or an ultimate attack." if not sangue else "Slot 4 only takes a legendary, an ultimate or a sangue attack."
     if any(ATTACKS[s].tier == "ultimate" for s in slots[:ULTIMATE_SLOT] if s is not None):
         return "An ultimate attack only goes in slot 4."
     if sum(1 for s in chosen if ATTACKS[s].tier == "legendary") > MAX_LEGENDARY:
@@ -445,6 +468,8 @@ class BSide:
     frost_turns: int = 0  # this side's clubs can't heal for this many of its turns (Frostbite)
     fridge_turns: int = 0  # the other side's rare attacks do nothing to this side's clubs for this many of its turns (Lucky Fridge)
     bonus_turn: bool = False  # this side's current attack is the extra one a Golden Goal gave
+    halve: bool = False  # Sangue mode: this side's clubs take half damage from every attack that isn't a sangue attack (the Dark Void bot)
+    no_sangue: int = 0  # this side can't use sangue attacks for this many of its turns (Sigil Seal)
 
     @property
     def is_bot(self) -> bool:
@@ -537,6 +562,8 @@ class Battle:
             return "No fainted club"
         if atk.goodbye and not [i for i in s.alive_clubs() if i != s.active]:
             return "Your last club"
+        if atk.tier == "sangue" and s.no_sangue > 0:
+            return "Sealed this turn"
         return ""
 
     def combo_firsts(self, side: int, ambi_slot: int) -> list:
@@ -663,7 +690,7 @@ class Battle:
             mine = [d for d in c.drains if d["owner"] == me and not d.get("self")]
             if not c.alive or not mine:
                 continue
-            dmg = sum(d["dmg"] for d in mine)
+            dmg = sum((d["dmg"] if (d.get("sangue") or not fs.halve) else max(1, d["dmg"] // 2)) for d in mine)  # the Dark Void bot takes half from normal drains
             guard = fs.guard
             if guard and guard["kind"] == "fort":
                 dmg = 0
@@ -755,6 +782,9 @@ class Battle:
             dmg = max(0, dmg - hurt.take_mod)
         if hurt.home_guard and dmg > 0:
             dmg = max(0, dmg - hurt.home_guard)
+        if hurt.halve and dmg > 0 and atk.tier != "sangue":  # Sangue mode: Dark Void bot clubs take half from everything but sangue attacks
+            dmg = max(1, dmg // 2)
+            note = (note + ", " if note else "") + "halved"
         target.hp = max(0, target.hp - dmg)
         return dmg, mult, note
 
@@ -875,6 +905,8 @@ class Battle:
             me.weak_turns -= 1
         if me.frost_turns > 0:  # Frostbite
             me.frost_turns -= 1
+        if me.no_sangue > 0:  # Sigil Seal wears off after the sealed side's turn
+            me.no_sangue -= 1
         if foe.fridge_turns > 0:  # Lucky Fridge
             foe.fridge_turns -= 1
         for k in [key] + used:
@@ -1020,11 +1052,16 @@ class Battle:
             if atk.bench_most and bench:
                 hit(max(bench, key=lambda i: (snapshot[i], -i)), atk.bench_most)
             if atk.random_hit:
+                hit_before: list = []
                 for _ in range(atk.random_times):
                     still = hurt.alive_clubs()
+                    if atk.random_distinct:  # Nine Lives: a different club each time (fewer hits when fewer clubs are up)
+                        still = [i for i in alive if i not in hit_before and hurt.clubs[i].alive]
                     if not still:
                         break
-                    hit(self.rng.choice(still if atk.random_times > 1 else alive), atk.random_hit)
+                    pick = self.rng.choice(still if atk.random_times > 1 else alive)
+                    hit_before.append(pick)
+                    hit(pick, atk.random_hit)
             if atk.pincer:  # the club with the most HP and the club with the least HP (a different one when there are two or more)
                 top = max(alive, key=lambda i: (snapshot[i], -i))
                 low = min(alive, key=lambda i: (snapshot[i], i))
@@ -1055,6 +1092,27 @@ class Battle:
                     entry[0] += victim.hp
                     entry[2] = "knocked out outright"
                     victim.hp = 0
+            if atk.red:  # RED: one of their living Dark Void clubs, active or bench, picked at random, is knocked out unless a block stops it
+                reds = [i for i in alive if hurt.clubs[i].tier == "darkvoid"]
+                if not reds:
+                    events.append("🔴 RED finds no Dark Void club to knock out.")
+                else:
+                    victim_i = self.rng.choice(reds)
+                    victim = hurt.clubs[victim_i]
+                    guard = hurt.guard if (hurt.guard and not atk.ignore_guard and not me.sharp_active and not reflected) else None
+                    stopped = bool(guard) and (
+                        guard["kind"] in ("low", "roar", "fort")
+                        or (guard["kind"] == "dummy" and bool(guard.get("miss")) and victim_i == active_index)
+                        or (guard["kind"] == "loose" and victim.tier == "normal"))
+                    if not guard and not reflected and not me.sharp_active and hurt.bench_turns > 0 and victim_i != hurt.active:
+                        stopped = True
+                    if stopped:
+                        events.append(f"🛡️ RED is stopped by a block: {victim.name} stays up.")
+                    else:
+                        entry = hits.setdefault(victim_i, [0, 1.0, ""])
+                        entry[0] += victim.hp
+                        entry[2] = "knocked out outright"
+                        victim.hp = 0
             if atk.key in me.attack_tokens:  # the Attack Token: extra damage on top of whatever the attack does
                 hit(active_index, TOKEN_ACTIVE, boost=False)
                 for i in bench:
@@ -1183,7 +1241,7 @@ class Battle:
                 target = hurt.clubs[i]
                 if not atk.stack:
                     target.drains = [d for d in target.drains if not (d["key"] == atk.key and d["owner"] == help_i)]
-                target.drains.append({"key": atk.key, "name": atk.name, "dmg": atk.drain, "turns": atk.drain_turns, "owner": help_i})
+                target.drains.append({"key": atk.key, "name": atk.name, "dmg": atk.drain, "turns": atk.drain_turns, "owner": help_i, "sangue": atk.tier == "sangue"})
             if targets:
                 events.append(f"{DRAIN_DOT} {atk.name} keeps draining for {atk.drain_turns} turns.")
         if atk.self_drain and atk.self_drain_turns and not missed:
@@ -1224,6 +1282,9 @@ class Battle:
                 hurt.weak_turns = atk.weaken_turns
                 events.append(f"😠 {hurt.name}'s next {atk.weaken_turns} attacks do {atk.weaken} less damage.")
         if not missed and not shielded:
+            if atk.seal:
+                hurt.no_sangue = 1
+                events.append(f"🔴 Sigil Seal: {hurt.name} can't use sangue attacks on their next turn.")
             if atk.negate:
                 hurt.woodwork = True
                 events.append(f"🪵 {hurt.name}'s next attack does nothing if it is a starter or common.")
@@ -1370,6 +1431,8 @@ class Battle:
             me.frost_turns -= 1
         if me.weak_turns > 0:
             me.weak_turns -= 1
+        if me.no_sangue > 0:
+            me.no_sangue -= 1
         for c in me.clubs:
             for k in list(c.cd):
                 if c.cd[k] > 0:
@@ -1446,6 +1509,8 @@ def _score(battle: Battle, side: int, slot: int, rng) -> float:
         score += 14
     if atk.lock:
         score += 10
+    if atk.seal:  # Sigil Seal is worth more the more sangue attacks they carry
+        score += 6 * sum(1 for c in battle.sides[foe].clubs if c.alive for k in c.attacks if k and ATTACKS[k].tier == "sangue")
     mine_active = battle.active_club(side)
     low = mine_active.hp < 0.4 * mine_active.max_hp
     if atk.guard == "intercept":
@@ -1651,3 +1716,36 @@ def bot_kit(difficulty: str, rng=None, boss: bool = False) -> list:
     if boss:
         return rng.sample(commons, 1) + rng.sample(rares, 1) + [first_legend, rng.choice(BOSS_ULTIMATES)]
     return rng.sample(commons, 1) + rng.sample(rares, 1) + [first_legend, second_legend]
+
+
+# ---------------------------------------------------------------------------
+# Sangue mode: the Dark Void bot
+# ---------------------------------------------------------------------------
+
+SANGUE_BOT_NAME = "Dark Void bot"
+
+
+def sangue_bot_kit(rng=None) -> list:
+    """The attacks of one Dark Void bot club in /sangue play: 1 starter and 3 different random sangue attacks."""
+    rng = rng or random
+    return [rng.choice(STARTERS)] + rng.sample(SANGUE_KEYS, 3)
+
+
+def sangue_loadout_fix(slots, owned) -> list:
+    """A saved Sangue loadout cut down to what the player owns: always 4 slots, slots 1-3 filled (a starter takes the place of anything missing),
+    nothing twice, an ultimate only in slot 4. Falls back to the default loadout if it still isn't valid."""
+    have = set(owned) | set(STARTERS)
+    slots = (list(slots) + [None] * SLOTS)[:SLOTS]
+    slots = [k if (k in ATTACKS and k in have) else None for k in slots]
+    for i in range(3):
+        if slots[i] is not None and ATTACKS[slots[i]].tier == "ultimate":
+            slots[i] = None
+    if slots[ULTIMATE_SLOT] is not None and ATTACKS[slots[ULTIMATE_SLOT]].tier not in ("legendary", "ultimate", "sangue"):
+        slots[ULTIMATE_SLOT] = None
+    slots = [k if k not in slots[:i] else None for i, k in enumerate(slots)]  # the same attack twice: the first one stays
+    for i in range(3):
+        if slots[i] is None:
+            slots[i] = next((k for k in STARTERS if k not in slots), None)
+    if validate_loadout(slots, have, sangue=True) is not None:
+        return list(DEFAULT_LOADOUT)
+    return slots
