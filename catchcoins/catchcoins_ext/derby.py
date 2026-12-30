@@ -32,6 +32,7 @@ GRANT_ITEMS = {  # /derbyclash grant: the kinds that hand out a stored item: kin
     "chest": ("attack_chest", "Attack Chest"),
     "chestplus": ("attack_chest_plus", "Attack Chest Plus"),
     "chestultra": ("attack_chest_ultra", "Ultra Attack Chest"),
+    "bloodchest": ("blood_chest", "Blood Moon Chest"),
     "shardbox": ("shard_box", "Manager Shard Box"),
     "atktoken": ("attack_token", "Attack Token"),
     "hptoken": ("hp_token", "HP Token"),
@@ -46,7 +47,10 @@ DIFF_NAME = {"easy": "Easy", "medium": "Medium", "hard": "Hard", "extreme": "Ext
 DIFF_EMOJI = {"easy": "🟢", "medium": "🟡", "hard": "🟠", "extreme": "🔴"}
 CHEST_PRICE = 2000
 SHARD_BOX_PRICE = 3000
-DERBY_ITEMS = ("attack_box", "attack_chest", "attack_chest_plus", "attack_chest_ultra", "shard_box", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # stored items this file opens
+DERBY_ITEMS = ("attack_box", "attack_chest", "attack_chest_plus", "attack_chest_ultra", "blood_chest", "shard_box", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # stored items this file opens
+SANGUE_COOLDOWN_MINUTES = 120  # /sangue play: once every 2 hours
+SANGUE_COINS = 2500  # the prize for beating the Dark Void bot (plus a normal copy of each club on the first page of the altar)
+SANGUE_SQUAD = 3  # Dark Void clubs needed
 HP_TOKEN_HP = 25  # an HP Token adds this much HP to one copy of a club (a club in one version)
 TOKEN_BUY_LIMIT = 2  # HP tokens and Attack tokens that can be BOUGHT (gifts don't count)
 CHEST_PLUS_ODDS = (("rare", 65), ("legendary", 30), ("ultimate", 5))
@@ -69,8 +73,8 @@ STANDARD_SQUADS = {  # the bot's squad in standard matches, one entry per club (
     "extreme": ("prismatic", "cosmic", "legacy-shiny"),
 }
 SKIN_ORDER = ("classic", "night", "snow", "sand", "neon", "tidebound", "sunset", "lava", "gold", "cherry", "cage")
-SKIN_NAMES = {"classic": "Classic", "night": "Night Match", "snow": "Snow Pitch", "sand": "Sandy Beach", "neon": "Neon Grid", "tidebound": "Tidebound", "sunset": "Sunset", "lava": "Lava Field", "gold": "Gold Cup", "cherry": "Cherry Blossom", "cage": "Street Cage"}
-SKIN_EMOJI = {"classic": "🟩", "night": "🌙", "snow": "❄️", "sand": "🏖️", "neon": "🟣", "tidebound": "🌊", "sunset": "🌅", "lava": "🌋", "gold": "🏆", "cherry": "🌸", "cage": "⛓️"}
+SKIN_NAMES = {"sangue": "Sangue", "classic": "Classic", "night": "Night Match", "snow": "Snow Pitch", "sand": "Sandy Beach", "neon": "Neon Grid", "tidebound": "Tidebound", "sunset": "Sunset", "lava": "Lava Field", "gold": "Gold Cup", "cherry": "Cherry Blossom", "cage": "Street Cage"}
+SKIN_EMOJI = {"sangue": "🔴", "classic": "🟩", "night": "🌙", "snow": "❄️", "sand": "🏖️", "neon": "🟣", "tidebound": "🌊", "sunset": "🌅", "lava": "🌋", "gold": "🏆", "cherry": "🌸", "cage": "⛓️"}
 LIGHT_SKINS = ("snow", "sand")  # names and BENCH get a dark outline on these
 FRIEND_ASK_SECONDS = 60
 STARTER_PICK_SECONDS = 60
@@ -91,7 +95,7 @@ DEFAULT_REWARDS = {  # used when the admin panel has no rows (coins, [(item, amo
     "loss": (100, [("lottery_ticket", 1)]),
 }
 
-COOLDOWN_MODES = ("easy", "medium", "hard", "extreme", "friend", "roulette", "roulette_friend", "odyssey")  # each one has its own cooldown (roulette and odyssey set their own length)
+COOLDOWN_MODES = ("easy", "medium", "hard", "extreme", "friend", "roulette", "roulette_friend", "odyssey", "sangue")  # each one has its own cooldown (roulette and odyssey set their own length)
 TIER_ORDER = ("normal", "shiny", "prismatic", "cosmic", "darkvoid", "eclipse", "supernova")
 TIER_TEXT = {"normal": "⚪ Normal", "shiny": "💎 Shiny", "prismatic": "🌈 Prismatic", "cosmic": "🌌 Cosmic", "darkvoid": "⛓️ Dark Void", "eclipse": "🌑 Eclipse", "supernova": "🔮 Supernova"}
 
@@ -131,6 +135,7 @@ def blank_derby() -> dict:
         "odyssey": {"run": None},  # a saved Odyssey run, if one is in progress
         "last": {},  # mode (easy, medium, hard, extreme, friend) -> when the last match of that kind ended (ISO)
         "versions": {},  # club id (text) -> the version (tier) to use in matches; missing = your best
+        "sangue": {"owned": [], "loadouts": {}, "squad": [], "wins": 0, "plays": 0},  # /sangue: the red attacks you own, their own loadouts, the 3 Dark Void clubs, results
         "box_given": False,
         "box_opened": False,
     }
@@ -140,7 +145,7 @@ def normalise_slots(slots) -> list:
     """A saved loadout as exactly 4 slots: unknown attacks dropped, an ultimate found anywhere but slot 4 (older saves had a 5th slot)
     moves to slot 4 if it is empty (a legendary already there stays), slots 1-3 never empty."""
     saved = [A.RENAMED.get(s, s) for s in list(slots)]
-    saved = [s if s in A.ATTACKS else None for s in saved]
+    saved = [s if (s in A.ATTACKS and s not in A.SANGUE_KEYS) else None for s in saved]  # sangue attacks have their own loadouts
     last = A.ULTIMATE_SLOT
     slots = (saved + [None] * A.SLOTS)[: A.SLOTS]
     spare = [s for i, s in enumerate(saved) if s and A.ATTACKS[s].tier == "ultimate" and i != last]
@@ -170,7 +175,7 @@ def get_derby(extra_data) -> dict:
     owned = raw.get("attacks")
     if isinstance(owned, list):
         owned = [A.RENAMED.get(k, k) for k in owned]
-        data["attacks"] = [k for k in dict.fromkeys(owned) if k in A.ATTACKS and A.ATTACKS[k].tier != "starter"]
+        data["attacks"] = [k for k in dict.fromkeys(owned) if k in A.ATTACKS and A.ATTACKS[k].tier != "starter" and k not in A.SANGUE_KEYS]
     loadouts = raw.get("loadouts")
     if isinstance(loadouts, dict):
         for key, slots in loadouts.items():
@@ -230,6 +235,20 @@ def get_derby(extra_data) -> dict:
     versions = raw.get("versions")
     if isinstance(versions, dict):
         data["versions"] = {str(k): v for k, v in versions.items() if v in TIER_ORDER}
+    sangue = raw.get("sangue")
+    if isinstance(sangue, dict):
+        owned_s = sangue.get("owned")
+        if isinstance(owned_s, list):
+            data["sangue"]["owned"] = [k for k in dict.fromkeys(owned_s) if k in A.SANGUE_KEYS]
+        loads = sangue.get("loadouts")
+        if isinstance(loads, dict):
+            data["sangue"]["loadouts"] = {str(k): [x if (x is None or x in A.ATTACKS) else None for x in v][: A.SLOTS] for k, v in loads.items() if isinstance(v, list)}
+        squad_s = sangue.get("squad")
+        if isinstance(squad_s, list):
+            data["sangue"]["squad"] = [c for c in dict.fromkeys(squad_s) if isinstance(c, int)][:SANGUE_SQUAD]
+        for key in ("wins", "plays"):
+            if isinstance(sangue.get(key), int) and sangue[key] > 0:
+                data["sangue"][key] = sangue[key]
     data["box_given"] = bool(raw.get("box_given"))
     if "box_opened" in raw:
         data["box_opened"] = bool(raw["box_opened"])
@@ -465,7 +484,8 @@ async def shop_caps(extra_data) -> dict:
     except Exception:
         log.exception("Could not count the missing shards")
         shards_left = 0
-    return {"attack_chest": attacks_left, "attack_chest_plus": plus_left, "attack_chest_ultra": ultra_left, "shard_box": shards_left, "arena_skin": skins_left, "odyssey_charm": charms_left}
+    blood_left = len([k for k in A.SANGUE_KEYS if k not in derby["sangue"]["owned"]])
+    return {"attack_chest": attacks_left, "attack_chest_plus": plus_left, "attack_chest_ultra": ultra_left, "blood_chest": blood_left, "shard_box": shards_left, "arena_skin": skins_left, "odyssey_charm": charms_left}
 
 
 def coach_picture(coach: Coach, size: int) -> Image.Image:
@@ -741,7 +761,10 @@ def draw_skin_plain(skin: str) -> Image.Image:
     rng = random.Random(7)  # the same dots every time
     bg = Image.new("RGB", (PW, PH), (20, 24, 34))
     d = ImageDraw.Draw(bg)
-    if skin == "night":
+    if skin == "sangue":
+        _stripes(d, (34, 10, 16), (42, 12, 20))
+        _lines(d, (226, 104, 104), 4)
+    elif skin == "night":
         _stripes(d, (14, 62, 44), (17, 70, 50))
         _lines(d, (170, 205, 235))
         vg = _blank()
@@ -892,7 +915,7 @@ def draw_skin(skin: str) -> Image.Image:
 
 
 def pitch_background(skin: str = "classic") -> Image.Image:
-    skin = skin if skin in SKIN_ORDER else "classic"
+    skin = skin if (skin in SKIN_ORDER or skin == "sangue") else "classic"  # "sangue" is only used by /sangue play (nobody owns it)
     if skin not in _PITCH_CACHE:
         _PITCH_CACHE[skin] = draw_skin(skin)
     return _PITCH_CACHE[skin].copy()
@@ -1777,10 +1800,13 @@ async def busy(interaction: discord.Interaction) -> bool:
 
 def attack_tier_embed(tier: str, owned: set, tokens: set) -> discord.Embed:
     """One rarity of the attack list: a check next to the ones you own, and (⭐) in front of the ones that carry your Attack Token."""
-    items = [a for a in A.ATTACK_LIST if a.tier == tier]
+    items = list(A.SANGUE_LIST) if tier == "sangue" else [a for a in A.ATTACK_LIST if a.tier == tier]
     have = sum(1 for a in items if a.key in owned)
     lines = [f"{'(⭐) ' if a.key in tokens else ''}{'✅' if a.key in owned else '▫️'} **{a.name}**: {a.info}" for a in items]
     embed = discord.Embed(title=f"{A.TIER_DOT[tier]} {A.TIER_NAME[tier]} attacks ({have}/{len(items)})", description="\n".join(lines), color=discord.Color.from_rgb(*A.TIER_RGB[tier]))
+    if tier == "sangue":
+        embed.set_footer(text="Sangue attacks only work in /sangue play (set them up with /sangue setup). The first 5 can be used once every 2 turns, the last 5 once every 4. Get them from a Blood Moon Chest in the shop.")
+        return embed
     embed.set_footer(text=f"✅ = you own it. (⭐) = carries your Attack Token. Rare attacks can be used every {A.TIER_COOLDOWN['rare']} turns, legendaries every {A.TIER_COOLDOWN['legendary']}, ultimates every {A.TIER_COOLDOWN['ultimate']}.")
     return embed
 
@@ -2245,9 +2271,61 @@ class BoxView(discord.ui.View):
         return callback
 
 
+def roll_blood_chest(owned, rng=random):
+    """A sangue attack you don't own, all of them equally likely. None when you own all 10."""
+    left = [k for k in A.SANGUE_KEYS if k not in set(owned)]
+    return rng.choice(left) if left else None
+
+
+async def open_blood_chest(interaction: discord.Interaction, view):
+    """Blood Moon Chest: one sangue attack you don't own yet."""
+    uid = interaction.user.id
+    _, found = await CORE.take_stored_item(uid, "blood_chest")
+    if not found:
+        await view.reload()
+        view.sync()
+        await interaction.response.edit_message(embed=await view.make_embed(), view=view)
+        await interaction.followup.send("You don't have one of those to open.", ephemeral=True)
+        return
+    await interaction.response.defer()
+
+    def roll(d, p, extra):
+        got = roll_blood_chest(d["sangue"]["owned"])
+        if got:
+            d["sangue"]["owned"].append(got)
+        return got
+
+    try:
+        got = await derby_edit(uid, roll)
+    except Exception:
+        log.exception("Could not open a Blood Moon Chest")
+        got = None
+        await CORE.return_stored_item(uid, "blood_chest")
+        await view.reload()
+        view.sync()
+        await interaction.edit_original_response(embed=await view.make_embed(), view=view)
+        await interaction.followup.send("Something went wrong, so it's back in your inventory.", ephemeral=True)
+        return
+    if not got:
+        await CORE.return_stored_item(uid, "blood_chest")
+        await view.reload()
+        view.sync()
+        await interaction.edit_original_response(embed=await view.make_embed(), view=view)
+        await interaction.followup.send("You already own all 10 sangue attacks, so it's back in your inventory.", ephemeral=True)
+        return
+    await view.reload()
+    view.sync()
+    await interaction.edit_original_response(embed=await view.make_embed(), view=view)
+    embed = attack_embed("🩸 Blood Moon Chest opened!", got, "Put it on your clubs with /sangue setup. It only works in /sangue play")
+    await interaction.followup.send(content=interaction.user.mention, embed=embed)
+
+
 async def open_item(interaction: discord.Interaction, view, key: str):
     """Use an attack box, attack chest or shard box (or one of the newer items) from /club inventory."""
     uid = interaction.user.id
+    if key == "blood_chest":
+        await open_blood_chest(interaction, view)
+        return
     if key in ("attack_chest_plus", "attack_chest_ultra", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin"):
         await CORE.load_sibling("modes").open_new_item(interaction, view, key)
         return
@@ -2804,7 +2882,7 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
     async def attack_list(self, interaction: discord.Interaction):
         _, derby = await load_derby(interaction.user.id)  # only looks: it doesn't hand out the free attack box
         owned = owned_attacks(derby)
-        view = AttackListView(interaction.user.id, owned, {k for k in derby["atk_tokens"] if k in owned})
+        view = AttackListView(interaction.user.id, owned | set(derby["sangue"]["owned"]), {k for k in derby["atk_tokens"] if k in owned})
         await interaction.response.send_message(embed=view.embed(), view=view)
         try:
             view.message = await interaction.original_response()
@@ -2943,15 +3021,16 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
             return
         coaches = await load_coaches()
         if kind.value == "attack":
-            key = next((a.key for a in A.ATTACK_LIST if a.tier != "starter" and (a.key == name or CORE.normalise(a.name) == CORE.normalise(name))), None)
+            key = next((a.key for a in (*A.ATTACK_LIST, *A.SANGUE_LIST) if a.tier != "starter" and (a.key == name or CORE.normalise(a.name) == CORE.normalise(name))), None)
             if key is None:
                 await interaction.followup.send("I don't know that attack. Pick one from the list.", ephemeral=True)
                 return
 
             def give(d, p, extra):
-                if key in d["attacks"]:
+                mine = d["sangue"]["owned"] if key in A.SANGUE_KEYS else d["attacks"]
+                if key in mine:
                     return False
-                d["attacks"].append(key)
+                mine.append(key)
                 return True
 
             added = await derby_edit(user.id, give)
@@ -2987,7 +3066,7 @@ class DerbyGroup(commands.GroupCog, name=GROUP):
         kind = getattr(interaction.namespace, "kind", None)
         wanted = CORE.normalise(current or "")
         if kind == "attack":
-            names = [(a.name, a.key) for a in A.ATTACK_LIST if a.tier != "starter"]
+            names = [(a.name, a.key) for a in (*A.ATTACK_LIST, *A.SANGUE_LIST) if a.tier != "starter"]
         else:
             names = [(c.name, str(c.id)) for c in await load_coaches() if not c.starter]
         return [app_commands.Choice(name=n[:100], value=v) for n, v in names if wanted in CORE.normalise(n)][:25]
