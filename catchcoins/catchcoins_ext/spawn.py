@@ -165,7 +165,7 @@ class SpawnCog(commands.Cog):
         await row.asave(update_fields=["next_due"])
         if not talked or channel is None:
             return
-        moon = bool(row.blood_moon)
+        moon = bool((await CORE.load_events())["blood_moon"])
         picks = await CORE.pick_clubs(1, secret=True, blood_moon=moon)
         if not picks:
             return
