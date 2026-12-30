@@ -127,6 +127,7 @@ class Attack:
     frost: int = 0  # their clubs can't heal in any way for this many of their turns (Frostbite)
     weaken: int = 0  # their next attacks do this much less damage per hit...
     weaken_turns: int = 0  # ...for this many of their attacks (Intimidate)
+    halve_next: bool = False  # their next attack does half damage (Zoom Out Surge)
     repeat_last: bool = False  # uses your previous attack(s) twice; 50 to the active club when there was none (OHHHH AGAIN AGAIN)
     golden: bool = False  # when it knocks out their active club you attack again straight away; that extra attack can't give another (Golden Goal)
     fresh: bool = False  # all your rare and legendary attacks are ready again (Fresh Legs)
@@ -193,6 +194,7 @@ ATTACK_LIST = (
     _a("gravity", "Gravity Wall", "common", "10 to the active club, +10 for every cosmic, eclipse or supernova club in the match", active=10, per_special=10),
     _a("teamspirit", "Team Spirit", "common", "10 to the active club for every living club of yours", per_alive=10),
     _a("intimidate", "Intimidate", "common", "10 to the active club, their next 2 attacks do 10 less damage", active=10, weaken=10, weaken_turns=2),
+    _a("zoomout", "Zoom Out Surge", "common", "5 to the active club, their next attack does half damage", active=5, halve_next=True),
     _a("warmup", "Warm Up", "common", "5 to the active club, all your cooldowns go down by 1 more", active=5, cd_minus=1),
     _a("switchblade", "Switchblade", "common", "20 to the bench club with the most HP", bench_most=20),
     _a("fanchant", "Fan Chant", "common", "Heal all your clubs 10 HP", heal_all=10),
@@ -465,6 +467,7 @@ class BSide:
     ramp_used: int = 0  # how often this side has used a ramping attack in this match (Giant Boost)
     weak: int = 0  # damage taken off every hit this side makes for its next weak_turns attacks (Intimidate)
     weak_turns: int = 0
+    halve_next: bool = False  # this side's next attack does half damage (Zoom Out Surge)
     frost_turns: int = 0  # this side's clubs can't heal for this many of its turns (Frostbite)
     fridge_turns: int = 0  # the other side's rare attacks do nothing to this side's clubs for this many of its turns (Lucky Fridge)
     bonus_turn: bool = False  # this side's current attack is the extra one a Golden Goal gave
@@ -738,6 +741,8 @@ class Battle:
         dmg = max(0, base + ((me.atk_boost + me.hit_mod + (me.home_dmg if base > 0 else 0)) if boost else 0))
         if dmg > 0 and me.weak_turns > 0:  # Intimidate
             dmg = max(0, dmg - me.weak)
+        if dmg > 0 and me.halve_next:  # Zoom Out Surge
+            dmg = dmg // 2
         if dmg > 0 and self.common_mod and atk.tier in ("starter", "common"):  # rain
             dmg = max(0, dmg - self.common_mod)
         if dmg > 0 and self.multi_mod and (atk.bench_each or atk.all_each):  # wind
@@ -903,6 +908,7 @@ class Battle:
             me.pressure_turns -= 1
         if me.weak_turns > 0:  # Intimidate
             me.weak_turns -= 1
+        me.halve_next = False  # Zoom Out Surge: only the attack right after it is halved
         if me.frost_turns > 0:  # Frostbite
             me.frost_turns -= 1
         if me.no_sangue > 0:  # Sigil Seal wears off after the sealed side's turn
@@ -1281,6 +1287,9 @@ class Battle:
                 hurt.weak = atk.weaken
                 hurt.weak_turns = atk.weaken_turns
                 events.append(f"😠 {hurt.name}'s next {atk.weaken_turns} attacks do {atk.weaken} less damage.")
+            if atk.halve_next:
+                hurt.halve_next = True
+                events.append(f"🔍 Zoom Out Surge: {hurt.name}'s next attack does half damage.")
         if not missed and not shielded:
             if atk.seal:
                 hurt.no_sangue = 1
@@ -1431,6 +1440,7 @@ class Battle:
             me.frost_turns -= 1
         if me.weak_turns > 0:
             me.weak_turns -= 1
+        me.halve_next = False
         if me.no_sangue > 0:
             me.no_sangue -= 1
         for c in me.clubs:
@@ -1502,6 +1512,8 @@ def _score(battle: Battle, side: int, slot: int, rng) -> float:
     if atk.frost:
         score += 8
     if atk.weaken:
+        score += 8
+    if atk.halve_next:
         score += 8
     if atk.fresh:
         score += 8 * sum(1 for k in battle.active_club(side).attacks if k and ATTACKS[k].tier in ("rare", "legendary") and battle.active_club(side).cd.get(k, 0) > 0)
