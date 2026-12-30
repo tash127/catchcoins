@@ -268,6 +268,9 @@ class SetupView(discord.ui.View):
         self.change_button = discord.ui.Button(label="Change clubs", emoji="⛓️", style=discord.ButtonStyle.secondary, row=0)
         self.change_button.callback = self.change_pressed
         self.add_item(self.change_button)
+        self.copy_button = discord.ui.Button(label="Copy attacks", emoji="📋", style=discord.ButtonStyle.success, row=0)
+        self.copy_button.callback = self.copy_pressed
+        self.add_item(self.copy_button)
         self.slot_selects = []
         for slot in range(A.SLOTS):
             select = discord.ui.Select(placeholder=f"Slot {slot + 1}", options=[discord.SelectOption(label="-", value="-")], row=slot + 1)
@@ -404,10 +407,83 @@ class SetupView(discord.ui.View):
 
         return callback
 
+    async def copy_pressed(self, interaction: discord.Interaction):
+        """Copy the normal /derbyclash attacks of all 3 squad clubs into their Sangue loadouts (asks first when some are already saved)."""
+        ids = self.ids()
+        saved = [cid for cid in ids if str(cid) in self.derby["sangue"]["loadouts"]]
+        if saved:
+            names = ", ".join(f"**{self.owned[cid].club.name}**" for cid in saved if cid in self.owned)
+            await interaction.response.send_message(
+                f"📋 This copies the normal attacks of your 3 clubs over their Sangue attacks. {names} already {'has' if len(saved) == 1 else 'have'} a saved Sangue loadout that will be replaced. Your normal loadouts stay as they are.",
+                view=CopyConfirm(self),
+                ephemeral=True,
+            )
+            return
+        text = await apply_copy(self, interaction)
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+        await interaction.followup.send(text, ephemeral=True)
+
     async def change_pressed(self, interaction: discord.Interaction):
         """Pick which 3 of your Dark Void clubs play Sangue."""
         view = ClubPick(self)
         await interaction.response.send_message(embed=view.make_embed(), view=view, ephemeral=True)
+
+
+def copy_plan(derby: dict, ids: list) -> tuple:
+    """(the new Sangue loadouts of the squad clubs, how many clubs lost their ultimate): each club's normal /derbyclash loadout,
+    with the squad's 1-ultimate rule (the first club keeps its ultimate)."""
+    kits = [D.own_clean_loadout(derby, cid) for cid in ids]
+    limited = A.limit_ultimates(kits)
+    dropped = sum(1 for before, after in zip(kits, limited) if before != after)
+    return limited, dropped
+
+
+async def apply_copy(view: "SetupView", interaction: discord.Interaction):
+    """Save the copied loadouts of the squad and refresh the setup menu."""
+    ids = view.ids()
+    kits, dropped = copy_plan(view.derby, ids)
+
+    def save(d, p, extra):
+        for cid, kit in zip(ids, kits):
+            d["sangue"]["loadouts"][str(cid)] = list(kit)
+        d["sangue"]["squad"] = list(ids)
+        return d
+
+    view.derby = await D.derby_edit(view.user_id, save)
+    view.pages = [None] * A.SLOTS
+    view.sync()
+    text = f"✅ Copied the normal attacks of all {len(ids)} clubs into their Sangue loadouts."
+    if dropped:
+        text += f"\nYour squad can only have 1 ultimate attack, so {dropped} club{'s' if dropped != 1 else ''} lost theirs (the first club keeps it)."
+    return text
+
+
+class CopyConfirm(discord.ui.View):
+    """Asks before the copy overwrites Sangue loadouts that were already saved."""
+
+    def __init__(self, parent: "SetupView"):
+        super().__init__(timeout=120)
+        self.parent = parent
+
+    @discord.ui.button(label="Overwrite", emoji="📋", style=discord.ButtonStyle.danger)
+    async def overwrite(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.parent.user_id:
+            await interaction.response.send_message("This isn't your menu.", ephemeral=True)
+            return
+        if self.parent.user_id in D.MATCHES:
+            await interaction.response.send_message("You can't change attacks during a match.", ephemeral=True)
+            return
+        text = await apply_copy(self.parent, interaction)
+        await interaction.response.edit_message(content=text, embed=None, view=None)
+        if self.parent.origin is not None:
+            try:
+                await self.parent.origin.edit_original_response(embed=self.parent.make_embed(), view=self.parent)
+            except discord.HTTPException:
+                pass
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.edit_message(content="Nothing was changed.", embed=None, view=None)
 
 
 class ClubPick(discord.ui.View):
