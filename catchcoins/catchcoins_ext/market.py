@@ -3,7 +3,7 @@
 
 - A sacrificed club gets a listing of 3 copies shared by everyone (a sacrifice tops it up to 3, never above). It is on sale once that club is off the bounty list.
 - Every copy is a Dark Void ⛓️ copy and costs 5,000 coins (CORE.MARKET_PRICE). You can buy one copy per listing: after you bought it the club is hidden
-  for you until it sold out and is listed again. A sold out listing is deleted. There is no timer.
+  for you until it sold out and is listed again. A sold out listing stays 24 hours (owners see OWNED, everyone else SOLD OUT), then it is removed.
 - The picture shows 3 clubs per page on a dark red background (the same for everyone), with the stock and the price. The buttons
   Buy 1 / 2 / 3 ask for a confirmation, Previous / Next change the page.
 - A page with fewer than 3 clubs fills the empty slots with background art (market_art.py: a storm over a castle, a sigil and a hazard sign).
@@ -15,8 +15,10 @@ import io
 import logging
 import math
 import random
+from datetime import timedelta
 
 import discord
+from django.utils import timezone
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 from bd_models.models import Player
@@ -26,6 +28,7 @@ CORE = globals()["CORE"]  # put in by the main file before this file runs
 log = logging.getLogger("catchcoins")
 
 PAGE_SIZE = 3
+SOLD_OUT_HOURS = 24  # a sold-out listing stays in the market this long (owners see OWNED, everyone else SOLD OUT)
 VIEW_SECONDS = 300
 SW, SH, PAD, HEAD, FOOT = 392, 600, 28, 150, 84  # slot width/height, gap, header and footer height
 WIDTH = PAGE_SIZE * SW + (PAGE_SIZE + 1) * PAD
@@ -180,8 +183,8 @@ def empty_art(variant: int) -> Image.Image:
     return _EMPTY_ART[variant]
 
 
-def grey_out_owned(canvas: Image.Image, x: int, y: int, w: int, h: int, radius: int = 26) -> None:
-    """Grey a finished slot out and lay a slanted OWNED band over it (in place)."""
+def grey_out_owned(canvas: Image.Image, x: int, y: int, w: int, h: int, radius: int = 26, word: str = "OWNED") -> None:
+    """Grey a finished slot out and lay a slanted OWNED (or SOLD OUT) band over it (in place)."""
     mask = Image.new("L", (w, h), 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
     region = canvas.crop((x, y, x + w, y + h)).convert("RGB")
@@ -193,7 +196,7 @@ def grey_out_owned(canvas: Image.Image, x: int, y: int, w: int, h: int, radius: 
     bd.rectangle([0, 0, w + 240, 96], fill=(12, 12, 16, 215))
     bd.line([(0, 3), (w + 240, 3)], fill=(150, 150, 160, 255), width=3)
     bd.line([(0, 92), (w + 240, 92)], fill=(150, 150, 160, 255), width=3)
-    bd.text(((w + 240) / 2, 48), "OWNED", font=CORE.get_font(62), fill=(225, 225, 232, 255), anchor="mm", stroke_width=2, stroke_fill=(0, 0, 0, 255))
+    bd.text(((w + 240) / 2, 48), word, font=CORE.get_font(62 if len(word) < 7 else 52), fill=(225, 225, 232, 255), anchor="mm", stroke_width=2, stroke_fill=(0, 0, 0, 255))
     band = band.rotate(14, expand=True, resample=Image.Resampling.BICUBIC)
     layer.alpha_composite(band, ((w - band.width) // 2, (h - band.height) // 2 - 20))
     canvas.paste(layer, (x, y), mask)
@@ -240,7 +243,7 @@ def render_market(items: list, images: dict, page: int, pages: int, total: int) 
         name = CORE.fit_text(dr, club.name, name_font, SW - 30)
         name_width = dr.textlength(name, font=name_font)
         dr.text((sx + (SW - name_width) / 2, sy + 398), name, font=name_font, fill=(250, 244, 236, 255), stroke_width=3 if on_art else 1, stroke_fill=(0, 0, 0, 230))
-        left = f"{stock} left"
+        left = f"{stock} of {CORE.MARKET_STOCK} left" if stock > 0 else "Sold out"
         left_width = dr.textlength(left, font=stock_font)
         dr.rounded_rectangle([sx + 14, sy + 14, sx + 14 + left_width + 26, sy + 54], radius=14, fill=(0, 0, 0, 175))
         dr.text((sx + 27, sy + 34), left, font=stock_font, fill=(255, 255, 255, 255), anchor="lm")
@@ -253,6 +256,8 @@ def render_market(items: list, images: dict, page: int, pages: int, total: int) 
         price_width = dr.textlength(price_text, font=price_font)
         dr.rounded_rectangle([sx + SW / 2 - price_width / 2 - 26, sy + 476, sx + SW / 2 + price_width / 2 + 26, sy + 530], radius=18, fill=(86, 14, 22, 245), outline=(214, 60, 64, 255), width=3)
         dr.text((sx + SW / 2, sy + 504), price_text, font=price_font, fill=(255, 214, 130, 255), anchor="mm")
+        limit_text = "Limit 1 per player"
+        dr.text((sx + SW / 2, sy + 542 + 1), limit_text, font=CORE.get_font(21), fill=(255, 190, 170, 255), anchor="mm", stroke_width=2, stroke_fill=(20, 0, 4, 255))
         label = TIER_WORD.get(tier, tier.title())
         icon = CORE.tier_icon(tier, 30) if tier in TIER_WORD else None
         label_width = dr.textlength(label, font=note_font) + (38 if icon else 0)
@@ -263,6 +268,8 @@ def render_market(items: list, images: dict, page: int, pages: int, total: int) 
         dr.text((label_x, sy + 566), label, font=note_font, fill=(235, 205, 205, 255), anchor="lm", stroke_width=3 if on_art else 0, stroke_fill=(0, 0, 0, 230))
         if owned:
             grey_out_owned(canvas, sx, sy, SW, SH)
+        elif stock <= 0:
+            grey_out_owned(canvas, sx, sy, SW, SH, word="SOLD OUT")
     for index in range(len(items), PAGE_SIZE):  # the slots without a club get the empty-slot art
         sx = PAD + index * (SW + PAD)
         sy = HEAD + PAD // 2
@@ -272,8 +279,8 @@ def render_market(items: list, images: dict, page: int, pages: int, total: int) 
             dr.rounded_rectangle([sx, sy, sx + SW, sy + SH], radius=26, outline=(150, 40, 46, 255), width=3)
         except Exception:
             log.exception("Could not draw the empty Dark Void Market slot")
-    all_owned = bool(items) and all(len(row) > 4 and row[4] for row in items)
-    hint = ("You own every club on this page · 1 copy per club for each player" if all_owned else "Pick a club below to buy it · 1 copy per club for each player") if items else "Nothing for sale right now · check back after the next bounty ends"
+    all_owned = bool(items) and all((len(row) > 4 and row[4]) or row[2] <= 0 for row in items)
+    hint = ("Nothing left to buy on this page · 1 copy per club for each player" if all_owned else "Pick a club below to buy it · 1 copy per club for each player") if items else "Nothing for sale right now · check back after the next bounty ends"
     dr.text((WIDTH // 2, HEIGHT - 40), hint, font=CORE.get_font(26), fill=(255, 200, 180, 255), anchor="mm", stroke_width=2, stroke_fill=(20, 0, 4, 255))
     out = io.BytesIO()
     canvas.convert("RGB").save(out, format="PNG")
@@ -298,17 +305,23 @@ async def market_entries(user_id: int) -> list:
 
 
 async def market_listing(user_id: int) -> list:
-    """Like market_entries, but the clubs this player already bought from their current listing stay in as owned:
-    [(club, "darkvoid", copies left, price, owned)]. Owned ones are greyed out in the picture and can't be bought."""
+    """Like market_entries, but the clubs this player already bought from their current listing stay in as owned, and a listing that sold out
+    stays for SOLD_OUT_HOURS hours: [(club, "darkvoid", copies left, price, owned)]. Owned ones are greyed out with an OWNED band, sold out ones
+    with SOLD OUT, and neither can be bought. Old sold-out listings are removed here."""
+    cutoff = timezone.now() - timedelta(hours=SOLD_OUT_HOURS)
+    try:
+        await BountyListing.objects.filter(stock__lte=0, updated__lt=cutoff).adelete()
+    except Exception:
+        log.warning("Could not remove the old sold-out listings", exc_info=True)
     blocked = {cid async for cid in Bounty.objects.filter(active=True).values_list("club_id", flat=True)}
-    query = BountyListing.objects.filter(club__enabled=True, stock__gt=0)
+    query = BountyListing.objects.filter(club__enabled=True)
     if blocked:
         query = query.exclude(club_id__in=blocked)
     rows = [(listing.club_id, listing.stock, listing.updated, user_id in (listing.buyers or [])) async for listing in query]
     if not rows:
         return []
     clubs = {club.id: club async for club in Club.objects.filter(id__in={row[0] for row in rows})}
-    rows.sort(key=lambda row: (-row[2].timestamp(), row[0]))
+    rows.sort(key=lambda row: (row[1] <= 0, -row[2].timestamp(), row[0]))  # sold out ones go last
     return [(clubs[club_id], "darkvoid", stock, CORE.MARKET_PRICE, owned) for club_id, stock, _updated, owned in rows if club_id in clubs]
 
 
@@ -325,22 +338,19 @@ async def buy_one(user_id: int, club_id: int, tier: str = "darkvoid"):
         if listing is None or listing.stock <= 0:
             return "Someone just bought the last one. You were not charged.", None
         if user_id in (listing.buyers or []):
-            return "You already bought a copy of this club from this listing. It comes back when the club sells out and is listed again.", None
+            return "You already bought a copy of this club from this listing (limit 1 per player). It comes back when the club is sacrificed again.", None
         if not await CORE.charge_coins(user_id, price):
             return f"You need **{price:,}** {CORE.money_name()} for that.", None
         listing.stock -= 1
         listing.buyers = list(listing.buyers or []) + [user_id]
         try:
-            if listing.stock <= 0:
-                await listing.adelete()  # sold out: the listing disappears (and its buyers list resets for the next time)
-            else:
-                await listing.asave(update_fields=["stock", "buyers", "updated"])
+            await listing.asave(update_fields=["stock", "buyers", "updated"])  # at 0 it stays 24 hours as sold out, then it is removed
             player, _ = await Player.objects.aget_or_create(discord_id=user_id)
             is_new = await CORE.record_find(player, club, "darkvoid", source="market")
         except Exception:
             log.exception("Could not give a Dark Void Market copy")
             try:
-                await BountyListing.objects.aupdate_or_create(club_id=club_id, defaults={"stock": max(1, listing.stock + 1), "buyers": [b for b in listing.buyers if b != user_id]})
+                await BountyListing.objects.aupdate_or_create(club_id=club_id, defaults={"stock": min(CORE.MARKET_STOCK, listing.stock + 1), "buyers": [b for b in listing.buyers if b != user_id]})
             except Exception:
                 log.exception("Could not give the market copy back")
             await CORE.pay_coins(user_id, price)
@@ -370,7 +380,10 @@ def market_embed(items: list, page: int, pages: int, balance: int | None) -> dis
         if len(row) > 4 and row[4]:
             lines.append(f"**{number}.** **{club.name}**{TIER_MARK[tier]} · ✅ Owned")
         else:
-            lines.append(f"**{number}.** **{club.name}**{TIER_MARK[tier]} · {price:,} {CORE.money_name()} · {stock} left")
+            if stock <= 0:
+                lines.append(f"**{number}.** **{club.name}**{TIER_MARK[tier]} · ❌ Sold out")
+            else:
+                lines.append(f"**{number}.** **{club.name}**{TIER_MARK[tier]} · {price:,} {CORE.money_name()} · {stock} of {CORE.MARKET_STOCK} left · limit 1 per player")
     text = "\n".join(lines)
     if balance is not None:
         text += ("\n\n" if text else "") + f"💰 Your balance: **{balance:,}** {CORE.money_name()}"
@@ -400,7 +413,7 @@ class MarketView(discord.ui.View):
     def sync(self):
         shown = len(self.items)
         for number, button in enumerate((self.buy1, self.buy2, self.buy3)):
-            button.disabled = number >= shown or bool(len(self.items[number]) > 4 and self.items[number][4])
+            button.disabled = number >= shown or bool(len(self.items[number]) > 4 and self.items[number][4]) or self.items[number][2] <= 0
         self.previous.disabled = self.page <= 0
         self.next.disabled = self.page >= self.pages - 1
         for button in (self.buy1, self.buy2, self.buy3, self.previous, self.next):  # an empty market shows no buttons at all
@@ -462,7 +475,10 @@ class MarketView(discord.ui.View):
             return
         club, tier, stock, price = self.items[slot][:4]
         if len(self.items[slot]) > 4 and self.items[slot][4]:
-            await interaction.response.send_message("You already own this one from its current listing. It comes back when the club sells out and is listed again.", ephemeral=True)
+            await interaction.response.send_message("You already own this one from its current listing (limit 1 per player). It comes back when the club is sacrificed again.", ephemeral=True)
+            return
+        if stock <= 0:
+            await interaction.response.send_message("That club is sold out. It comes back when it is sacrificed again.", ephemeral=True)
             return
         version = f" {CORE.TIER_EMOJI[tier]} {CORE.TIER_NAME[tier]}"
         try:
@@ -470,7 +486,7 @@ class MarketView(discord.ui.View):
             balance = int(me.money)
         except Exception:
             balance = None
-        text = f"Buy a **{club.name}**{version} copy for **{price:,}** {CORE.money_name()}?\nYou can only buy one copy of each listing."
+        text = f"Buy a **{club.name}**{version} copy for **{price:,}** {CORE.money_name()}?\n{stock} of {CORE.MARKET_STOCK} left · limit 1 per player."
         if balance is not None:
             text += f"\nYou have **{balance:,}** {CORE.money_name()}."
             if balance < price:
