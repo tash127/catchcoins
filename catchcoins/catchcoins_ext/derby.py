@@ -638,7 +638,7 @@ def choose_clubs(pool: list, count: int, used: list, rng) -> list:
 
 async def make_bot_side(difficulty: str, rng=None, boss: bool = False, plan_override=None, roulette: bool = False, squad=None):
     """The bot's squad and attacks. Returns (side, {club id: picture bytes}). Raises ValueError with no clubs in the game.
-    `boss`: the prismatic club of an Extreme squad holds one ultimate (the Odyssey boss). `plan_override`: a list of (club, tier) to use instead (Training).
+    `boss`: the first club of an Extreme squad (the Dark Void club of the Odyssey boss) holds one ultimate. `plan_override`: a list of (club, tier) to use instead (Training).
     `roulette`: the tougher Roulette squads (Easy: 1 legacy + 2 normal, Medium: 2 prismatic + 1 normal, Hard: 2 prismatic + 1 cosmic, Extreme: 1 eclipse + 1 cosmic + 1 shiny).
     `squad`: a tuple of club kinds to use instead of the standard squad of this difficulty (the Odyssey rounds), see plan_from_kinds."""
     rng = rng or random.Random()
