@@ -1,4 +1,4 @@
-"""The Transfer Agent: once a day, at a random time (08:00 to 12:00 UK by default), he visits one channel for 2 hours with 3 clubs for sale.
+"""The Transfer Agent: twice a day, at random times between 13:00 and 23:00 UK (by default), he visits one channel for 2 hours with 3 clubs for sale (every visit is over by 23:00, and there are at least 3 hours between the end of one and the start of the next).
 
 This file sits next to __init__.py and is loaded by it. It reaches the rest of the Clubs Dex through CORE (the main file).
 - Every card is shiny or better (no normal copies at all). A visit has at most 1 shiny card. Legacy and secret clubs can be cards too.
@@ -132,17 +132,38 @@ def window_for(row, day, now: datetime) -> tuple:
     return at(start_h), at(end_h)
 
 
-def pick_time(row, now: datetime, rng: random.Random | None = None, allow_today: bool = True) -> datetime:
-    """A random arrival time in the window: today's if it hasn't passed (and allow_today), otherwise tomorrow's."""
-    rng = rng or random
+def plan_day(row, day, rng: random.Random | None = None) -> list:
+    """The start times (UTC) of the visits on one UK calendar day: `visits_per_day` of them (fewer if they do not fit), all inside the hours window, each
+    visit over by the latest hour, and at least `min_gap_minutes` between the end of one visit and the start of the next. The same day always gives the
+    same plan (unless the settings change), so nothing has to be stored."""
+    if rng is None:
+        rng = random.Random(f"agent-{day.isoformat()}")
+    start, end = window_for(row, day, None)
+    open_s = max(1, int(row.open_minutes)) * 60
+    gap_s = max(0, int(getattr(row, "min_gap_minutes", 180) or 0)) * 60
+    span = (end - start).total_seconds()
+    wanted = max(1, int(getattr(row, "visits_per_day", 2) or 1))
+    count = wanted
+    while count > 1 and count * open_s + (count - 1) * gap_s > span:
+        count -= 1
+    slack = max(0.0, span - (count * open_s + (count - 1) * gap_s))
+    offsets = sorted(rng.uniform(0, slack) for _ in range(count))
+    return [start + timedelta(seconds=offsets[n] + n * (open_s + gap_s)) for n in range(count)]
+
+
+def pick_time(row, now: datetime, rng: random.Random | None = None, allow_today: bool = True, after_visit: bool = False) -> datetime:
+    """The next visit time: the first planned start after now (today's plan if `allow_today`, otherwise from tomorrow).
+    `after_visit`: a visit has just started, so the next one is at least a full visit plus the gap later (even if the plan said sooner)."""
     local_day = (now + CORE.uk_offset(now)).date()
-    if allow_today:
-        start, end = window_for(row, local_day, now)
-        start = max(start, now + timedelta(minutes=1))
-        if start < end:
-            return start + timedelta(seconds=rng.uniform(0, (end - start).total_seconds()))
-    start, end = window_for(row, local_day + timedelta(days=1), now)
-    return start + timedelta(seconds=rng.uniform(0, (end - start).total_seconds()))
+    earliest = now + timedelta(minutes=1)
+    if after_visit:
+        earliest = now + timedelta(minutes=int(row.open_minutes) + int(getattr(row, "min_gap_minutes", 180) or 0))
+    first = 0 if allow_today else 1
+    for offset in range(first, first + 3):
+        for start in plan_day(row, local_day + timedelta(days=offset), rng):
+            if start >= earliest:
+                return start
+    return earliest
 
 
 # ---- the picture ------------------------------------------------------------------------------------------------------
@@ -572,7 +593,7 @@ class AgentCog(commands.GroupCog, name=GROUP):
                 await row.asave(update_fields=["next_due"])
                 return
             if now >= row.next_due:
-                row.next_due = pick_time(row, now, allow_today=False)  # one visit a day: the next is tomorrow's
+                row.next_due = pick_time(row, now, after_visit=True)  # the next planned visit (2 a day by default, at least the gap after this one ends)
                 await row.asave(update_fields=["next_due"])
                 await self.post_visit(row)
 
@@ -596,7 +617,7 @@ class AgentCog(commands.GroupCog, name=GROUP):
             await interaction.response.send_message(f"Only admins (Manage Server) can {what}.", ephemeral=True)
         return ok
 
-    @app_commands.command(name="channel", description="Admins: the channel the Transfer Agent visits once a day (no channel = off)")
+    @app_commands.command(name="channel", description="Admins: the channel the Transfer Agent visits twice a day (no channel = off)")
     @app_commands.describe(channel="Where he sets up his stall. Leave empty to turn him off")
     async def channel_command(self, interaction: discord.Interaction, channel: discord.TextChannel | None = None):
         if not await self.allowed(interaction, "set the Transfer Agent's channel"):
@@ -613,7 +634,7 @@ class AgentCog(commands.GroupCog, name=GROUP):
                 await interaction.response.send_message(f"I need these permissions in {channel.mention} first: {', '.join(missing)}.", ephemeral=True)
                 return
         due = await self.set_channel(channel.id)
-        await interaction.response.send_message(f"✅ The Transfer Agent will visit {channel.mention} once a day. His first visit is <t:{int(due.timestamp())}:R> (a random time in the morning, UK time).", ephemeral=True)
+        await interaction.response.send_message(f"✅ The Transfer Agent will visit {channel.mention} twice a day (random times, 1pm to 11pm UK time). His first visit is <t:{int(due.timestamp())}:R>.", ephemeral=True)
 
     @app_commands.command(name="role", description="Admins: the role pinged when the Transfer Agent arrives (no role = no ping)")
     @app_commands.describe(role="The role to ping. Leave empty to stop pinging")
