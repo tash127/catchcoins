@@ -27,7 +27,7 @@ from django.utils import timezone
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from bd_models.models import BallInstance, Player
-from catchcoins.models import Auction, AuctionSettings, Bounty, BountyListing, Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, RedCardPrize, RedCardSettings, ShopItem, SpawnSettings, SpotlightClub
+from catchcoins.models import Auction, AuctionSettings, Bounty, BountyListing, Club, ClubOwnership, ClubPass, ClubPassTier, LeagueLogo, RedCardPrize, RedCardSettings, ShopItem, SpecialEvents, SpotlightClub
 from settings.models import settings
 
 CATCH_REWARD = 5  # coins for catching a ball
@@ -923,22 +923,54 @@ def accepted_answers(club: Club) -> set[str]:
     return answers
 
 
+BLUE_HOUR_SHINY = 3  # Blue Hour: shiny clubs are this many times as likely
+SINGULARITY_BOOST = 2  # Singularity Night: cosmic, eclipse and supernova are this many times as likely (1 in 150 becomes 1 in 75...)
+EVENT_FLAGS: dict = {"blood_moon": False, "blue_hour": False, "singularity_night": False}  # the special event switches (admin panel: Special events), kept fresh by load_events()
+EVENT_CACHE_SECONDS = 10
+_events_at: list = [None]
+
+
+async def load_events(force: bool = False) -> dict:
+    """The special event switches from the admin panel (kept for a few seconds). A problem here never breaks anything: the last known state stays."""
+    now = time.monotonic()
+    if not force and _events_at[0] is not None and now - _events_at[0] < EVENT_CACHE_SECONDS:
+        return EVENT_FLAGS
+    try:
+        row = await SpecialEvents.objects.afirst()
+        if row is None:
+            row = await SpecialEvents.objects.acreate()
+        for key in EVENT_FLAGS:
+            EVENT_FLAGS[key] = bool(getattr(row, key))
+        _events_at[0] = now
+    except Exception:
+        log.exception("Could not read the special events")
+    return EVENT_FLAGS
+
+
+def tier_odds() -> tuple:
+    """(supernova, eclipse, cosmic, prismatic, shiny) chances right now: the usual ones, changed by Blue Hour and Singularity Night."""
+    shiny = SHINY_CHANCE * (BLUE_HOUR_SHINY if EVENT_FLAGS["blue_hour"] else 1)
+    boost = SINGULARITY_BOOST if EVENT_FLAGS["singularity_night"] else 1
+    return SUPERNOVA_CHANCE * boost, ECLIPSE_CHANCE * boost, COSMIC_CHANCE * boost, PRISMATIC_CHANCE, shiny
+
+
 def roll_tier() -> str:
-    """One roll decides whether a spawned club is normal, shiny, prismatic, cosmic, eclipse or supernova."""
+    """One roll decides whether a spawned club is normal, shiny, prismatic, cosmic, eclipse or supernova (Blue Hour and Singularity Night change the odds)."""
+    supernova, eclipse, cosmic, prismatic, shiny = tier_odds()
     roll = random.random()
-    if roll < SUPERNOVA_CHANCE:
+    if roll < supernova:
         return "supernova"
-    roll -= SUPERNOVA_CHANCE
-    if roll < ECLIPSE_CHANCE:
+    roll -= supernova
+    if roll < eclipse:
         return "eclipse"
-    roll -= ECLIPSE_CHANCE
-    if roll < COSMIC_CHANCE:
+    roll -= eclipse
+    if roll < cosmic:
         return "cosmic"
-    roll -= COSMIC_CHANCE
-    if roll < PRISMATIC_CHANCE:
+    roll -= cosmic
+    if roll < prismatic:
         return "prismatic"
-    roll -= PRISMATIC_CHANCE
-    if roll < SHINY_CHANCE:
+    roll -= prismatic
+    if roll < shiny:
         return "shiny"
     return "normal"
 
@@ -3773,11 +3805,11 @@ MOON_IDS: frozenset = frozenset()  # the altar clubs while the Blood Moon is on 
 
 
 async def moon_ids() -> frozenset:
-    """The ids of the clubs on the Sacrifice Altar while the Blood Moon is on, or an empty set while it is off (admin panel: Spawn settings)."""
+    """The ids of the clubs on the Sacrifice Altar while the Blood Moon is on, or an empty set while it is off (admin panel: Special events)."""
     global MOON_IDS
     try:
-        row = await SpawnSettings.objects.afirst()
-        MOON_IDS = frozenset(await altar_club_ids()) if row is not None and row.blood_moon else frozenset()
+        flags = await load_events()
+        MOON_IDS = frozenset(await altar_club_ids()) if flags["blood_moon"] else frozenset()
     except Exception:
         log.exception("Could not read the Blood Moon switch")
         MOON_IDS = frozenset()
@@ -3794,6 +3826,7 @@ def moon_kind(club: Club, tier: str) -> str:
 async def pick_clubs(count: int, secret: bool = False, blood_moon: bool | None = None):
     """Pick clubs like a spawn does. Secret clubs (only from natural spawns and the guess games) are included only when `secret` is on.
     The clubs on the Sacrifice Altar have BLOOD_MOON_WEIGHT times the weight while the Blood Moon is on (`blood_moon` None: read the switch, True/False: force it)."""
+    await load_events()  # Blue Hour and Singularity Night change the odds of the versions rolled below
     if blood_moon is None:
         altar = set(await moon_ids())
     else:
@@ -5298,7 +5331,7 @@ def draw_reward_icon(canvas, box, tier, theme):
         text = f"#{tier.fragment_piece}"
     elif kind == "item":
         colour = {
-            "club_pack": (70, 120, 220), "legacy_pack": (214, 160, 40), "shiny_pack": (90, 190, 240), "prismatic_pack": (170, 90, 220), "cosmic_pack": (60, 40, 150),
+            "club_pack": (70, 120, 220), "legacy_pack": (214, 160, 40), "shiny_pack": (90, 190, 240), "prismatic_pack": (170, 90, 220), "cosmic_pack": (60, 40, 150), "blood_chest": (160, 20, 34),
             "quest_reroll": (60, 170, 110), "streak_revive": (230, 100, 30), "penalty_pass": (200, 50, 70), "spotlight_token": (226, 150, 30),
             "lottery_ticket": (60, 150, 200), "gold_ticket": (214, 160, 30), "attack_chest": (150, 70, 200), "shard_box": (40, 170, 180),
         }.get(tier.item, theme["accent"])
@@ -5306,7 +5339,7 @@ def draw_reward_icon(canvas, box, tier, theme):
         left, top = cx - w / 2, cy - h / 2 - size * 0.05
         pen.rounded_rectangle([left, top, left + w, top + h], radius=18, fill=colour, outline=(255, 255, 255), width=4)
         mx, my = cx, top + h / 2
-        if tier.item in ("club_pack", "legacy_pack", "spotlight_token", "lottery_ticket", "gold_ticket", "attack_chest"):
+        if tier.item in ("club_pack", "legacy_pack", "spotlight_token", "lottery_ticket", "gold_ticket", "attack_chest", "blood_chest"):
             draw_star(pen, mx, my, w * 0.3, (255, 240, 170))
         elif tier.item in ("shiny_pack", "prismatic_pack", "shard_box"):
             draw_diamond(pen, mx, my, w * 0.3, (235, 250, 255))
@@ -14991,7 +15024,8 @@ async def announce_bid(bot, info: dict):
     text = f"💰 {seller}<@{bidder_id}> bid **{info['amount']:,}** {money_name()} on {club_text} (auction #{auction.id})."
     pings = [auction.seller.discord_id if auction.seller_id else None, bidder_id]
     if info["outbid"]:
-        text += f"\n<@{info['outbid']}> was outbid and their {info['outbid_amount']:,} {money_name()} have been refunded."  # named, not pinged
+        text += f"\n<@{info['outbid']}> was outbid and their {info['outbid_amount']:,} {money_name()} have been refunded."
+        pings.append(info["outbid"])  # the outbid player gets a ping
     await announce(bot, text, pings)
     await refresh_listing(bot, auction.id)
 
@@ -15013,7 +15047,8 @@ async def announce_result(bot, auction, result: dict, full_price: bool = False, 
         if seller:
             text += f"\n<@{seller}> got the coins."
         if outbid and outbid[0]:
-            text += f"\n<@{outbid[0]}> was outbid and their {outbid[1]:,} {money_name()} have been refunded."  # named, not pinged
+            text += f"\n<@{outbid[0]}> was outbid and their {outbid[1]:,} {money_name()} have been refunded."
+            pings.append(outbid[0])  # the outbid player gets a ping
     elif result["kind"] == "cancelled":
         if result.get("reason") == "copy_gone":
             text = f"⚠️ <@{seller}> no longer has that copy of {club_text}, so the auction was cancelled."
@@ -16963,7 +16998,7 @@ class TradeSession:
             embed.add_field(name=f"{self.names[user_id]} gives ({self.count(user_id)}/{TRADE_MAX_SIDE}) · {tick}", value=trade_lines(self.sides[user_id], self.clubs)[:1000], inline=True)
         if self.note:
             embed.add_field(name="Last change", value=self.note[:200], inline=False)
-        embed.set_footer(text=f"Either of you can edit either side. Any change clears the confirmations. Both of you must confirm. Ends after {TRADE_WINDOW_SECONDS // 60} quiet minutes.")
+        embed.set_footer(text=f"Each of you edits only your own side. Any change clears the confirmations. Both of you must confirm. Ends after {TRADE_WINDOW_SECONDS // 60} quiet minutes.")
         return embed
 
     async def warnings(self) -> str:
@@ -17055,10 +17090,6 @@ class TradeWindowView(discord.ui.View):
     @discord.ui.button(label="Edit my side", emoji="✏️", style=discord.ButtonStyle.primary, row=0)
     async def edit_mine(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.open_editor(interaction, interaction.user.id)
-
-    @discord.ui.button(label="Edit their side", emoji="🔍", style=discord.ButtonStyle.secondary, row=0)
-    async def edit_theirs(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.open_editor(interaction, self.s.other(interaction.user.id))
 
     @discord.ui.button(label="Confirm", emoji="✅", style=discord.ButtonStyle.success, row=1)
     async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -17319,7 +17350,7 @@ class BountyGroup(commands.GroupCog, name="sacrifice"):
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         grave = graveyard_of(player.extra_data)
         if not grave:
-            await interaction.followup.send(f"Your graveyard is empty. Clubs you give to the altar (/sacrifice altar) will rest here from now on.")
+            await interaction.followup.send("Your graveyard is empty. Clubs you give to the altar (/sacrifice altar) will rest here from now on.")
             return
         album = await load_groups(player)
         album_title = clean_title((player.extra_data or {}).get(TITLE_KEY, ""))
