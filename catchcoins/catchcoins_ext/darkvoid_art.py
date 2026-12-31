@@ -274,7 +274,7 @@ def tile(data: bytes, size, radius: int = 36) -> Image.Image:
     img = below.copy()
     try:
         src = Image.open(io.BytesIO(data)).convert("RGBA")
-        logo = ImageOps.contain(src, (int(ww * .35), int(wh * .45)))
+        logo = ImageOps.contain(src, (int(ww * .84), int(wh * .84)))  # the same size as the logo on a normal card
         pos = (cx - logo.width // 2, cy - logo.height // 2)
         a = logo.split()[3]
         aura = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
