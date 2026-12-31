@@ -237,7 +237,7 @@ ATTACK_LIST = (
     _a("gegen", "Gegenpress", "legendary", "30 to every club", all_each=30),
     _a("lastman", "Last Man", "legendary", "60 to the active club, 150 if all your other clubs have fainted", active=60, bonus=90, bonus_if="last"),
     _a("xfactor", "X Factor", "legendary", "90 to a random club of theirs", random_hit=90),
-    _a("irish", "Super Sub", "legendary", "Your club faints, the next comes in at full HP and uses any 2 attacks at once, no cooldowns (1 turn)", goodbye=True),
+    _a("irish", "Super Sub", "legendary", "Club faints; next one comes in at full HP, uses 2 attacks, no cooldowns (max 1 legendary/ultimate)", goodbye=True),
     _a("amigo", "Amigo", "legendary", "60 to the active club, 90 with one other living club of the same family, 120 with two", active=60, bonus=30, bonus_if="friend"),
     _a("derbydex", "Derby Dexterity", "legendary", "75 to the active club, 125 if it didn't start the match as their active club", active=75, bonus=50, bonus_if="sub"),
     _a("hattrick", "Hat-Trick", "legendary", "3 hits on the active club: 20, 30 and 40", seq=(20, 30, 40)),
@@ -362,6 +362,7 @@ def validate_loadout(slots, owned=None, sangue: bool = False) -> str | None:
 
 
 MAX_SQUAD_ULTIMATES = 1  # a whole squad (all 3 clubs together) can hold this many ultimate attacks
+PAIR_BIG_TIERS = ("legendary", "ultimate", "sangue")  # Super Sub: only 1 of its 2 attacks may come from these tiers
 
 
 def has_ultimate(kit) -> bool:
@@ -588,7 +589,8 @@ class Battle:
 
     def pair_seconds(self, side: int, slot: int) -> list:
         """Super Sub: the club that just came in may add a second attack to `slot` on its first turn. Any other attack that can be used on
-        its own, an ultimate too, but not Ambidexterity, Super Sub or Max Effort Sprint (they need a choice or send the club away). [] when it can't."""
+        its own, an ultimate too, but not Ambidexterity, Super Sub or Max Effort Sprint (they need a choice or send the club away).
+        Only 1 of the 2 attacks may be legendary or ultimate (or sangue): when `slot` is one of those, the second must be a starter, common or rare. [] when it can't."""
         club = self.active_club(side)
         if not club.free_first or slot >= len(club.attacks) or club.attacks[slot] is None:
             return []
@@ -601,6 +603,8 @@ class Battle:
                 continue
             a = ATTACKS[k]
             if a.double or a.goodbye or a.repeat_last or self._single_block(side, a):
+                continue
+            if first.tier in PAIR_BIG_TIERS and a.tier in PAIR_BIG_TIERS:  # Super Sub: only 1 of the 2 attacks can be legendary or ultimate
                 continue
             out.append(i)
         return out
@@ -679,7 +683,7 @@ class Battle:
             club.hp = club.max_hp
             club.drains = []
             club.free_first = True
-            events.append(f"🔄 {club.name} comes on as the super sub at full HP ({club.hp}). On its first turn it ignores cooldowns and may use any 2 attacks at once.")
+            events.append(f"🔄 {club.name} comes on as the super sub at full HP ({club.hp}). On its first turn it ignores cooldowns and may use 2 attacks at once (only 1 of them legendary or ultimate).")
         return events
 
     # -- one turn -------------------------------------------------------------
