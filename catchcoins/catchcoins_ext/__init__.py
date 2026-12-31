@@ -743,6 +743,13 @@ SHOP_ITEMS = {
         "unavailable": True,
         "noshop": True,
     },
+    "cooldown_token": {
+        "name": "Cooldown Token",
+        "emoji": "⏩",
+        "price": 2500,
+        "info": "Ends one cooldown at once (Derby Clash, penalties, quick match, puzzles, scouting). Max 1 a day",
+        "daily_limit": 1,
+    },
     "redcard_run": {
         "name": "Red Card Run",
         "emoji": "🟥",
@@ -7381,6 +7388,7 @@ class ShopView(discord.ui.View):
         self.derby = self.derby_data(extra_data)  # the buy limits and what you already unlocked in Derby Clash (only the Derby shop needs it)
         self.run_left = {mode: rc_buys_left(extra_data, mode) for mode in RC_SHOP_KEYS}
         self.pack_left = {k: pack_buys_left(extra_data, k) for k in PACK_SPECS}
+        self.daily_left = self.read_daily_left(extra_data)
         self.caps: dict = {}  # attack chests / shard boxes worth holding (filled in by /club shop)
         if self.selected not in self.items:
             self.selected = next(iter(self.items), "club_pack")
@@ -7452,6 +7460,10 @@ class ShopView(discord.ui.View):
                 busy = self.user_id in RC_ACTIVE
                 button.disabled = qty != 1 or left <= 0 or busy or self.money < item["price"]
                 button.label = ("Sold out today" if left <= 0 else "Run in progress" if busy else f"Buy ({item['price']})") if qty == 1 else f"Buy x{qty}"
+            elif item.get("daily_limit"):  # one at a time, and only a few every day
+                left = self.daily_left.get(self.selected, 0)
+                button.disabled = qty != 1 or left <= 0 or self.money < item["price"]
+                button.label = ("Sold out today" if left <= 0 else f"Buy ({item['price']})") if qty == 1 else f"Buy x{qty}"
             elif item.get("limit_week"):  # one at a time, and only a few every week
                 left = self.fragment_left
                 button.disabled = qty != 1 or left <= 0 or self.money < item["price"]
@@ -7491,6 +7503,11 @@ class ShopView(discord.ui.View):
     title = "Club shop"
     footer = "Packs you buy here are stored and opened one at a time."
 
+    def read_daily_left(self, extra_data) -> dict:
+        """How many of each once-a-day item (the Cooldown Token) can still be bought today."""
+        cooldowns = load_sibling("cooldowns")
+        return {k: cooldowns.daily_left(extra_data, k, v["daily_limit"]) for k, v in self.items.items() if v.get("daily_limit")}
+
     def derby_data(self, extra_data) -> dict:
         if self.shop == "derby":
             return load_sibling("derby").get_derby(extra_data)
@@ -7528,6 +7545,8 @@ class ShopView(discord.ui.View):
                 owned = " ✅ **You have one**"
             if item.get("limit_week"):
                 owned = f" ({self.fragment_left}/{item['limit_week']} left this week)"
+            if item.get("daily_limit"):
+                owned = f" ({self.daily_left.get(key, 0)}/{item['daily_limit']} left today)"
             if item.get("limit_day"):
                 owned = f" ({self.run_left.get(item['run_mode'], 0)}/{item['limit_day']} left today)"
             if item.get("pack") or item.get("refill"):
@@ -8044,6 +8063,13 @@ class ShopView(discord.ui.View):
         error = None
         async with user_lock(self.user_id):
             player, _ = await Player.objects.aget_or_create(discord_id=self.user_id)
+            if item.get("daily_limit") and (qty != 1 or load_sibling("cooldowns").daily_left(player.extra_data, key, item["daily_limit"]) <= 0):
+                self.money = player.money
+                self.daily_left = self.read_daily_left(player.extra_data)
+                self.sync()
+                await interaction.response.edit_message(**await self.payload())
+                await interaction.followup.send(f"You've already bought today's {item['name']}. It resets at midnight UK time. You weren't charged.", ephemeral=True)
+                return
             if item.get("hold_max") and (qty != 1 or get_inventory(player.extra_data).get(key, 0) >= item["hold_max"] or (item.get("derby_once") and load_sibling("derby").get_derby(player.extra_data)["charm_slots"] >= 2)):
                 self.money = player.money
                 self.inventory = get_inventory(player.extra_data)
@@ -8093,6 +8119,8 @@ class ShopView(discord.ui.View):
             else:
                 try:
                     data = dict(player.extra_data or {})
+                    if item.get("daily_limit"):
+                        data = load_sibling("cooldowns").with_daily_buy(data, key, qty)
                     inventory = get_inventory(data)
                     inventory[key] = inventory.get(key, 0) + qty
                     data[INVENTORY_KEY] = inventory
@@ -8110,6 +8138,7 @@ class ShopView(discord.ui.View):
             self.money = player.money
             self.inventory = get_inventory(player.extra_data)
             self.derby = self.derby_data(player.extra_data)
+            self.daily_left = self.read_daily_left(player.extra_data)
             if item.get("derby_cap"):
                 self.caps = await derby_caps(player.extra_data)
         if error:
@@ -10471,10 +10500,11 @@ INVENTORY_NOTES = {
     "odyssey_charm": "use it with the menu below",
     "charm_slot": "use it with the menu below",
     "arena_skin": "use it with the menu below",
+    "cooldown_token": "use it with the menu below",
 }
 
 
-USE_ITEMS = ("club_pack", "legacy_pack", "shiny_pack", "prismatic_pack", "cosmic_pack", "lottery_ticket", "gold_ticket", "rc_ticket", "rc_extreme_ticket", "attack_box", "attack_chest", "shard_box", "attack_chest_plus", "attack_chest_ultra", "blood_chest", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # in the "Use an item" menu
+USE_ITEMS = ("club_pack", "legacy_pack", "shiny_pack", "prismatic_pack", "cosmic_pack", "lottery_ticket", "gold_ticket", "rc_ticket", "rc_extreme_ticket", "attack_box", "attack_chest", "shard_box", "attack_chest_plus", "attack_chest_ultra", "blood_chest", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin", "cooldown_token")  # in the "Use an item" menu
 DERBY_USE_ITEMS = ("attack_box", "attack_chest", "attack_chest_plus", "attack_chest_ultra", "blood_chest", "shard_box", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # opened by the Derby Clash file
 USE_ITEM_TEXT = {
     "club_pack": "Open it: you get a random club",
@@ -10497,6 +10527,7 @@ USE_ITEM_TEXT = {
     "odyssey_charm": "Open it: a random Odyssey Charm",
     "charm_slot": "Use it: equip 2 Odyssey charms",
     "arena_skin": "Open it: a random arena skin",
+    "cooldown_token": "End one cooldown right now",
 }
 
 
@@ -10719,6 +10750,9 @@ class InventoryView(discord.ui.View):
             return
         if key in DERBY_USE_ITEMS:
             await load_sibling("derby").open_item(interaction, self, key)
+            return
+        if key == "cooldown_token":
+            await load_sibling("cooldowns").use_token(interaction, self)
             return
         if key == "lottery_ticket":
             await self.use_ticket(interaction, "ticket")
