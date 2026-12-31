@@ -2119,6 +2119,11 @@ def slot_art(tier: str, w: int, h: int, radius: int, logo_box=None, logo_cy=None
     mask = Image.new("L", (w, h), 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
     art.putalpha(mask)
+    if tier in ("eclipse", "supernova"):
+        try:
+            art = load_sibling("shiny").brighten(art, tier)  # a tiny bit brighter, so it is easier to tell from the plain slots
+        except Exception:
+            log.exception("Could not brighten the %s slot", tier)
     return art
 
 
@@ -3560,6 +3565,12 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
             art = slot_art(tier, sw + 1, sh + 1, 22, (sw - 40, lh - name_room), 36 + (lh - name_room) // 2, True)
             canvas.paste(art, (x, y), art)
             draw.rounded_rectangle(box, radius=22, outline=outline, width=line_width)
+            if tier in ("eclipse", "supernova"):  # a shiny gradient border (amber and gold / violet, cyan and pink) instead of the flat outline
+                try:
+                    border, edge = load_sibling("shiny").ring(sw, sh, 22, 6, tier, (position * 0.13) % 1)
+                    canvas.paste(border, (x - edge, y - edge), border)
+                except Exception:
+                    log.exception("Could not draw the shiny border")
 
         if owned:
             data = images.get(club.id)
