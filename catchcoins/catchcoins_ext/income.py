@@ -11,7 +11,7 @@ This file sits next to __init__.py and is loaded by it. It reaches the rest of t
 
 import io
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import discord
 from django.utils import timezone
@@ -97,7 +97,7 @@ def settings_lines(st: dict) -> str:
         f"{rates}\n"
         f"⭐ Legacy / 🟣 secret bonus: **+{st['bonus']:,}** per hour\n"
         f"📦 Cap: **{st['cap']:,}**\n"
-        f"⏱️ Swap wait: **{st['cooldown']}** hours\n"
+        "⏱️ Swap wait: **none** (you can change your club any time)\n"
         f"Switch: **{'on' if st['enabled'] else 'off'}**"
     )
 
@@ -378,14 +378,6 @@ async def equip(interaction: discord.Interaction, club_value: str, version: str)
         if same:
             await interaction.response.send_message(f"**{row.club.name}** is already earning for you. See /earncoins income.", ephemeral=True)
             return
-        changed = parse(data.get("changed"))
-        if was_owned and changed is not None and st["cooldown"] > 0:
-            ready = changed + timedelta(hours=st["cooldown"])
-            if now < ready:
-                await interaction.response.send_message(
-                    f"You changed your income club recently. You can change it again <t:{int(ready.timestamp())}:R>.", ephemeral=True
-                )
-                return
         data = settle(data, now, st)  # what built up at the old rate is kept
         tier = tier_for(row, version)
         rate = rate_for(row.club, tier, st)
@@ -398,8 +390,6 @@ async def equip(interaction: discord.Interaction, club_value: str, version: str)
     text = f"💰 **{row.club.name}** ({mode}: {version_text(tier)}) now earns **{rate:,}** {money} per hour."
     if kept >= 1:
         text += f"\n{kept:,} {money} from before are still waiting. Claim them with /earncoins income."
-    if st["cooldown"]:
-        text += f"\nYou can change it again after {st['cooldown']} hours."
     await interaction.response.send_message(text, ephemeral=True)
 
 
