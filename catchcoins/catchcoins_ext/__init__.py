@@ -462,7 +462,7 @@ WEEKLY_PACK_SIZE = 3  # clubs in /clubpack weekly (all shiny)
 WEEKLY_PACK_PRISMATIC = 0.25  # chance that one of them is prismatic instead of shiny
 SHOP_BULK = (1, 5, 10)  # the "Buy x1 / x5 / x10" buttons in /club shop
 DERBY_SHOP_BULK = (1, 2, 3)  # the "Buy x1 / x2 / x3" buttons in /derbyclash shop (the items there cost more)
-PENALTY_PASS_PRICE = 15000  # price of the Penalty Pass in /club shop (bought once, kept for good)
+PENALTY_PASS_PRICE = 25000  # price of the Penalty Pass in /club shop (bought once, kept for good)
 
 PUZZLE_KEY = "catchcoins_puzzle"
 PUZZLE_COOLDOWN = timedelta(minutes=15)  # a new /club puzzle every 15 minutes, counted from when you first open it
@@ -644,7 +644,7 @@ SHOP_ITEMS = {
     "blood_chest": {
         "name": "Blood Moon Chest",
         "emoji": "🩸",
-        "price": 5000,
+        "price": 4000,
         "info": "1 sangue attack you don't own, all 10 equally likely. They only work in /sangue play. Open it from /club inventory",
         "derby_cap": True,
         "shop": "derby",
@@ -17670,6 +17670,10 @@ async def setup(bot):
         await load_sibling("picks").setup(bot)
     except Exception:
         log.exception("Could not add the picks commands")
+    try:
+        await load_sibling("dailydeal").setup(bot)
+    except Exception:
+        log.exception("Could not add the daily deal command")
 
 
 async def teardown(bot):
