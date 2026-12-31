@@ -8,6 +8,7 @@ How it works
 - It costs half of the full price, and the deal must be worth at least MIN_DEAL (1,000): an item whose full price is under MIN_FULL (2,000) comes as several copies
   (for example a 500 club pack comes as 4 packs for 1,000). The live prices are used (the admin panel's prices and sales).
 - One purchase a day, then it shows as sold out until UK midnight. The item goes into the inventory, like a bought one.
+- The message is public (anyone in the channel sees it), but only its owner can press Buy; the purchase confirmation is only shown to the buyer.
 - Left out: the XP Boost, the Penalty Pass, every Season energy item, the Streak Revive Token, the Odyssey Charm, the League Fragment and the items that can't be bought.
   An arena skin or a chest is only dealt while there is something left for it to give, the extra charm slot only to a player without it, and a token only while the
   player can still buy one.
@@ -289,7 +290,7 @@ class DailyDealCog(commands.Cog):
         view = DealView(interaction.user.id, deal, items, player.money)
         if deal is not None and not deal["bought"]:
             view.price_seen = deal_prices(items[deal["key"]]["price"])[2]
-        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
+        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=False)
         view.origin = interaction
 
 
