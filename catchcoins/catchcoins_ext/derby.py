@@ -49,7 +49,7 @@ CHEST_PRICE = 2000
 SHARD_BOX_PRICE = 3000
 DERBY_ITEMS = ("attack_box", "attack_chest", "attack_chest_plus", "attack_chest_ultra", "blood_chest", "shard_box", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # stored items this file opens
 SANGUE_COOLDOWN_MINUTES = 120  # /sangue play: once every 2 hours
-SANGUE_COINS = 2500  # the prize for beating the Dark Void bot (plus a normal copy of each club on the first page of the altar)
+SANGUE_COINS = 2500  # the prize for beating the Dark Void bot (plus a normal copy of each of the 10 altar clubs)
 SANGUE_SQUAD = 3  # Dark Void clubs needed
 HP_TOKEN_HP = 25  # an HP Token adds this much HP to one copy of a club (a club in one version)
 TOKEN_BUY_LIMIT = 2  # HP tokens and Attack tokens that can be BOUGHT (gifts don't count)
@@ -72,10 +72,10 @@ STANDARD_SQUADS = {  # the bot's squad in standard matches, one entry per club (
     "hard": ("legacy-cosmic", "cosmic", "darkvoid"),  # 200 + 175 + 250 = 625 HP
     "extreme": ("legacy-eclipse", "legacy-darkvoid", "cosmic"),  # 325 + 275 + 175 = 775 HP
 }
-SKIN_ORDER = ("classic", "night", "snow", "sand", "neon", "tidebound", "sunset", "lava", "gold", "cherry", "cage", "sangue")
-SKIN_NAMES = {"sangue": "Sangue", "classic": "Classic", "night": "Night Match", "snow": "Snow Pitch", "sand": "Sandy Beach", "neon": "Neon Grid", "tidebound": "Tidebound", "sunset": "Sunset", "lava": "Lava Field", "gold": "Gold Cup", "cherry": "Cherry Blossom", "cage": "Street Cage"}
-SKIN_EMOJI = {"sangue": "🔴", "classic": "🟩", "night": "🌙", "snow": "❄️", "sand": "🏖️", "neon": "🟣", "tidebound": "🌊", "sunset": "🌅", "lava": "🌋", "gold": "🏆", "cherry": "🌸", "cage": "⛓️"}
-LIGHT_SKINS = ("snow", "sand")  # names and BENCH get a dark outline on these
+SKIN_ORDER = ("classic", "night", "snow", "sand", "neon", "tidebound", "sunset", "lava", "gold", "cherry", "cage", "colosseum", "autumn", "space", "retro", "cubism", "bergamo", "futsal", "aurora", "sangue")
+SKIN_NAMES = {"sangue": "Sangue", "classic": "Classic", "night": "Night Match", "snow": "Snow Pitch", "sand": "Sandy Beach", "neon": "Neon Grid", "tidebound": "Tidebound", "sunset": "Sunset", "lava": "Lava Field", "gold": "Gold Cup", "cherry": "Cherry Blossom", "cage": "Street Cage", "colosseum": "Colosseum", "autumn": "Autumn Park", "space": "Space Station", "retro": "Retro 90s", "cubism": "Cubism", "bergamo": "Bergamo", "futsal": "Futsal Court", "aurora": "Aurora Cave"}
+SKIN_EMOJI = {"sangue": "🔴", "classic": "🟩", "night": "🌙", "snow": "❄️", "sand": "🏖️", "neon": "🟣", "tidebound": "🌊", "sunset": "🌅", "lava": "🌋", "gold": "🏆", "cherry": "🌸", "cage": "⛓️", "colosseum": "🏛️", "autumn": "🍂", "space": "🛰️", "retro": "👾", "cubism": "🍌", "bergamo": "⚫", "futsal": "🏀", "aurora": "🌌"}
+LIGHT_SKINS = ("snow", "sand", "colosseum", "futsal", "cubism")  # names and BENCH get a dark outline on these
 FRIEND_ASK_SECONDS = 60
 STARTER_PICK_SECONDS = 60
 BOT_PAUSE = 2.0  # seconds the bot "thinks"
@@ -756,6 +756,18 @@ def _blank() -> Image.Image:
     return Image.new("RGBA", (PW, PH), (0, 0, 0, 0))
 
 
+NEW_PLAIN = {  # skin: (stripe 1, stripe 2, line colour) for the plain fallback pitch of the newer skins
+    "colosseum": ((214, 178, 122), (206, 170, 116), (246, 238, 220)),
+    "autumn": ((58, 112, 54), (64, 120, 58), (240, 232, 210)),
+    "space": ((26, 34, 54), (30, 40, 62), (90, 230, 255)),
+    "retro": ((30, 30, 78), (36, 36, 90), (250, 250, 246)),
+    "cubism": ((222, 168, 44), (214, 160, 40), (250, 250, 246)),
+    "bergamo": ((14, 40, 96), (18, 22, 36), (240, 244, 250)),
+    "futsal": ((212, 164, 98), (204, 156, 90), (250, 250, 246)),
+    "aurora": ((70, 120, 160), (76, 128, 170), (230, 250, 255)),
+}
+
+
 def draw_skin_plain(skin: str) -> Image.Image:
     """The plain empty pitch in one arena skin (the detail is added by skins.py)."""
     rng = random.Random(7)  # the same dots every time
@@ -898,6 +910,10 @@ def draw_skin_plain(skin: str) -> Image.Image:
         for x in range(PX0, PX1, 14):  # the cage fence: a zig-zag along the top and bottom
             d.line([(x, PY0 - 5), (x + 7, PY0 + 4), (x + 14, PY0 - 5)], fill=(120, 124, 134), width=2)
             d.line([(x, PY1 + 5), (x + 7, PY1 - 4), (x + 14, PY1 + 5)], fill=(120, 124, 134), width=2)
+    elif skin in NEW_PLAIN:  # the plain pitch of the newer skins (their own files draw everything, this is only the fallback)
+        c1, c2, line = NEW_PLAIN[skin]
+        _stripes(d, c1, c2)
+        _lines(d, line)
     else:  # classic
         _stripes(d, (34, 120, 56), (38, 130, 62))
         _lines(d, (225, 240, 225))
@@ -1536,7 +1552,7 @@ class ComboView(discord.ui.View):
 
 
 class PairView(discord.ui.View):
-    """Super Sub: the club that just came in may use a second attack together with the one it picked (any attack that can be used alone, an ultimate too)."""
+    """Super Sub: the club that just came in may use a second attack together with the one it picked (any attack that can be used alone, but only 1 of the 2 may be legendary or ultimate)."""
 
     def __init__(self, match: Match, side: int, slot: int):
         super().__init__(timeout=60)
@@ -1555,7 +1571,7 @@ class PairView(discord.ui.View):
 
     def make_embed(self) -> discord.Embed:
         club = self.match.battle.active_club(self.side)
-        text = f"🍀 **{club.name}** just came in: no cooldowns this turn, and it can use 2 attacks together.\nFirst: **{A.ATTACKS[club.attacks[self.slot]].name}**. Pick a second attack, or use just this one."
+        text = f"🍀 **{club.name}** just came in: no cooldowns this turn, and it can use 2 attacks together.\nFirst: **{A.ATTACKS[club.attacks[self.slot]].name}**. Pick a second attack, or use just this one. Only 1 of the 2 can be a legendary or ultimate attack."
         return discord.Embed(title="Super Sub", description=text, color=CORE.GOLD)
 
     async def second_picked(self, interaction: discord.Interaction):
