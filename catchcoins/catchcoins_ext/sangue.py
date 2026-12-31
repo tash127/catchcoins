@@ -7,9 +7,9 @@ How it works
   each with 1 starter and 3 random sangue attacks, and its clubs take half damage from every attack that isn't a sangue attack.
 - /sangue setup is a separate loadout (4 slots per club) for your Dark Void clubs. Normal attacks and sangue attacks both fit, any number of sangue attacks.
   A club without a Sangue loadout uses its normal /derbyclash setup loadout (minus anything you no longer own). The normal loadouts are never touched.
-- Sangue attacks come from the Blood Moon Chest (shop, 5,000 coins, all 10 equally likely) and work only here: not in the normal loadouts, Season,
+- Sangue attacks come from the Blood Moon Chest (shop, 4,000 coins, all 10 equally likely) and work only here: not in the normal loadouts, Season,
   Champions, Odyssey, Roulette or anywhere else.
-- Winning pays 2,500 coins and 1 normal copy of each club on the first page of /sacrifice altar, shown in a public embed like the rank up one.
+- Winning pays 2,500 coins and 1 normal copy of each of the 10 clubs on /sacrifice altar (both pages), shown in a public embed like the rank up one.
 - Everything is saved in the player's Derby Clash data (extra_data), so there is no database change.
 """
 
@@ -111,7 +111,7 @@ async def make_bot_side(rng=None):
 
 # ---------------------------------------------------------------- the match
 def prize_text() -> str:
-    return f"{D.SANGUE_COINS:,} {CORE.money_name()} + 1 normal copy of each club on page 1 of /sacrifice altar"
+    return f"{D.SANGUE_COINS:,} {CORE.money_name()} + 1 normal copy of each of the 10 clubs on /sacrifice altar"
 
 
 class SangueMatch(D.Match):
@@ -136,7 +136,7 @@ class SangueMatch(D.Match):
         return f"Win: {prize_text()}"
 
     async def pay_prize(self, uid: int) -> dict:
-        """2,500 coins and 1 normal copy of every club on the first page of the altar. Returns {"clubs": [(club, is_new)], "coins": n}."""
+        """2,500 coins and 1 normal copy of every one of the 10 clubs on the altar (both pages). Returns {"clubs": [(club, is_new)], "coins": n}."""
         done = {"clubs": [], "coins": 0}
         try:
             await D.pay_reward(uid, D.SANGUE_COINS, [])
@@ -145,9 +145,8 @@ class SangueMatch(D.Match):
             log.exception("Could not pay the Sangue coins")
         try:
             bounties = await CORE.ensure_bounties()
-            first = [b for b in bounties if CORE.bounty_page_of(b) == 0]
             player, _ = await Player.objects.aget_or_create(discord_id=uid)
-            for bounty in first:
+            for bounty in bounties:
                 try:
                     is_new = await CORE.record_find(player, bounty.club, "normal", source="sangue")
                     done["clubs"].append((bounty.club, bool(is_new)))
@@ -160,7 +159,7 @@ class SangueMatch(D.Match):
     def prize_embed(self, name: str, prize: dict):
         """The public prize message, in the style of the rank up one: the first club on its card, then the list."""
         lines = [f"{CORE.club_mark(club)}**{club.name}** {'(New)' if is_new else '(Duplicate)'}" for club, is_new in prize["clubs"]]
-        text = f"Prize: **{prize['coins']:,}** {CORE.money_name()}" + (" and 1 normal copy of each club on page 1 of /sacrifice altar:\n" + "\n".join(lines) if lines else "")
+        text = f"Prize: **{prize['coins']:,}** {CORE.money_name()}" + (" and 1 normal copy of each of the 10 clubs on /sacrifice altar:\n" + "\n".join(lines) if lines else "")
         embed = discord.Embed(title=f"{name} beat the Dark Void bot! {CORE.TIER_EMOJI['darkvoid']}", description=text, color=CORE.TIER_COLOR["darkvoid"])
         return embed
 
@@ -414,7 +413,7 @@ class SetupView(discord.ui.View):
         if saved:
             names = ", ".join(f"**{self.owned[cid].club.name}**" for cid in saved if cid in self.owned)
             await interaction.response.send_message(
-                f"📋 This copies the normal attacks of your 3 clubs over their Sangue attacks. {names} already {'has' if len(saved) == 1 else 'have'} a saved Sangue loadout that will be replaced. Your normal loadouts stay as they are.",
+                f"📋 This copies your normal squad's attacks over your Sangue clubs' attacks, by position (1st to 1st, 2nd to 2nd, 3rd to 3rd). {names} already {'has' if len(saved) == 1 else 'have'} a saved Sangue loadout that will be replaced. Your normal loadouts stay as they are.",
                 view=CopyConfirm(self),
                 ephemeral=True,
             )
@@ -430,9 +429,17 @@ class SetupView(discord.ui.View):
 
 
 def copy_plan(derby: dict, ids: list) -> tuple:
-    """(the new Sangue loadouts of the squad clubs, how many clubs lost their ultimate): each club's normal /derbyclash loadout,
-    with the squad's 1-ultimate rule (the first club keeps its ultimate)."""
-    kits = [D.own_clean_loadout(derby, cid) for cid in ids]
+    """(the new Sangue loadouts of the squad clubs, how many clubs lost their ultimate).
+    By position: the normal /derbyclash squad's 1st club loadout goes to the 1st Sangue club, the 2nd to the 2nd, the 3rd to the 3rd.
+    A Sangue club that is itself in the normal squad, or a position the normal squad has no club for, keeps that club's own normal loadout.
+    Then the squad's 1-ultimate rule (the first club keeps its ultimate)."""
+    normal = D.squad_ids(derby)
+    kits = []
+    for position, cid in enumerate(ids):
+        if cid not in normal and position < len(normal):
+            kits.append(D.own_clean_loadout(derby, normal[position]))
+        else:
+            kits.append(D.own_clean_loadout(derby, cid))
     limited = A.limit_ultimates(kits)
     dropped = sum(1 for before, after in zip(kits, limited) if before != after)
     return limited, dropped
@@ -452,7 +459,7 @@ async def apply_copy(view: "SetupView", interaction: discord.Interaction):
     view.derby = await D.derby_edit(view.user_id, save)
     view.pages = [None] * A.SLOTS
     view.sync()
-    text = f"✅ Copied the normal attacks of all {len(ids)} clubs into their Sangue loadouts."
+    text = "✅ Copied your normal squad's attacks into your Sangue clubs, by position: 1st club to 1st, 2nd to 2nd, 3rd to 3rd."
     if dropped:
         text += f"\nYour squad can only have 1 ultimate attack, so {dropped} club{'s' if dropped != 1 else ''} lost theirs (the first club keeps it)."
     return text
