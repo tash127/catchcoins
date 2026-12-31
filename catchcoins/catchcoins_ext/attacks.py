@@ -299,6 +299,10 @@ CHARMS = {
     "mirror": {"name": "Mirror", "emoji": "🪞", "info": "The next attack against you is sent back at the attacker", "passive": False},
     "secondhalf": {"name": "Second Half", "emoji": "⏭️", "info": "Your next attack is used twice", "passive": False},
     "sharp": {"name": "Sharpshooter", "emoji": "🎯", "info": "Your next attack ignores blocks", "passive": False},
+    "glove": {"name": "Sterile Dexter Glove", "emoji": "🧤", "info": "Your next attack also heals your active club for half the damage it deals", "passive": False},
+    "freshlegs": {"name": "Fresh Legs", "emoji": "🦵", "info": "Every club you bring on from the bench gets +100 HP (once per club)", "passive": True, "hp": 100},
+    "meltcd": {"name": "Cooldown Melt", "emoji": "♨️", "info": "For your next attack all cooldowns are ignored, and the attack doesn't go on cooldown", "passive": False},
+    "varcheck": {"name": "VAR Check", "emoji": "📺", "info": "Undo their last attack: your clubs get the lost HP back and their attack goes on cooldown again", "passive": False},
 }
 CHARM_KEYS = tuple(CHARMS)
 
@@ -460,6 +464,10 @@ class BSide:
     mirror: bool = False  # the next attack against this side is sent back at the attacker
     sharp: bool = False  # this side's next attack ignores blocks
     sharp_active: bool = False
+    leech: bool = False  # Sterile Dexter Glove charm: this side's next attack heals its active club for half the damage it deals
+    melt: bool = False  # Cooldown Melt charm: this side's next attack ignores every cooldown and doesn't start one
+    fresh_legs: int = 0  # Fresh Legs charm: HP a club gets when it comes on from the bench (0 = no charm)
+    legs_given: list = field(default_factory=list)  # the clubs that already got the Fresh Legs HP
     repeat_next: bool = False  # this side's next attack is used twice
     freeze_pending: bool = False  # the other side misses its next turn
     charm_used: list = field(default_factory=list)
@@ -550,12 +558,27 @@ class Battle:
             for c in s.clubs:
                 c.cd = {k: self.cd_of(k) - 1 + s.cd_plus for k in c.attacks if k and ATTACKS[k].cooldown > 0}
 
+    def no_cd(self, side: int) -> bool:
+        """The active club of this side ignores cooldowns right now (the Super Sub's first turn, or the Cooldown Melt charm)."""
+        club = self.active_club(side)
+        return bool(club is not None and (club.free_first or self.sides[side].melt))
+
     def remaining(self, side: int, slot: int) -> int:
         club = self.active_club(side)
         key = club.attacks[slot]
         if key is None:
             return 99
-        return 0 if club.free_first else club.cd.get(key, 0)
+        return 0 if self.no_cd(side) else club.cd.get(key, 0)
+
+    def fresh_legs_boost(self, side: int, index: int, events: list):
+        """Fresh Legs: a club that comes on from the bench gets extra HP, once per club (not the club the match started with)."""
+        s = self.sides[side]
+        club = s.clubs[index]
+        if s.fresh_legs <= 0 or s.starter is None or index == s.starter or index in s.legs_given or not club.alive:
+            return
+        s.legs_given.append(index)
+        club.hp += s.fresh_legs
+        events.append(f"🦵 Fresh Legs: {club.name} comes on with +{s.fresh_legs} HP ({club.hp}).")
 
     def _single_block(self, side: int, atk: Attack) -> str:
         """Why an attack can't be used at all right now, apart from its cooldown ("" when nothing stops it)."""
@@ -575,7 +598,7 @@ class Battle:
         club = self.active_club(side)
         out = []
         for i, k in enumerate(club.attacks):
-            if i == ambi_slot or k is None or (club.cd.get(k, 0) > 0 and not club.free_first):
+            if i == ambi_slot or k is None or (club.cd.get(k, 0) > 0 and not self.no_cd(side)):
                 continue
             a = ATTACKS[k]
             if a.double or a.goodbye or a.repeat_last or a.tier == "ultimate" or self._single_block(side, a):
@@ -626,7 +649,7 @@ class Battle:
         if slot >= len(club.attacks):
             return False
         key = club.attacks[slot]
-        return key is not None and (club.cd.get(key, 0) <= 0 or club.free_first) and not self.blocked_reason(side, slot)
+        return key is not None and (club.cd.get(key, 0) <= 0 or self.no_cd(side)) and not self.blocked_reason(side, slot)
 
     def ready_slots(self, side: int) -> list:
         club = self.active_club(side)
@@ -684,6 +707,7 @@ class Battle:
             club.drains = []
             club.free_first = True
             events.append(f"🔄 {club.name} comes on as the super sub at full HP ({club.hp}). On its first turn it ignores cooldowns and may use 2 attacks at once (only 1 of them legendary or ultimate).")
+        self.fresh_legs_boost(side, club_index, events)
         return events
 
     # -- one turn -------------------------------------------------------------
@@ -869,6 +893,9 @@ class Battle:
             extra += me.first_bonus
             me.first_bonus = 0
         me.sharp_active, me.sharp = me.sharp, False
+        melt_now, me.melt = me.melt, False  # Cooldown Melt: the attack was allowed through, and it doesn't start a cooldown
+        leech_now, me.leech = me.leech, False  # Sterile Dexter Glove
+        dealt_before = self.dealt[help_i]
         guard_set, protect = None, False
         fired = []  # the attacks that really happened
         foe_active = foe.active
@@ -889,6 +916,16 @@ class Battle:
         me.last_used = base_used
         me.sharp_active = False
         club.free_first = False
+        if leech_now:  # the Glove: half of what this attack did comes back to the attacker's active club
+            done_now = self.dealt[help_i] - dealt_before
+            if reflected:
+                events.append("🧤 Sterile Dexter Glove: the attack turned on you, so nothing is healed.")
+            elif me.frost_turns > 0 or me.no_heal:
+                events.append("🧤 Sterile Dexter Glove: your clubs can't heal right now.")
+            elif club.alive:
+                gain = max(0, min(done_now // 2, club.max_hp - club.hp))
+                club.hp += gain
+                events.append(f"🧤 Sterile Dexter Glove: {club.name} heals {gain} HP." if gain else f"🧤 Sterile Dexter Glove: {club.name} has nothing to heal.")
 
         # the turn is over: their guard was used up, my cooldowns tick, the attacks I used start their cooldowns
         foe.guard = None
@@ -920,7 +957,7 @@ class Battle:
         if foe.fridge_turns > 0:  # Lucky Fridge
             foe.fridge_turns -= 1
         for k in [key] + used:
-            if k in club.attacks and _atk(k).cooldown:
+            if k in club.attacks and _atk(k).cooldown and not melt_now:
                 club.cd[k] = self.cd_of(k) - 1
         if lock_next:  # Hold Up Play: the attack that was just used can't be used for a while (never shortens a longer cooldown, never locks the last free starter or common of a club)
             only_basic = atk.tier in ("starter", "common") and not [k for k in club.attacks if k and k != key and ATTACKS[k].tier in ("starter", "common") and club.cd.get(k, 0) <= 0]  # another starter or common must stay free
@@ -1416,6 +1453,7 @@ class Battle:
                 raise ValueError("Pick a different club that hasn't fainted.")
             s.active = index
             events.append(f"{name}: {s.name} swaps in {s.clubs[index].name} for free.")
+            self.fresh_legs_boost(side, index, events)
         elif key == "mirror":
             s.mirror = True
             events.append(f"{name}: the next attack against you is sent back at the attacker.")
@@ -1425,6 +1463,45 @@ class Battle:
         elif key == "sharp":
             s.sharp = True
             events.append(f"{name}: your next attack ignores blocks.")
+        elif key == "glove":
+            s.leech = True
+            events.append(f"{name}: your next attack heals your active club for half the damage it deals.")
+        elif key == "meltcd":
+            s.melt = True
+            events.append(f"{name}: for your next attack every cooldown is ignored, and it won't go on cooldown.")
+        elif key == "varcheck":
+            gains = []
+            for i, c in enumerate(s.clubs):
+                lost = s.last_hits.get(i, 0)
+                if lost > 0 and c.alive and not c.fainted:
+                    gain = max(0, min(lost, c.max_hp - c.hp))
+                    if gain:
+                        gains.append((c, gain))
+            foe_s = self.sides[self.foe(side)]
+            if not gains and not foe_s.last_used:
+                raise ValueError("There is no attack to undo yet.")
+            if s.frost_turns > 0 or s.no_heal:
+                if gains:
+                    gains = []
+                    events.append(f"{name}: your clubs can't heal right now.")
+            for c, gain in gains:
+                c.hp += gain
+            foe_club = foe_s.clubs[foe_s.active] if foe_s.active is not None else None
+            relocked = []
+            if foe_club is not None and foe_club.alive:
+                for k in foe_s.last_used:
+                    if k not in foe_club.attacks:
+                        continue
+                    a = _atk(k)
+                    if a.tier in ("starter", "common"):  # a basic attack is only locked while the club has another one free
+                        if not [o for o in foe_club.attacks if o and o != k and _atk(o).tier in ("starter", "common") and foe_club.cd.get(o, 0) <= 0]:
+                            continue
+                        foe_club.cd[k] = max(foe_club.cd.get(k, 0), 1)
+                    else:
+                        foe_club.cd[k] = max(foe_club.cd.get(k, 0), self.cd_of(k))
+                    relocked.append(a.name)
+            text = ", ".join(f"{c.name} +{gain}" for c, gain in gains)
+            events.append(f"{name}: " + (f"{text} HP back" if text else "no HP to give back") + (f", and {', '.join(dict.fromkeys(relocked))} is on cooldown again." if relocked else "."))
         s.charm_used.append(key)
         self.last_events = events
         return events
