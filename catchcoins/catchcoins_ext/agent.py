@@ -360,7 +360,7 @@ async def marks_for(offers: list) -> dict:
 def make_embed(offers: list, expires_at: datetime | None, closed: bool, marks: dict | None = None) -> discord.Embed:
     lines = offer_lines(offers, marks)
     if closed:
-        text = "**The Transfer Agent has left.** He'll be back tomorrow, some time in the morning.\n\n" + "\n".join(lines)
+        text = "**The Transfer Agent has left.** He'll be back later, at a random time.\n\n" + "\n".join(lines)
         embed = discord.Embed(title="🧳 The Transfer Agent", description=text, color=discord.Color.dark_grey())
     else:
         until = f"<t:{int(expires_at.timestamp())}:R>" if expires_at else "soon"
@@ -580,6 +580,18 @@ class AgentCog(commands.GroupCog, name=GROUP):
         await row.asave(update_fields=["offers", "expires_at", "message_id"])
         return True
 
+    @staticmethod
+    def outside_hours(row) -> bool:
+        """The planned visit falls outside the Transfer Agent's hours (UK time), for example one planned before the hours were changed."""
+        due = row.next_due
+        if due is None:
+            return False
+        if due.tzinfo is None:
+            due = due.replace(tzinfo=dt_timezone.utc)
+        hour = (due + CORE.uk_offset(due)).hour
+        start_h = int(row.earliest_hour)
+        return not (start_h <= hour < max(int(row.latest_hour), start_h + 1))
+
     async def tick(self):
         async with LOCK:
             row = await load_settings()
@@ -588,7 +600,7 @@ class AgentCog(commands.GroupCog, name=GROUP):
             now = timezone.now()
             if row.message_id and (row.expires_at is None or now >= row.expires_at):
                 await self.close_visit(row)
-            if row.next_due is None:
+            if row.next_due is None or self.outside_hours(row):  # a visit planned under the old morning hours is planned again
                 row.next_due = pick_time(row, now)
                 await row.asave(update_fields=["next_due"])
                 return
