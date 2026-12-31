@@ -272,9 +272,6 @@ def sangue_detail(bg):
     boards(bg, "sangue")
 
 
-NEW_SKINS = ("colosseum", "autumn", "space", "retro", "cubism", "bergamo", "futsal", "aurora")
-
-
 def draw_detailed(skin: str, base: Image.Image) -> Image.Image:
     """The pitch picture of one arena skin with all the extra detail. `base` is the plain pitch (see derby.draw_skin_plain): the top band
     keeps looking exactly like it, whatever is drawn near it here."""
@@ -456,8 +453,8 @@ def draw_detailed(skin: str, base: Image.Image) -> Image.Image:
         CORE.load_sibling("skin_street").street_detail(bg)  # drawn by skin_street.py: a concrete street court with graffiti
     elif skin == "sangue":
         sangue_detail(bg)
-    elif skin in NEW_SKINS:  # drawn by skin_<name>.py, top strip included (so the base's top band is not pasted back)
-        return CORE.load_sibling("skin_" + skin).__dict__[skin + "_detail"](bg).convert("RGB")
+    elif skin in CORE.load_sibling("skins_new").DETAIL:  # drawn by skins_new.py, top strip included (so the base's top band is not pasted back)
+        return CORE.load_sibling("skins_new").DETAIL[skin](bg).convert("RGB")
     out = bg.convert("RGB")
     out.paste(base.convert("RGB").crop((0, 0, PW, PY0)), (0, 0))  # the top band (names, round, HP) is left exactly as it is
     return out
