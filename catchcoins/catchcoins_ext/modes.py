@@ -181,6 +181,8 @@ def apply_tide(run: dict, battle, side0, side1):
     if tide == "ebb":
         side0.hit_mod += 8
         side0.no_heal = True
+    if "freshlegs" in run["charms"]:
+        side0.fresh_legs = A.CHARMS["freshlegs"]["hp"]
     if "secondwind" in run["charms"] and "secondwind" not in run["saves_used"]:
         side0.saves.append({"key": "secondwind", "name": "Second Wind", "emoji": "🛟", "hp": A.CHARMS["secondwind"]["hp"]})
 
