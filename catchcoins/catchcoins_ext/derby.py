@@ -49,7 +49,7 @@ CHEST_PRICE = 2000
 SHARD_BOX_PRICE = 3000
 DERBY_ITEMS = ("attack_box", "attack_chest", "attack_chest_plus", "attack_chest_ultra", "blood_chest", "shard_box", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # stored items this file opens
 SANGUE_COOLDOWN_MINUTES = 120  # /sangue play: once every 2 hours
-SANGUE_COINS = 2500  # the prize for beating the Dark Void bot (plus a normal copy of each of the 10 altar clubs)
+SANGUE_PACKS = 3  # shiny packs: the prize for beating the Dark Void bot (plus a normal copy of each of the 10 altar clubs, not the legacy ones)
 SANGUE_SQUAD = 3  # Dark Void clubs needed
 HP_TOKEN_HP = 25  # an HP Token adds this much HP to one copy of a club (a club in one version)
 TOKEN_BUY_LIMIT = 2  # HP tokens and Attack tokens that can be BOUGHT (gifts don't count)
@@ -108,12 +108,15 @@ PENDING: set = set()  # users who are setting up a match (difficulty, challenge)
 # ---------------------------------------------------------------------------
 
 
+MANAGER_SHARDS = 5  # shards that unlock a manager (the admin panel's default, see Manager.shards_needed)
+
+
 def blank_derby() -> dict:
     return {
         "squad": [None, None, None],
         "attacks": [],  # attacks owned besides the starters
         "loadouts": {},  # club id (text) -> 4 slots
-        "mgr": {"shards": {}, "owned": [], "equipped": None},
+        "mgr": {"shards": {}, "owned": [], "equipped": None, "lock": MANAGER_SHARDS},
         "stats": {
             "easy": 0, "medium": 0, "hard": 0, "extreme": 0, "friend": 0, "losses": 0,
             "roulette_bot": 0, "roulette_friend": 0,  # wins in /derbyclash roulette
@@ -191,6 +194,13 @@ def get_derby(extra_data) -> dict:
             data["mgr"]["owned"] = [m for m in dict.fromkeys(owned_m) if isinstance(m, int)]
         eq = mgr.get("equipped")
         data["mgr"]["equipped"] = eq if isinstance(eq, int) else None
+        if mgr.get("lock") != MANAGER_SHARDS:
+            # Managers now need 5 shards: one unlocked with fewer is locked again, with 4 shards towards the 5th
+            for m in data["mgr"]["owned"]:
+                data["mgr"]["shards"][str(m)] = max(data["mgr"]["shards"].get(str(m), 0), MANAGER_SHARDS - 1)
+            if data["mgr"]["equipped"] in data["mgr"]["owned"]:
+                data["mgr"]["equipped"] = None
+            data["mgr"]["owned"] = []
     stats = raw.get("stats")
     if isinstance(stats, dict):
         for key in data["stats"]:
