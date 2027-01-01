@@ -3866,8 +3866,8 @@ def pack_sample(rows, k: int, boost=()) -> list:
 
 
 async def altar_club_ids() -> set:
-    """The ids of the clubs on pages 1 and 2 of the Sacrifice Altar right now (the running bounties; the legacy page 3 is not part of the Blood Moon)."""
-    return {club_id async for club_id in Bounty.objects.filter(active=True, kind__in=SANGUE_BOUNTY_KINDS).values_list("club_id", flat=True)}
+    """The ids of the clubs on the Sacrifice Altar right now (the running bounties, all three pages, legacy included)."""
+    return {club_id async for club_id in Bounty.objects.filter(active=True).values_list("club_id", flat=True)}
 
 
 MOON_IDS: frozenset = frozenset()  # the altar clubs while the Blood Moon is on (kept fresh by moon_ids(), used by moon_kind())
@@ -11999,7 +11999,7 @@ BOUNTY_PAGES = (("normal",), ("shiny", "special"), ("legacy", "legshiny"))  # pa
 BOUNTY_PAGE_NAMES = ("Page 1 · Normal", "Page 2 · Shiny & Prismatic", "Page 3 · Legacy")
 BOUNTY_KIND_TEXT = {"normal": "🟢 Normal copies", "shiny": "💎 Shiny copies", "special": "🌈 Prismatic", "legacy": "⭐ Legacy (normal copies)", "legshiny": "⭐ Legacy (shiny copies)"}
 BOUNTY_KIND_TIERS = {"normal": ("normal",), "shiny": ("shiny",), "special": ("prismatic",), "legacy": ("normal",), "legshiny": ("shiny",)}
-LEGACY_BOUNTY_KINDS = ("legacy", "legshiny")  # bounties of legacy clubs (never go on sale in the market, never part of the Sangue prize)
+LEGACY_BOUNTY_KINDS = ("legacy", "legshiny")  # bounties of legacy clubs (they go on sale in the market like the others, but are never part of the Sangue prize)
 SANGUE_BOUNTY_KINDS = ("normal", "shiny", "special")  # the 10 clubs of page 1 and page 2
 BOUNTY_REFRESH_DAYS = 5  # a bounty nobody has put a copy into for this long is swapped for a new one (its copies go to the market)
 BOUNTY_FINISH_BONUS = 500  # extra coins for the player who gives the copy that fills a bounty
@@ -12112,7 +12112,7 @@ async def sacrifice_copies(user_id: int, bounty_id: int, tier: str, qty: int):
         if finished:
             bounty.active = False
         await bounty.asave(update_fields=["filled", "active", "last_sacrificed"])
-        if tier in MARKET_TIERS and taken > 0 and bounty.kind not in LEGACY_BOUNTY_KINDS:  # the club goes on sale in /sacrifice market as Dark Void copies (once it is off the bounty list)
+        if tier in MARKET_TIERS and taken > 0:  # the club goes on sale in /sacrifice market as Dark Void copies (once it is off the bounty list)
             try:
                 await stock_listing(bounty.club_id)
             except Exception:
@@ -12320,8 +12320,6 @@ def bounty_embed(bounties: list, selected: int | None, balance: int | None, page
         )
     text = f"-# A bounty nobody gives a copy to for {BOUNTY_REFRESH_DAYS} days is replaced by a new one. {BOUNTY_PAGE_NAMES[page]}\n\n"
     text += "\n\n".join(lines) if lines else "No bounties right now."
-    if page == 2:
-        text += "\n\n-# Legacy copies are not put on sale in the Dark Void Market."
     if balance is not None and settings.currency_name:
         text += f"\n\n💰 Your balance: **{balance:,}** {settings.currency_name}"
     embed = discord.Embed(title="🩸 The Sacrifice Altar", description=text, color=GOLD)
