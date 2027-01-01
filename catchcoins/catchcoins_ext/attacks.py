@@ -115,7 +115,9 @@ class Attack:
     odyssey_mult: int = 1  # the damage is multiplied by this in an Odyssey (Riptide Champion)
     per_special: int = 0  # plus this much for every cosmic, eclipse or supernova club in the match, on both sides, fainted ones too (Gravity Wall)
     per_alive: int = 0  # damage to the active club: this much for every living club of yours (Team Spirit)
-    seq: tuple = ()  # several hits on the active club, one damage number each (Hat-Trick)
+    seq: tuple = ()  # several hits on the active club, one damage number each
+    pick: tuple = ()  # the damage to the active club is one of these numbers, each equally likely (Crimson Blade: 40 or 60)
+    delayed: int = 0  # 0 damage now; on your next attack a shot arrives and does this much to the active club (Halfway Line Shot)
     ramp: tuple = ()  # damage to the active club by how often this side has used the attack in this match; the last number repeats (Giant Boost)
     random_times: int = 1  # how many times random_hit happens (Threepeater)
     pincer: int = 0  # this much to their club with the most HP and this much to their club with the least HP (a different club when they have two or more)
@@ -155,7 +157,7 @@ class Attack:
         return (
             self.active * self.hits + self.bench_each * 2 + self.all_each * 3 + self.most_hp + self.least_hp + self.bench_most
             + self.drain * self.drain_turns * (3 if self.drain_all else 1) + self.random_hit * self.random_times
-            + sum(self.seq) + self.pincer * 2 + self.starburst
+            + sum(self.seq) + self.pincer * 2 + self.starburst + (sum(self.pick) // len(self.pick) if self.pick else 0) + self.delayed
         )
 
 
@@ -240,7 +242,7 @@ ATTACK_LIST = (
     _a("irish", "Super Sub", "legendary", "Club faints; next one comes in at full HP, uses 2 attacks, no cooldowns (max 1 legendary/ultimate)", goodbye=True),
     _a("amigo", "Amigo", "legendary", "60 to the active club, 90 with one other living club of the same family, 120 with two", active=60, bonus=30, bonus_if="friend"),
     _a("derbydex", "Derby Dexterity", "legendary", "75 to the active club, 125 if it didn't start the match as their active club", active=75, bonus=50, bonus_if="sub"),
-    _a("hattrick", "Hat-Trick", "legendary", "3 hits on the active club: 20, 30 and 40", seq=(20, 30, 40)),
+    _a("hattrick", "Halfway Line Shot", "legendary", "0 damage now, but on your next attack the shot arrives: 100 to the active club", delayed=100),  # the key stays "hattrick" so saved loadouts keep it
     _a("goldengoal", "Golden Goal", "legendary", "60 to the active club, if it is knocked out you attack again straight away", active=60, golden=True),
     _a("again", "OHHHH AGAIN AGAIN", "legendary", "Uses your previous attack twice (50 to the active club if you have none)", repeat_last=True),
     # ultimate: cooldown 5, slot 4
@@ -258,19 +260,26 @@ ATTACK_LIST = (
     _a("roulette", "Russian Roulette", "ultimate", "Knocks out their club with the most HP (a block stops it), 50% chance yours faints too", roulette=True),
 )
 # Sangue attacks: only for /sangue play (loadouts made with /sangue setup). Not in ATTACK_LIST, so chests, Roulette, bots, Season and the normal loadout never see them.
-# The 5 weakest can be used once every 2 turns, the 5 strongest once every 4. A Blood Moon Chest gives one you don't own, all equally likely.
+# Tier 1 can be used once every 2 turns, tier 2 once every 4. A Blood Moon Chest gives one you don't own, all equally likely.
 SANGUE_LIST = (
     _a("bite", "Bite", "sangue", "10 to the active club", active=10, cd=2),
     _a("bloodbite", "Blood Bite", "sangue", "30 to the active club", active=30, cd=2),
     _a("bloodstrike", "Blood Strike", "sangue", "50 to the active club", active=50, cd=2),
     _a("transfusion", "Transfusion", "sangue", "30 to the active club and heal your active club 30 HP", active=30, heal=30, cd=2),
     _a("leech", "Leech", "sangue", "10 to every club each turn for 3 turns", drain=10, drain_turns=3, drain_all=True, cd=2),
+    _a("crimsonblade", "Crimson Blade", "sangue", "40 or 60 to the active club, 50% each", pick=(40, 60), cd=2),
+    _a("openwound", "Open Wound", "sangue", "15 to the active club every turn for 5 turns", drain=15, drain_turns=5, cd=2),
     _a("bloodbath", "Bloodbath", "sangue", "100 to the active club", active=100, cd=4),
     _a("ninelives", "Nine Lives", "sangue", "90 to 2 different random clubs of theirs", random_hit=90, random_times=2, random_distinct=True, cd=4),
     _a("pentagram", "Pentagram", "sangue", "50 to every club", all_each=50, cd=4),
     _a("sigilseal", "Sigil Seal", "sangue", "0 damage, they can't use any sangue attack on their next turn", seal=True, cd=4),
     _a("red", "RED", "sangue", "Knocks out one of their Dark Void clubs, active or bench (a block stops it)", red=True, cd=4),
+    _a("execution", "Execution", "sangue", "60 to the active club, 200 if it has under 200 HP", active=60, bonus=140, bonus_if="below", bonus_hp=200, cd=4),
+    _a("bloodlust", "Bloodlust", "sangue", "0 damage, your next attack deals +100 to the active club", charge=100, cd=4),
 )
+SANGUE_TIER_1 = tuple(a for a in SANGUE_LIST if a.cd == 2)  # once every 2 turns
+SANGUE_TIER_2 = tuple(a for a in SANGUE_LIST if a.cd == 4)  # once every 4 turns
+BOT_NO_SANGUE = ("red",)  # the Dark Void bot never gets these
 SANGUE_KEYS = tuple(a.key for a in SANGUE_LIST)
 ATTACKS = {a.key: a for a in ATTACK_LIST}
 ATTACKS.update({a.key: a for a in SANGUE_LIST})
@@ -464,6 +473,8 @@ class BSide:
     mirror: bool = False  # the next attack against this side is sent back at the attacker
     sharp: bool = False  # this side's next attack ignores blocks
     sharp_active: bool = False
+    shot: int = 0  # Halfway Line Shot: the shot that arrives with this side's attack now
+    shot_wait: int = 0  # ...and the one fired this turn, which arrives with the next attack
     leech: bool = False  # Sterile Dexter Glove charm: this side's next attack heals its active club for half the damage it deals
     melt: bool = False  # Cooldown Melt charm: this side's next attack ignores every cooldown and doesn't start one
     fresh_legs: int = 0  # Fresh Legs charm: HP a club gets when it comes on from the bench (0 = no charm)
@@ -888,6 +899,7 @@ class Battle:
         elif reflected:
             events.append(f"🌀 {me.name} is hypnotized: the attack turns on them.")
         zoom_target, me.zoom_target = me.zoom_target, None
+        me.shot, me.shot_wait = me.shot_wait, 0  # a shot fired on an earlier turn arrives with this attack
         extra, me.charge = me.charge, 0  # a charge from an earlier attack is used up by this one
         if me.first_bonus:  # Sea Legs: the first attack of the match hits harder
             extra += me.first_bonus
@@ -1050,6 +1062,12 @@ class Battle:
         bench = [i for i in alive if i != active_index]
         steal_from = hurt.clubs[active_index]
         steal_before = steal_from.hp
+        if me.shot and not reflected:  # Halfway Line Shot: the shot fired on an earlier turn arrives now, whatever this attack is
+            landed, me.shot = me.shot, 0
+            events.append(f"🚀 The shot from the halfway line arrives: {landed} to {hurt.clubs[active_index].name}!")
+            held, pending[0] = pending[0], 0  # a charge belongs to the attack itself, not to the shot
+            hit(active_index, landed, boost=False)
+            pending[0] = held
         if missed:
             pending[0] = 0  # a charge is wasted on a miss
             events.append(f"💨 {atk.name} missed!")
@@ -1084,7 +1102,9 @@ class Battle:
             for _ in range(atk.hits if not knockout else 0):
                 if atk.active or atk.per_alive or atk.ramp:
                     hit(active_index, active_base * mult_o)
-            for value in atk.seq:  # Hat-Trick: several hits on the active club
+            if atk.pick:  # Crimson Blade: one of the numbers, picked at random
+                hit(active_index, self.rng.choice(atk.pick) * mult_o)
+            for value in atk.seq:  # several hits on the active club
                 hit(active_index, value * mult_o)
             for i in bench:
                 if atk.bench_each:
@@ -1352,6 +1372,9 @@ class Battle:
             if atk.charge:
                 helper.charge = atk.charge
                 events.append(f"⚡ {helper.name}'s next attack deals +{atk.charge} to the active club.")
+            if atk.delayed:
+                helper.shot_wait = atk.delayed
+                events.append(f"🚀 {helper.name} shoots from the halfway line. It arrives with the next attack: {atk.delayed} to the active club.")
             if atk.cd_reset:
                 for c in hurt.clubs:
                     for k in c.attacks:
@@ -1576,6 +1599,8 @@ def _score(battle: Battle, side: int, slot: int, rng) -> float:
         score -= atk.self_drain * min(atk.self_drain_turns, 3) * len(mine) * 0.7
     if atk.charge:
         score += atk.charge * 0.5
+    if atk.delayed:
+        score += atk.delayed * 0.6
     if atk.zoom:
         score += 25
     if atk.bench_turns:
@@ -1819,9 +1844,9 @@ SANGUE_BOT_NAME = "Dark Void bot"
 
 
 def sangue_bot_kit(rng=None) -> list:
-    """The attacks of one Dark Void bot club in /sangue play: 1 starter and 3 different random sangue attacks."""
+    """The attacks of one Dark Void bot club in /sangue play: 1 starter and 3 different random sangue attacks (never RED)."""
     rng = rng or random
-    return [rng.choice(STARTERS)] + rng.sample(SANGUE_KEYS, 3)
+    return [rng.choice(STARTERS)] + rng.sample([k for k in SANGUE_KEYS if k not in BOT_NO_SANGUE], 3)
 
 
 def sangue_loadout_fix(slots, owned) -> list:
