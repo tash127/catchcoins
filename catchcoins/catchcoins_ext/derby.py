@@ -1818,10 +1818,16 @@ def attack_tier_embed(tier: str, owned: set, tokens: set) -> discord.Embed:
     """One rarity of the attack list: a check next to the ones you own, and (⭐) in front of the ones that carry your Attack Token."""
     items = list(A.SANGUE_LIST) if tier == "sangue" else [a for a in A.ATTACK_LIST if a.tier == tier]
     have = sum(1 for a in items if a.key in owned)
-    lines = [f"{'(⭐) ' if a.key in tokens else ''}{'✅' if a.key in owned else '▫️'} **{a.name}**: {a.info}" for a in items]
+    def line(a):
+        return f"{'(⭐) ' if a.key in tokens else ''}{'✅' if a.key in owned else '▫️'} **{a.name}**: {a.info}"
+
+    if tier == "sangue":  # two groups with a header each, like the Derby Clash shop
+        lines = ["**Tier 1: once every 2 turns**"] + [line(a) for a in A.SANGUE_TIER_1] + ["", "**Tier 2: once every 4 turns**"] + [line(a) for a in A.SANGUE_TIER_2]
+    else:
+        lines = [line(a) for a in items]
     embed = discord.Embed(title=f"{A.TIER_DOT[tier]} {A.TIER_NAME[tier]} attacks ({have}/{len(items)})", description="\n".join(lines), color=discord.Color.from_rgb(*A.TIER_RGB[tier]))
     if tier == "sangue":
-        embed.set_footer(text="Sangue attacks only work in /sangue play (set them up with /sangue setup). The first 5 can be used once every 2 turns, the last 5 once every 4. Get them from a Blood Moon Chest in the shop.")
+        embed.set_footer(text="Sangue attacks only work in /sangue play (set them up with /sangue setup). Get them from a Blood Moon Chest in the shop.")
         return embed
     embed.set_footer(text=f"✅ = you own it. (⭐) = carries your Attack Token. Rare attacks can be used every {A.TIER_COOLDOWN['rare']} turns, legendaries every {A.TIER_COOLDOWN['legendary']}, ultimates every {A.TIER_COOLDOWN['ultimate']}.")
     return embed
@@ -1910,7 +1916,7 @@ def attack_pages(groups, ordered: list) -> list:
 def page_options(pages: list, shown: str, slots: list, slot: int, keep: list | None = None) -> list:
     """The options of a slot's menu: the attacks of the page that is shown (the current one ticked), then a link to every other page."""
     page = next(p for p in pages if p[0] == shown)
-    options = [discord.SelectOption(label=a.name, value=a.key, emoji=a.dot, description=a.info[:100], default=slots[slot] == a.key) for a in page[3]]
+    options = [discord.SelectOption(label=a.name, value=a.key, emoji=a.dot, description=((f"Tier {1 if a.cd == 2 else 2}: " if a.tier == "sangue" else "") + a.info)[:100], default=slots[slot] == a.key) for a in page[3]]
     options += list(keep or [])
     for other in pages:
         if other[0] != shown:
@@ -2288,7 +2294,7 @@ class BoxView(discord.ui.View):
 
 
 def roll_blood_chest(owned, rng=random):
-    """A sangue attack you don't own, all of them equally likely. None when you own all 10."""
+    """A sangue attack you don't own, all of them equally likely. None when you own all of them."""
     left = [k for k in A.SANGUE_KEYS if k not in set(owned)]
     return rng.choice(left) if left else None
 
@@ -2327,7 +2333,7 @@ async def open_blood_chest(interaction: discord.Interaction, view):
         await view.reload()
         view.sync()
         await interaction.edit_original_response(embed=await view.make_embed(), view=view)
-        await interaction.followup.send("You already own all 10 sangue attacks, so it's back in your inventory.", ephemeral=True)
+        await interaction.followup.send(f"You already own all {len(A.SANGUE_KEYS)} sangue attacks, so it's back in your inventory.", ephemeral=True)
         return
     await view.reload()
     view.sync()
