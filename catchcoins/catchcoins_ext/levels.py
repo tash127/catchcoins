@@ -1,10 +1,14 @@
-"""Player Levels: every 50 clubs you catch is one level, up to level 500.
+"""Player Levels: every 50 clubs you win is one level, up to level 500.
 
 This file sits next to __init__.py. It reaches the rest of the Clubs Dex through CORE.
 
 How it works
-- What counts: every "catch" the quest system sees (clubs caught from spawns, /guess wins and /guess marathon clubs). Clubs from packs, the shop, trades
-  and scouting do NOT count. Everyone starts at level 0 when this goes live (nothing is counted back).
+- What counts: every "catch" the quest system sees (/guess wins and /guess marathon clubs) AND every other club won
+  through record_find (puzzles, the lucky wheel, the club pass / Find a club / Red Card Run prizes, the lottery, scouting, picks, Sangue, the season).
+  Clubs from packs (inventory or shop), shop purchases, trades, auctions, the Dark Void Market, the Transfer Agent, spotlight tokens and copies
+  that are only given back do NOT count. Everyone starts at level 0 when this goes live (nothing is counted back).
+- A club won without a menu to show it on (a wheel spin, a prize) still pays the level rewards at once; the level-up is then shown the next time the
+  player uses /club level.
 - Every level gives 1,000 coins and 1 Club Pack. On top of that (they stack, so level 50 gives all of them):
     every 5th level   + 1 Shiny Pack
     every 10th level  + 1 Prismatic Pack
@@ -16,8 +20,10 @@ How it works
 """
 
 import logging
+import types
 
 import discord
+from django.db.models import F
 
 CORE = globals()["CORE"]  # put in by the main file before this file runs
 log = logging.getLogger("catchcoins")
@@ -71,6 +77,20 @@ def reward_text(level: int) -> str:
     return CORE.bonus_text(coins, items) if CORE.settings.currency_name else CORE.items_text(items)
 
 
+SKIP_SOURCES = ("", "catch", "pack", "shop", "spotlight token", "trade", "auction", "market", "agent")  # "catch" is counted by the quest hook instead
+
+
+def counts(source: str) -> bool:
+    """Does a club won from this source (record_find's source) count for Player Levels here? Catches are counted by fire_quest."""
+    return source not in SKIP_SOURCES
+
+
+def news_of(extra_data) -> list:
+    raw = (extra_data or {}).get(KEY)
+    news = raw.get("news") if isinstance(raw, dict) else None
+    return [n for n in news if isinstance(n, int)] if isinstance(news, list) else []
+
+
 def count_catch(player) -> list:
     """Count one caught club for this player, in memory (the caller saves and holds the player's lock).
 
@@ -78,7 +98,7 @@ def count_catch(player) -> list:
     data = dict(player.extra_data or {})
     before = catches_of(data)
     after = before + 1
-    data[KEY] = {"catches": after}
+    data[KEY] = {**(data.get(KEY) if isinstance(data.get(KEY), dict) else {}), "catches": after}
     player.extra_data = data
     reached = []
     if level_of(after) > level_of(before):
@@ -86,6 +106,31 @@ def count_catch(player) -> list:
         for level in reached:
             CORE.add_items_in_memory(player, rewards_for(level)[1])
     return reached
+
+
+async def count_find(player):
+    """A club was won outside the quest hook (record_find calls this). Counts it straight in the database, because the caller may or may not save
+    the player afterwards, and keeps the caller's copy of the player in step. Never raises past record_find (it catches everything)."""
+    fresh = await CORE.Player.objects.filter(pk=player.pk).values_list("extra_data", flat=True).afirst()
+    shim = types.SimpleNamespace(extra_data=dict(fresh or {}))
+    reached = count_catch(shim)
+    coins = pay(reached) if reached and CORE.settings.currency_name else 0
+    data = dict(shim.extra_data)
+    if reached:
+        state = dict(data[KEY])
+        state["news"] = (news_of(data) + reached)[-20:]
+        data[KEY] = state
+    changes = {"extra_data": data}
+    if coins:
+        changes["money"] = F("money") + coins
+    await CORE.Player.objects.filter(pk=player.pk).aupdate(**changes)
+    mine = dict(player.extra_data or {})  # the caller's copy: the new count and the new items (its own other changes stay)
+    mine[KEY] = data[KEY]
+    player.extra_data = mine
+    for level in reached:
+        CORE.add_items_in_memory(player, rewards_for(level)[1])
+    if coins:
+        player.money = (player.money or 0) + coins
 
 
 def pay(levels: list) -> int:
@@ -166,11 +211,11 @@ async def level_embed(user, extra_data) -> discord.Embed:
     else:
         progress = f"{bar(catches)} {catches % PER_LEVEL}/{PER_LEVEL} clubs to level {level + 1}"
     embed = discord.Embed(title=f"⭐ {user.display_name}: Level {level}", description=progress, color=CORE.GOLD)
-    embed.add_field(name="Clubs caught", value=f"{catches:,} (spawns and /{CORE.GUESS_GROUP})", inline=True)
+    embed.add_field(name="Clubs won", value=f"{catches:,}", inline=True)
     if level < MAX_LEVEL:
         embed.add_field(name="Next levels", value="\n".join(next_reward_lines(level)), inline=False)
         embed.add_field(name="Coming up", value="\n".join(next_big_levels(level)), inline=False)
-    embed.set_footer(text=f"Every {PER_LEVEL} clubs you catch (spawns and /{CORE.GUESS_GROUP}, not packs) is one level, up to level {MAX_LEVEL}.")
+    embed.set_footer(text=f"Every {PER_LEVEL} clubs you win is one level, up to level {MAX_LEVEL}. Packs, the shop, trades, auctions and the market don't count.")
     return embed
 
 
@@ -179,4 +224,12 @@ async def show_level(interaction: discord.Interaction):
     await interaction.response.defer(ephemeral=True)
     player, _ = await CORE.Player.objects.aget_or_create(discord_id=interaction.user.id)
     embed = await level_embed(interaction.user, player.extra_data)
+    news = news_of(player.extra_data)
+    if news:  # levels reached from a wheel spin, a prize... since the last time: the rewards were paid then
+        lines = [f"**Level {level}**: {reward_text(level)}" for level in news[-10:]]
+        embed.add_field(name="🎉 New since last time (already paid)", value="\n".join(lines)[:1000], inline=False)
+        data = dict(player.extra_data or {})
+        data[KEY] = {k: v for k, v in data[KEY].items() if k != "news"}
+        player.extra_data = data
+        await player.asave(update_fields=["extra_data"])
     await interaction.followup.send(embed=embed, ephemeral=True)
