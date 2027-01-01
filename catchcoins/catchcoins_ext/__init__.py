@@ -56,6 +56,7 @@ STREAK_KEY = "catchcoins_daily_streak"
 GUESS_REWARD = 3  # a normal club
 LEGACY_REWARD = 25  # added when the club is legacy
 FEATURED_REWARD = 100  # added when the club is featured
+SECRET_REWARD = 50  # added when the club is secret (a plain secret club in /guess club pays this instead of the 3)
 SHINY_REWARD = 15  # added when the club is shiny 💎
 PRISMATIC_REWARD = 100  # added when the club is prismatic 🌈
 COSMIC_REWARD = 250  # added when the club is cosmic 🌌
@@ -759,6 +760,13 @@ SHOP_ITEMS = {
         "info": "Ends one cooldown at once (Derby Clash, penalties, quick match, puzzles, scouting). Max 1 a day",
         "daily_limit": 1,
     },
+    "income_token": {
+        "name": "Income Token",
+        "emoji": "🪙",
+        "price": 10000,
+        "info": "Use it from /club inventory on your equipped income club: +250 coins an hour for good (max 2 bought, 2 per club)",
+        "buy_limit": 2,
+    },
     "redcard_run": {
         "name": "Red Card Run",
         "emoji": "🟥",
@@ -1029,6 +1037,8 @@ def club_reward(club: Club, tier: str = "normal") -> int:
     total = 0
     if club.is_legacy:
         total += LEGACY_REWARD
+    if club.is_secret:
+        total += SECRET_REWARD
     if club.featured:
         total += FEATURED_REWARD
     total += TIER_REWARD.get(tier, 0)
@@ -1056,6 +1066,8 @@ def hard_reward(club: Club, tier: str = "normal") -> int:
     total = HARD_BASE_REWARD
     if club.is_legacy:
         total += LEGACY_REWARD
+    if club.is_secret:
+        total += SECRET_REWARD
     if club.featured:
         total += FEATURED_REWARD
     return total + TIER_REWARD.get(tier, 0)
@@ -1066,6 +1078,8 @@ def palette_reward(club: Club) -> int:
     total = PALETTE_BASE_REWARD
     if club.is_legacy:
         total += LEGACY_REWARD
+    if club.is_secret:
+        total += SECRET_REWARD
     if club.featured:
         total += FEATURED_REWARD
     return total
@@ -1076,6 +1090,8 @@ def club_bonus_reward(club: Club, base: int) -> int:
     total = base
     if club.is_legacy:
         total += LEGACY_REWARD
+    if club.is_secret:
+        total += SECRET_REWARD
     if club.featured:
         total += FEATURED_REWARD
     return total
@@ -1092,6 +1108,8 @@ def blur_reward(club: Club, tier: str, percent: int) -> int:
     total = next((coins for least, coins in BLUR_REWARDS if percent >= least), BLUR_FINAL_REWARD)
     if club.is_legacy:
         total += LEGACY_REWARD
+    if club.is_secret:
+        total += SECRET_REWARD
     if club.featured:
         total += FEATURED_REWARD
     return total + TIER_REWARD.get(tier, 0)
@@ -1379,6 +1397,13 @@ async def record_find(player: Player, club: Club, tier: str = "normal", source: 
         updates["last_source"] = source[:24]
     if updates:
         await ClubOwnership.objects.filter(pk=ownership.pk).aupdate(**updates)
+    if track:  # Player Levels: clubs won from games and rewards count (catches are counted by fire_quest; packs, shop, trades, auctions and the market never)
+        try:
+            levels_file = load_sibling("levels")
+            if levels_file.counts(source):
+                await levels_file.count_find(player)
+        except Exception:
+            log.exception("Could not count a club for Player Levels")
     if track and source != "trade":  # Collection Bingo: every copy ticks a tile, except copies from a trade or only given back
         try:
             await load_sibling("bingo").on_gain(player, club.id, tier, source)
@@ -2152,7 +2177,7 @@ def slot_art(tier: str, w: int, h: int, radius: int, logo_box=None, logo_cy=None
     mask = Image.new("L", (w, h), 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
     art.putalpha(mask)
-    if tier in ("eclipse", "supernova", "darkvoid"):
+    if tier in ("prismatic", "cosmic", "eclipse", "supernova", "darkvoid"):
         try:
             art = load_sibling("shiny").brighten(art, tier)  # a tiny bit brighter, so it is easier to tell from the plain slots
         except Exception:
@@ -3598,7 +3623,7 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
             art = slot_art(tier, sw + 1, sh + 1, 22, (sw - 40, lh - name_room), 36 + (lh - name_room) // 2, True)
             canvas.paste(art, (x, y), art)
             draw.rounded_rectangle(box, radius=22, outline=outline, width=line_width)
-            if tier in ("eclipse", "supernova", "darkvoid"):  # a shiny gradient border (amber and gold / violet, cyan and pink / blood red) instead of the flat outline
+            if tier in ("prismatic", "cosmic", "eclipse", "supernova", "darkvoid"):  # a shiny gradient border (rainbow / violet and cyan / amber and gold / violet, cyan and pink / blood red) instead of the flat outline
                 try:
                     border, edge = load_sibling("shiny").ring(sw, sh, 22, 6, tier, (position * 0.13) % 1)
                     canvas.paste(border, (x - edge, y - edge), border)
@@ -3841,8 +3866,8 @@ def pack_sample(rows, k: int, boost=()) -> list:
 
 
 async def altar_club_ids() -> set:
-    """The ids of the clubs on the Sacrifice Altar right now (the running bounties)."""
-    return {club_id async for club_id in Bounty.objects.filter(active=True).values_list("club_id", flat=True)}
+    """The ids of the clubs on pages 1 and 2 of the Sacrifice Altar right now (the running bounties; the legacy page 3 is not part of the Blood Moon)."""
+    return {club_id async for club_id in Bounty.objects.filter(active=True, kind__in=SANGUE_BOUNTY_KINDS).values_list("club_id", flat=True)}
 
 
 MOON_IDS: frozenset = frozenset()  # the altar clubs while the Blood Moon is on (kept fresh by moon_ids(), used by moon_kind())
@@ -6093,7 +6118,7 @@ def build_filtered_gallery(album: Album, key: str):
     for start in range(0, len(entries), GALLERY_PER_PAGE):
         pages.append(
             {
-                "title": f"{name} clubs",
+                "title": "Legendary clubs" if key == "legendaries" else f"{name} clubs",
                 "owned": len(entries),
                 "total": len(entries),
                 "count_text": str(len(entries)),
@@ -7579,7 +7604,11 @@ class ShopView(discord.ui.View):
     def derby_data(self, extra_data) -> dict:
         if self.shop == "derby":
             return load_sibling("derby").get_derby(extra_data)
-        return {"bought": {}, "charm_slots": 1}
+        try:
+            return {"bought": dict(load_sibling("derby").get_derby(extra_data)["bought"]), "charm_slots": 1}  # the Income Token's buy limit lives here too
+        except Exception:
+            log.exception("Could not read the buy limits")
+            return {"bought": {}, "charm_slots": 1}
 
     def derby_owned(self, key: str, item: dict) -> bool:
         """The extra charm slot is already unlocked (it lives in your Derby Clash data, not in your inventory)."""
@@ -10578,10 +10607,11 @@ INVENTORY_NOTES = {
     "charm_slot": "use it with the menu below",
     "arena_skin": "use it with the menu below",
     "cooldown_token": "use it with the menu below",
+    "income_token": "use it with the menu below",
 }
 
 
-USE_ITEMS = ("club_pack", "legacy_pack", "shiny_pack", "prismatic_pack", "cosmic_pack", "lottery_ticket", "gold_ticket", "rc_ticket", "rc_extreme_ticket", "attack_box", "attack_chest", "shard_box", "attack_chest_plus", "attack_chest_ultra", "blood_chest", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin", "cooldown_token")  # in the "Use an item" menu
+USE_ITEMS = ("club_pack", "legacy_pack", "shiny_pack", "prismatic_pack", "cosmic_pack", "lottery_ticket", "gold_ticket", "rc_ticket", "rc_extreme_ticket", "attack_box", "attack_chest", "shard_box", "attack_chest_plus", "attack_chest_ultra", "blood_chest", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin", "cooldown_token", "income_token")  # in the "Use an item" menu
 DERBY_USE_ITEMS = ("attack_box", "attack_chest", "attack_chest_plus", "attack_chest_ultra", "blood_chest", "shard_box", "attack_token", "hp_token", "odyssey_charm", "charm_slot", "arena_skin")  # opened by the Derby Clash file
 USE_ITEM_TEXT = {
     "club_pack": "Open it: you get a random club",
@@ -10605,6 +10635,7 @@ USE_ITEM_TEXT = {
     "charm_slot": "Use it: equip 2 Odyssey charms",
     "arena_skin": "Open it: a random arena skin",
     "cooldown_token": "End one cooldown right now",
+    "income_token": "Use it: +250 coins an hour on your income club",
 }
 
 
@@ -10830,6 +10861,9 @@ class InventoryView(discord.ui.View):
             return
         if key == "cooldown_token":
             await load_sibling("cooldowns").use_token(interaction, self)
+            return
+        if key == "income_token":
+            await load_sibling("income").use_token(interaction, self)
             return
         if key == "lottery_ticket":
             await self.use_ticket(interaction, "ticket")
@@ -11958,11 +11992,15 @@ BOUNTY_PLAN = {
     "normal": (5, 10, 750, 0),
     "shiny": (3, 5, 2000, 0),
     "special": (2, 2, 5000, 1),
+    "legacy": (2, 5, 750, 0),  # page 3: two legacy clubs, normal copies
+    "legshiny": (1, 2, 2000, 0),  # page 3: one legacy club, shiny copies
 }
-BOUNTY_PAGES = (("normal",), ("shiny", "special"))  # page 1: the normal bounties, page 2: shiny and prismatic
-BOUNTY_PAGE_NAMES = ("Page 1 · Normal", "Page 2 · Shiny & Prismatic")
-BOUNTY_KIND_TEXT = {"normal": "🟢 Normal copies", "shiny": "💎 Shiny copies", "special": "🌈 Prismatic"}
-BOUNTY_KIND_TIERS = {"normal": ("normal",), "shiny": ("shiny",), "special": ("prismatic",)}
+BOUNTY_PAGES = (("normal",), ("shiny", "special"), ("legacy", "legshiny"))  # page 1: normal, page 2: shiny and prismatic, page 3: legacy
+BOUNTY_PAGE_NAMES = ("Page 1 · Normal", "Page 2 · Shiny & Prismatic", "Page 3 · Legacy")
+BOUNTY_KIND_TEXT = {"normal": "🟢 Normal copies", "shiny": "💎 Shiny copies", "special": "🌈 Prismatic", "legacy": "⭐ Legacy (normal copies)", "legshiny": "⭐ Legacy (shiny copies)"}
+BOUNTY_KIND_TIERS = {"normal": ("normal",), "shiny": ("shiny",), "special": ("prismatic",), "legacy": ("normal",), "legshiny": ("shiny",)}
+LEGACY_BOUNTY_KINDS = ("legacy", "legshiny")  # bounties of legacy clubs (never go on sale in the market, never part of the Sangue prize)
+SANGUE_BOUNTY_KINDS = ("normal", "shiny", "special")  # the 10 clubs of page 1 and page 2
 BOUNTY_REFRESH_DAYS = 5  # a bounty nobody has put a copy into for this long is swapped for a new one (its copies go to the market)
 BOUNTY_FINISH_BONUS = 500  # extra coins for the player who gives the copy that fills a bounty
 MARKET_TIERS = ("normal", "shiny", "prismatic")  # sacrificed copies of these versions go on sale in /sacrifice market (as Dark Void copies)
@@ -11987,13 +12025,15 @@ async def ensure_bounties() -> list:
         await Bounty.objects.filter(active=True).filter(Q(last_sacrificed__lt=old) | Q(last_sacrificed__isnull=True, created__lt=old)).aupdate(active=False)
         active = [b async for b in Bounty.objects.select_related("club").filter(active=True, club__enabled=True)]
         clubs = [pk async for pk in Club.objects.filter(enabled=True, is_secret=False, is_legacy=False).values_list("id", flat=True)]  # base clubs only
+        legacy_clubs = [pk async for pk in Club.objects.filter(enabled=True, is_secret=False, is_legacy=True).values_list("id", flat=True)]  # page 3
         out = []
         stocked = {cid async for cid in BountyListing.objects.filter(stock__gt=0).values_list("club_id", flat=True)}  # clubs with copies waiting in the market
         for kind, (count, needed, _coins, _packs) in BOUNTY_PLAN.items():
             mine = [b for b in active if b.kind == kind][:count]
-            while len(mine) < count and clubs:
+            pool = legacy_clubs if kind in LEGACY_BOUNTY_KINDS else clubs
+            while len(mine) < count and pool:
                 taken = {b.club_id for b in mine} | {b.club_id for b in active}
-                choices = [pk for pk in clubs if pk not in taken and pk not in stocked] or [pk for pk in clubs if pk not in taken] or clubs  # a club with copies in the market is picked last, so they can go on sale
+                choices = [pk for pk in pool if pk not in taken and pk not in stocked] or [pk for pk in pool if pk not in taken] or pool  # a club with copies in the market is picked last, so they can go on sale
                 bounty = await Bounty.objects.acreate(club_id=random.choice(choices), kind=kind, needed=needed)
                 made = await Bounty.objects.select_related("club").aget(pk=bounty.pk)
                 mine.append(made)
@@ -12072,7 +12112,7 @@ async def sacrifice_copies(user_id: int, bounty_id: int, tier: str, qty: int):
         if finished:
             bounty.active = False
         await bounty.asave(update_fields=["filled", "active", "last_sacrificed"])
-        if tier in MARKET_TIERS and taken > 0:  # the club goes on sale in /sacrifice market as Dark Void copies (once it is off the bounty list)
+        if tier in MARKET_TIERS and taken > 0 and bounty.kind not in LEGACY_BOUNTY_KINDS:  # the club goes on sale in /sacrifice market as Dark Void copies (once it is off the bounty list)
             try:
                 await stock_listing(bounty.club_id)
             except Exception:
@@ -12258,7 +12298,7 @@ def bounty_all_done_text(results: list, problems: list) -> str:
 
 
 def bounty_page_of(bounty, page: int | None = None) -> int:
-    """Which page (0 or 1) a bounty is on."""
+    """Which page (0, 1 or 2) a bounty is on."""
     for number, kinds in enumerate(BOUNTY_PAGES):
         if bounty.kind in kinds:
             return number
@@ -12280,6 +12320,8 @@ def bounty_embed(bounties: list, selected: int | None, balance: int | None, page
         )
     text = f"-# A bounty nobody gives a copy to for {BOUNTY_REFRESH_DAYS} days is replaced by a new one. {BOUNTY_PAGE_NAMES[page]}\n\n"
     text += "\n\n".join(lines) if lines else "No bounties right now."
+    if page == 2:
+        text += "\n\n-# Legacy copies are not put on sale in the Dark Void Market."
     if balance is not None and settings.currency_name:
         text += f"\n\n💰 Your balance: **{balance:,}** {settings.currency_name}"
     embed = discord.Embed(title="🩸 The Sacrifice Altar", description=text, color=GOLD)
@@ -12372,8 +12414,10 @@ class BountyView(discord.ui.View):
             self.page = bounty_page_of(chosen)
         self.page_one.disabled = self.page == 0
         self.page_two.disabled = self.page == 1
+        self.page_three.disabled = self.page == 2
         self.page_one.style = discord.ButtonStyle.primary if self.page == 0 else discord.ButtonStyle.secondary
         self.page_two.style = discord.ButtonStyle.primary if self.page == 1 else discord.ButtonStyle.secondary
+        self.page_three.style = discord.ButtonStyle.primary if self.page == 2 else discord.ButtonStyle.secondary
         self.pick.options = [
             discord.SelectOption(
                 label=f"{number}. {b.club.name}"[:100],
@@ -12446,6 +12490,10 @@ class BountyView(discord.ui.View):
     @discord.ui.button(label=BOUNTY_PAGE_NAMES[1], style=discord.ButtonStyle.secondary, row=2)
     async def page_two(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.go_page(interaction, 1)
+
+    @discord.ui.button(label=BOUNTY_PAGE_NAMES[2], style=discord.ButtonStyle.secondary, row=2)
+    async def page_three(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.go_page(interaction, 2)
 
     async def go_page(self, interaction: discord.Interaction, page: int):
         first = next((b for b in self.bounties if b.kind in BOUNTY_PAGES[page]), None)
