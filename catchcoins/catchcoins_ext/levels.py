@@ -107,6 +107,11 @@ def level_line(extra_data) -> str:
     return f"⭐ Level **{level_of(catches)}**" + (" (max)" if level_of(catches) >= MAX_LEVEL else f" · {catches % PER_LEVEL}/{PER_LEVEL} clubs to level {level_of(catches) + 1}")
 
 
+def level_plain(extra_data) -> str:
+    """Just "Level 12" (the gallery line)."""
+    return f"Level {level_of(catches_of(extra_data))}"
+
+
 def levelup_embed(levels: list, catches: int) -> discord.Embed:
     top = max(levels)
     lines = []
