@@ -7,9 +7,9 @@ How it works
   each with 1 starter and 3 random sangue attacks, and its clubs take half damage from every attack that isn't a sangue attack.
 - /sangue setup is a separate loadout (4 slots per club) for your Dark Void clubs. Normal attacks and sangue attacks both fit, any number of sangue attacks.
   A club without a Sangue loadout uses its normal /derbyclash setup loadout (minus anything you no longer own). The normal loadouts are never touched.
-- Sangue attacks come from the Blood Moon Chest (shop, 4,000 coins, all 10 equally likely) and work only here: not in the normal loadouts, Season,
+- Sangue attacks come from the Blood Moon Chest (shop, 4,000 coins, all of them equally likely) and work only here: not in the normal loadouts, Season,
   Champions, Odyssey, Roulette or anywhere else.
-- Winning pays 2,500 coins and 1 normal copy of each of the 10 clubs on /sacrifice altar (both pages), shown in a public embed like the rank up one.
+- Winning pays 3 shiny packs and 1 normal copy of each of the 10 clubs on /sacrifice altar (pages 1 and 2, never the legacy page 3), shown in a public embed like the rank up one.
 - Everything is saved in the player's Derby Clash data (extra_data), so there is no database change.
 """
 
@@ -111,7 +111,7 @@ async def make_bot_side(rng=None):
 
 # ---------------------------------------------------------------- the match
 def prize_text() -> str:
-    return f"{D.SANGUE_COINS:,} {CORE.money_name()} + 1 normal copy of each of the 10 clubs on /sacrifice altar"
+    return f"{D.SANGUE_PACKS} 💎 shiny packs + 1 normal copy of each of the 10 clubs on /sacrifice altar (pages 1 and 2)"
 
 
 class SangueMatch(D.Match):
@@ -136,15 +136,16 @@ class SangueMatch(D.Match):
         return f"Win: {prize_text()}"
 
     async def pay_prize(self, uid: int) -> dict:
-        """2,500 coins and 1 normal copy of every one of the 10 clubs on the altar (both pages). Returns {"clubs": [(club, is_new)], "coins": n}."""
-        done = {"clubs": [], "coins": 0}
+        """3 shiny packs and 1 normal copy of every one of the 10 clubs on the altar (pages 1 and 2, not the legacy page 3).
+        Returns {"clubs": [(club, is_new)], "packs": n}."""
+        done = {"clubs": [], "packs": 0}
         try:
-            await D.pay_reward(uid, D.SANGUE_COINS, [])
-            done["coins"] = D.SANGUE_COINS
+            await D.pay_reward(uid, 0, [("shiny_pack", D.SANGUE_PACKS)])
+            done["packs"] = D.SANGUE_PACKS
         except Exception:
-            log.exception("Could not pay the Sangue coins")
+            log.exception("Could not pay the Sangue shiny packs")
         try:
-            bounties = await CORE.ensure_bounties()
+            bounties = [b for b in await CORE.ensure_bounties() if b.kind in CORE.SANGUE_BOUNTY_KINDS]
             player, _ = await Player.objects.aget_or_create(discord_id=uid)
             for bounty in bounties:
                 try:
@@ -159,7 +160,7 @@ class SangueMatch(D.Match):
     def prize_embed(self, name: str, prize: dict):
         """The public prize message, in the style of the rank up one: the first club on its card, then the list."""
         lines = [f"{CORE.club_mark(club)}**{club.name}** {'(New)' if is_new else '(Duplicate)'}" for club, is_new in prize["clubs"]]
-        text = f"Prize: **{prize['coins']:,}** {CORE.money_name()}" + (" and 1 normal copy of each of the 10 clubs on /sacrifice altar:\n" + "\n".join(lines) if lines else "")
+        text = f"Prize: **{prize['packs']}** 💎 shiny packs (open them in /{CORE.CLUB_GROUP} inventory)" + (" and 1 normal copy of each of the 10 clubs on /sacrifice altar:\n" + "\n".join(lines) if lines else "")
         embed = discord.Embed(title=f"{name} beat the Dark Void bot! {CORE.TIER_EMOJI['darkvoid']}", description=text, color=CORE.TIER_COLOR["darkvoid"])
         return embed
 
