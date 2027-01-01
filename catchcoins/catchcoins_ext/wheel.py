@@ -23,7 +23,7 @@ import random
 import types
 
 import discord
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 CORE = globals()["CORE"]  # put in by the main file before this file runs
 log = logging.getLogger("catchcoins")
@@ -221,7 +221,8 @@ def render_wheel(logos: dict) -> Image.Image:
     lw, lh = 460, 460
     for i, (key, label, _color, pic) in enumerate(SLICES):
         ang = math.radians(-90 + i * step)
-        reach = 0.63
+        is_club = key in ("club_normal", "club_shiny")
+        reach = 0.68 if is_club else 0.63
         tx, ty = cx + math.cos(ang) * R * reach, cy + math.sin(ang) * R * reach
         layer = Image.new("RGBA", (lw, lh), (0, 0, 0, 0))
         if key in ("club_normal", "club_shiny"):
@@ -229,7 +230,7 @@ def render_wheel(logos: dict) -> Image.Image:
             if art is not None:
                 layer.alpha_composite(art, ((lw - art.width) // 2, (lh - art.height) // 2))
             if key == "club_shiny":
-                CORE.add_sparkles(ImageDraw.Draw(layer, "RGBA"), (70, 70, lw - 70, lh - 70), 7, 7, 17, CORE.TIER_SPARKS["shiny"])
+                CORE.add_sparkles(ImageDraw.Draw(layer, "RGBA"), (110, 110, lw - 110, lh - 110), 7, 7, 17, CORE.TIER_SPARKS["shiny"])
         else:
             if "|" in pic[0]:  # the jackpot: a prismatic and a cosmic pack side by side
                 one, two = pic[0].split("|")
@@ -243,7 +244,16 @@ def render_wheel(logos: dict) -> Image.Image:
                     icon = item_icon(pic[0], 0, pic[2], side)
                     layer.alpha_composite(icon, (lw // 2 - side // 2 + (n * 2 - 1) * 38 * (count - 1), lh // 2 - side // 2))
         layer = layer.rotate(-(i * step), resample=Image.BICUBIC, center=(lw // 2, lh // 2))  # the top of the picture points out of the wheel
-        wheel.alpha_composite(layer, (int(tx - lw // 2), int(ty - lh // 2)))
+        if is_club:  # a club never leaves its own slice: draw it on a full-size layer and cut it to the slice's wedge
+            full = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+            full.alpha_composite(layer, (int(tx - lw // 2), int(ty - lh // 2)))
+            wedge = Image.new("L", (S, S), 0)
+            a0 = -90 - step / 2 + i * step
+            ImageDraw.Draw(wedge).pieslice([cx - R + 6, cy - R + 6, cx + R - 6, cy + R - 6], a0 + 2.5, a0 + step - 2.5, fill=255)
+            full.putalpha(ImageChops.multiply(full.getchannel("A"), wedge))
+            wheel.alpha_composite(full)
+        else:
+            wheel.alpha_composite(layer, (int(tx - lw // 2), int(ty - lh // 2)))
     d.ellipse([cx - 96, cy - 96, cx + 96, cy + 96], fill=(150, 95, 20, 255))
     d.ellipse([cx - 84, cy - 84, cx + 84, cy + 84], fill=(255, 210, 100, 255), outline=(255, 245, 200, 255), width=8)
     d.ellipse([cx - 34, cy - 34, cx + 34, cy + 34], fill=(255, 245, 200, 255), outline=(150, 95, 20, 255), width=6)
@@ -285,7 +295,7 @@ async def load_logos(result: dict) -> dict:
             continue
         try:
             data = await asyncio.to_thread(CORE.read_image, club)
-            tile = await asyncio.to_thread(shield_logo, data, key, 240)
+            tile = await asyncio.to_thread(shield_logo, data, key, 170)
             if tile is not None:
                 logos[key] = tile
         except Exception:
@@ -298,47 +308,43 @@ def result_embed(user, result: dict, finished: bool) -> discord.Embed:
     if finished:
         extra = ""
         if result.get("club") is not None:
-            extra = " It is a new club for you!" if result.get("new") else " You already had this one, so it is another copy."
-        embed.description = f"You won {result['text']}!{extra}\nThe prize is already yours. Next free spin: <t:{next_spin()}:R>."
+            extra = " It is a new club for them!" if result.get("new") else " They already had this one, so it is another copy."
+        embed.description = f"{user.mention} spun the lucky wheel and won **{result['text']}**!{extra}\nNext free spin: <t:{next_spin()}:R>."
     else:
-        embed.description = "Spinning..."
+        embed.description = f"{user.mention} is spinning the lucky wheel..."
     embed.set_image(url="attachment://wheel.gif")
     return embed
 
 
 async def spin(interaction: discord.Interaction):
-    """/club wheel"""
-    await interaction.response.defer(ephemeral=True)
+    """/club wheel: the whole spin is one public message (the GIF, then the result with the spinner's name), like /coindrop."""
     user = interaction.user
     result = await claim(user.id)
     if "already" in result:
         won = result["already"].get("won")
-        await interaction.followup.send(
+        await interaction.response.send_message(
             "You already used today's free spin" + (f" (you won {won})" if won else "") + f". The wheel is free again <t:{next_spin()}:R> (UK midnight).",
             ephemeral=True,
         )
         return
-    shown = False
+    await interaction.response.defer()
+    none = discord.AllowedMentions.none()
+    message = None
     try:
         logos = await load_logos(result)
         gif = await asyncio.to_thread(render_gif, result["index"], logos)
-        await interaction.edit_original_response(embed=result_embed(user, result, False), attachments=[discord.File(io.BytesIO(gif), filename="wheel.gif")])
-        shown = True
+        message = await interaction.followup.send(
+            embed=result_embed(user, result, False), file=discord.File(io.BytesIO(gif), filename="wheel.gif"), allowed_mentions=none, wait=True
+        )
         await asyncio.sleep(spin_seconds() + 0.5)
     except Exception:
         log.exception("Could not show the wheel spin")
     try:
-        if shown:
-            await interaction.edit_original_response(embed=result_embed(user, result, True))
+        embed = result_embed(user, result, True)
+        if message is not None:
+            await message.edit(embed=embed, allowed_mentions=none)
         else:
-            embed = result_embed(user, result, True)
             embed.set_image(url=None)
-            await interaction.edit_original_response(embed=embed)
+            await interaction.followup.send(embed=embed, allowed_mentions=none)
     except Exception:
         log.exception("Could not show the wheel result")
-    try:
-        await interaction.followup.send(
-            f"🎡 {user.mention} spun the lucky wheel and won {result['text']}!", allowed_mentions=discord.AllowedMentions.none()
-        )
-    except Exception:
-        log.exception("Could not post the public wheel line")
