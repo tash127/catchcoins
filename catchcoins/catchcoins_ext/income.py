@@ -7,6 +7,8 @@ This file sits next to __init__.py and is loaded by it. It reaches the rest of t
 - Nothing here needs a database change: a player's income is kept in their extra_data and the settings are kept in the
   Transfer Agent settings row's JSON list as an {"_income": {...}} entry (the agent file leaves that entry alone).
 - Income does not count towards quests or the pass.
+- The Income Token (club shop) is used from /club inventory on the equipped income club: +250 coins per hour for good, up to 2 per
+  club. Tokens are kept per club in the player's extra_data and only count while that club is the equipped one.
 """
 
 import io
@@ -24,11 +26,15 @@ log = logging.getLogger("catchcoins")
 
 KEY = "club_income"  # inside the player's extra_data
 SETTINGS_KEY = "_income"  # inside the Transfer Agent settings row's list
+TOKEN = "income_token"  # the shop / inventory item
+TOKEN_KEY = "club_income_tokens"  # inside the player's extra_data: {club id: tokens used on it}
+TOKEN_BONUS = 250  # extra coins per hour for every token on the equipped club
+TOKENS_PER_CLUB = 2
 TIERS = ("normal", "shiny", "prismatic", "cosmic", "eclipse", "supernova")
 DEFAULTS = {
     "rates": {"normal": 10, "shiny": 50, "prismatic": 100, "cosmic": 150, "eclipse": 300, "supernova": 500},  # coins per hour
     "bonus": 25,  # extra coins per hour for a legacy or secret club (stacks on top)
-    "cap": 25000,  # most coins that can be stored
+    "cap": 50000,  # most coins that can be stored
     "cooldown": 24,  # hours before the equipped club can be changed again
     "enabled": True,
 }
@@ -115,9 +121,20 @@ def parse(value):
     return when if when.tzinfo else timezone.make_aware(when)
 
 
-def rate_for(club, tier: str, st: dict) -> int:
-    """Coins per hour of this version of this club."""
-    return st["rates"].get(tier, 0) + (st["bonus"] if (club.is_legacy or club.is_secret) else 0)
+def tokens_on(extra_data, club_id) -> int:
+    """How many Income Tokens have been used on this club."""
+    raw = (extra_data or {}).get(TOKEN_KEY)
+    if not isinstance(raw, dict):
+        return 0
+    try:
+        return max(0, min(TOKENS_PER_CLUB, int(raw.get(str(club_id), 0))))
+    except (TypeError, ValueError):
+        return 0
+
+
+def rate_for(club, tier: str, st: dict, tokens: int = 0) -> int:
+    """Coins per hour of this version of this club (tokens used on the club add to it)."""
+    return st["rates"].get(tier, 0) + (st["bonus"] if (club.is_legacy or club.is_secret) else 0) + TOKEN_BONUS * max(0, int(tokens))
 
 
 def best_owned(row) -> str:
@@ -190,7 +207,8 @@ async def refresh(player: Player, now: datetime, st: dict):
             data["tier_now"] = ""
         return data, None, None, 0, False
     tier = tier_for(row, data.get("tier", "best"))
-    rate = rate_for(row.club, tier, st)
+    tokens = tokens_on(player.extra_data, club_id)
+    rate = rate_for(row.club, tier, st, tokens)
     old = int(data.get("rate") or 0)
     if rate != old or data.get("tier_now") != tier:
         switch = None
@@ -226,7 +244,7 @@ def version_text(tier: str) -> str:
     return "Normal" if tier == "normal" else f"{CORE.TIER_EMOJI[tier]} {CORE.TIER_NAME[tier]}"
 
 
-def income_embed(name: str, club, tier, rate: int, owned: bool, data: dict, now: datetime, st: dict) -> discord.Embed:
+def income_embed(name: str, club, tier, rate: int, owned: bool, data: dict, now: datetime, st: dict, tokens: int = 0) -> discord.Embed:
     coins = CORE.money_name()
     amount = built_up(data, now, st)
     embed = discord.Embed(title="💰 Club income", colour=discord.Colour.gold())
@@ -241,7 +259,10 @@ def income_embed(name: str, club, tier, rate: int, owned: bool, data: dict, now:
     else:
         marks = CORE.club_mark(club)
         embed.description = f"{marks}**{club.name}** ({version_text(tier)})"
-        embed.add_field(name="Earning", value=f"**{rate:,}** {coins} per hour", inline=True)
+        earning = f"**{rate:,}** {coins} per hour"
+        if tokens:
+            earning += f"\n🪙 {tokens} Income Token{'s' if tokens != 1 else ''} (+{TOKEN_BONUS * tokens:,})"
+        embed.add_field(name="Earning", value=earning, inline=True)
         left = max(0.0, st["cap"] - amount)
         if left <= 0:
             full = "Full! Claim it so it can keep earning."
@@ -291,7 +312,7 @@ async def build_view(user_id: int):
         data, club, tier, rate, owned = await refresh(player, now, st)
         if data != dict((player.extra_data or {}).get(KEY) or {}):
             await save_data(player, data)
-    embed = income_embed("", club, tier, rate, owned, data, now, st)
+    embed = income_embed("", club, tier, rate, owned, data, now, st, tokens_on(player.extra_data, data.get("club")))
     picture = None
     if club is not None:
         try:
@@ -336,7 +357,7 @@ async def claim(interaction: discord.Interaction):
         data["stored"] = round(max(0.0, float(data["stored"]) - amount), 4)
         await save_data(player, data)
         await player.add_money(amount)
-    embed = income_embed("", club, tier, rate, owned, data, now, st)
+    embed = income_embed("", club, tier, rate, owned, data, now, st, tokens_on(player.extra_data, data.get("club")))
     if club is not None:
         embed.set_thumbnail(url="attachment://club.png")
     note = f"💰 You claimed **{amount:,}** {CORE.money_name()}!"
@@ -344,6 +365,52 @@ async def claim(interaction: discord.Interaction):
         await interaction.response.edit_message(content=note, embed=embed)
     except Exception:
         await interaction.response.send_message(note, ephemeral=True)
+
+
+# ---- the Income Token (used from /club inventory) ------------------------------------------------------------------------
+
+
+async def use_token(interaction: discord.Interaction, view):
+    """Use one Income Token on the club that is earning for you right now: +250 per hour for good."""
+    st = await load_settings()
+    now = timezone.now()
+    problem = None
+    note = ""
+    async with CORE.user_lock(interaction.user.id):
+        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        data = dict(player.extra_data or {})
+        inventory = CORE.get_inventory(data)
+        if not inventory.get(TOKEN):
+            problem = "You don't have an Income Token."
+        else:
+            income, club, tier, rate, owned = await refresh(player, now, st)
+            if club is None or not owned:
+                problem = "You haven't got an income club right now. Pick one with **/earncoins club** first, then use the token. It stays in your inventory."
+            elif tokens_on(data, club.id) >= TOKENS_PER_CLUB:
+                problem = f"**{club.name}** already has {TOKENS_PER_CLUB} Income Tokens (the most one club can carry). Switch your income club with **/earncoins club** to use it on another one."
+            else:
+                try:
+                    tokens = tokens_on(data, club.id) + 1
+                    income = settle(income, now, st)  # what built up at the old rate is kept
+                    rate = rate_for(club, tier, st, tokens)
+                    income["rate"] = rate
+                    income["tier_now"] = tier
+                    saved = dict(data.get(TOKEN_KEY) or {}) if isinstance(data.get(TOKEN_KEY), dict) else {}
+                    saved[str(club.id)] = tokens
+                    data[TOKEN_KEY] = saved
+                    data[KEY] = income
+                    inventory[TOKEN] -= 1
+                    data[CORE.INVENTORY_KEY] = inventory
+                    player.extra_data = data
+                    await player.asave(update_fields=["extra_data"])
+                    note = f"🪙 **{club.name}** now carries {tokens} Income Token{'s' if tokens != 1 else ''} and earns **{rate:,}** {CORE.money_name()} per hour. It stays on this club for good."
+                except Exception:
+                    log.exception("Could not use an Income Token")
+                    problem = "Something went wrong, so your token is still in your inventory."
+    await view.reload()
+    view.sync()
+    await interaction.response.edit_message(embed=await view.make_embed(), view=view)
+    await interaction.followup.send(problem or note, ephemeral=True)
 
 
 # ---- /earncoins club --------------------------------------------------------------------------------------------------
@@ -380,7 +447,8 @@ async def equip(interaction: discord.Interaction, club_value: str, version: str)
             return
         data = settle(data, now, st)  # what built up at the old rate is kept
         tier = tier_for(row, version)
-        rate = rate_for(row.club, tier, st)
+        tokens = tokens_on(player.extra_data, club_id)
+        rate = rate_for(row.club, tier, st, tokens)
         data.update({"club": club_id, "tier": version, "tier_now": tier, "rate": rate, "changed": now.isoformat(), "at": now.isoformat()})
         data.setdefault("stored", 0)
         await save_data(player, data)
@@ -388,6 +456,8 @@ async def equip(interaction: discord.Interaction, club_value: str, version: str)
     kept = int(data["stored"])
     money = CORE.money_name()
     text = f"💰 **{row.club.name}** ({mode}: {version_text(tier)}) now earns **{rate:,}** {money} per hour."
+    if tokens:
+        text += f" (+{TOKEN_BONUS * tokens:,} from {tokens} Income Token{'s' if tokens != 1 else ''})"
     if kept >= 1:
         text += f"\n{kept:,} {money} from before are still waiting. Claim them with /earncoins income."
     await interaction.response.send_message(text, ephemeral=True)
