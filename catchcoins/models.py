@@ -304,6 +304,7 @@ PASS_ITEMS = [
     ("odyssey_charm", "Odyssey Charm"),
     ("charm_slot", "Extra Charm Slot"),
     ("arena_skin", "Arena Skin"),
+    ("income_token", "Income Token"),
 ]
 PASS_FRAMES = [
     ("shiny", "Shiny"),
@@ -977,7 +978,7 @@ class Manager(models.Model):
         "ticking this un-ticks the others. If no manager is the starter, players get a plain built-in one.",
     )
     shards_needed = models.PositiveSmallIntegerField(
-        default=4,
+        default=5,
         validators=[MinValueValidator(1)],
         help_text="How many shards a player collects to unlock him. Ignored for the starter.",
     )
@@ -1075,10 +1076,14 @@ class Bounty(models.Model):
     NORMAL = "normal"
     SHINY = "shiny"
     SPECIAL = "special"
+    LEGACY = "legacy"
+    LEGACY_SHINY = "legshiny"
     KIND_CHOICES = [
         (NORMAL, "Normal (base, legacy or featured copies)"),
         (SHINY, "Shiny copies"),
         (SPECIAL, "Prismatic copies"),
+        (LEGACY, "Legacy club, normal copies (page 3)"),
+        (LEGACY_SHINY, "Legacy club, shiny copies (page 3)"),
     ]
 
     club = models.ForeignKey(Club, related_name="bounties", on_delete=models.CASCADE)
