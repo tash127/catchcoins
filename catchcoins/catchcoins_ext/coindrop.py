@@ -25,7 +25,7 @@ STATE_KEY = "catchcoins_coindrop"  # {"last": epoch seconds of the last drop, "b
 MIN_BET = 500
 MAX_BET = 50000
 CONFIRM_OVER = 2000  # bets above this ask "are you sure?"
-COOLDOWN = 3600  # seconds between drops
+COOLDOWN = 1800  # seconds between drops (30 minutes)
 JACKPOT_ODDS = 50  # 1 in this many drops is a jackpot drop
 ROWS = 6  # peg rows (7 slots)
 
@@ -466,7 +466,7 @@ async def drop_now(interaction: discord.Interaction, user_id: int, bet: int):
         log.exception("Could not draw the coin drop")
         file = None
     embed = result_embed(result, theme)
-    # No buttons under a finished drop: the next one is an hour away.
+    # No buttons under a finished drop: the next one is 30 minutes away.
     if file is not None:
         await interaction.edit_original_response(content=None, embed=embed, attachments=[file], view=None)
     else:
