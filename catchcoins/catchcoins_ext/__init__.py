@@ -645,7 +645,7 @@ SHOP_ITEMS = {
         "name": "Blood Moon Chest",
         "emoji": "🩸",
         "price": 4000,
-        "info": "1 sangue attack you don't own, all 10 equally likely. They only work in /sangue play. Open it from /club inventory",
+        "info": "1 sangue attack you don't own, all of them equally likely. They only work in /sangue play. Open it from /club inventory",
         "derby_cap": True,
         "shop": "derby",
         "group": "ATTACKS",
@@ -1290,9 +1290,13 @@ def clean_title(text: str, limit: int = 24) -> str:
     return " ".join(text.split())[:limit].strip()
 
 
+HINT_SHOWN_WORDS = re.compile(r"\(legacy\)|national\s+teams?", re.IGNORECASE)  # always shown in full in a hint and never counted in the letter maths
+
+
 def hint_letters(name: str) -> int:
-    """How many letters a hint shows: the first and the last, plus one more for every 3 letters in the name."""
-    letters = sum(1 for char in name if char.isalnum())
+    """How many letters a hint shows: the first and the last, plus one more for every 3 letters in the name
+    (the words "(LEGACY)" and "National Team" are shown in full, so they are left out of this)."""
+    letters = sum(1 for char in HINT_SHOWN_WORDS.sub("", name) if char.isalnum())
     return 2 + max(1, letters // 3)
 
 
@@ -1308,7 +1312,10 @@ def club_family_name(club) -> str:
 
 
 def make_hint(name: str) -> str:
-    positions = [index for index, char in enumerate(name) if char.isalnum()]
+    fixed = set()  # the positions of the words that are always shown
+    for found in HINT_SHOWN_WORDS.finditer(name):
+        fixed.update(range(found.start(), found.end()))
+    positions = [index for index, char in enumerate(name) if char.isalnum() and index not in fixed]
     if not positions:
         return name
     revealed = {positions[0], positions[-1]}
@@ -1319,13 +1326,23 @@ def make_hint(name: str) -> str:
             break
         revealed.add(index)
     tokens = []
-    for index, char in enumerate(name):
+    index = 0
+    while index < len(name):
+        char = name[index]
+        if index in fixed:  # a shown word goes in as one piece, its letters not spaced out
+            end = index
+            while end < len(name) and end in fixed:
+                end += 1
+            tokens.append(name[index:end])
+            index = end
+            continue
         if char == " ":
             tokens.append(" ")
         elif char.isalnum():
             tokens.append(char if index in revealed else "_")
         else:
             tokens.append(char)
+        index += 1
     return " ".join(tokens)
 
 
@@ -4885,6 +4902,7 @@ async def fire_quest(user_id: int, ev: dict, interaction: discord.Interaction | 
     """
     popup = None
     found = None
+    level_up = None  # (levels reached, clubs counted) for the private level-up embed
     try:
         async with user_lock(user_id):
             player, _ = await Player.objects.aget_or_create(discord_id=user_id)
@@ -4920,6 +4938,19 @@ async def fire_quest(user_id: int, ev: dict, interaction: discord.Interaction | 
                 if found is not None:
                     changed = True
                     apply_quest_event(state, {"kind": "fragment"})
+            level_coins = 0
+            if ev.get("kind") == "catch":  # Player Levels: every club caught from a spawn or /guess counts
+                before_data = player.extra_data
+                try:
+                    lv = load_sibling("levels")
+                    reached = lv.count_catch(player)
+                    changed = True
+                    if reached:
+                        level_coins = lv.pay(reached)
+                        level_up = (reached, lv.catches_of(player.extra_data))
+                except Exception:
+                    log.exception("Could not count a catch for Player Levels")
+                    player.extra_data = before_data
             player.extra_data = {**(player.extra_data or {}), QSTATS_KEY: stats}  # so the frame checks see the new numbers
             frames = []
             try:
@@ -4932,6 +4963,8 @@ async def fire_quest(user_id: int, ev: dict, interaction: discord.Interaction | 
                 await save_quests(player, state)
             if found is not None and found["coins"] and settings.currency_name:
                 await player.add_money(found["coins"])
+            if level_coins and settings.currency_name:
+                await player.add_money(level_coins)
             finished = [q for index, q in enumerate(state["quests"]) if q["progress"] >= q["target"] and not was_done[index]]
             daily_finished = [q for index, q in enumerate(daily_state["quests"]) if q["progress"] >= q["target"] and not daily_was[index]]
             if interaction is not None and (finished or frames or pass_note or daily_finished):
@@ -4941,6 +4974,11 @@ async def fire_quest(user_id: int, ev: dict, interaction: discord.Interaction | 
                 popup = (dict(player.extra_data or {}), finished, frames, done, len(state["quests"]), bool(stats.get("quest_master")), pass_note, daily_info)
     except Exception:
         log.exception("Could not update quest progress")
+    if level_up is not None:
+        try:
+            await load_sibling("levels").send_levelup(interaction, *level_up)
+        except Exception:
+            log.exception("Could not send the level-up embed")
     if popup is not None:
         await send_popups(interaction, *popup)
     if found is not None:
@@ -5974,6 +6012,7 @@ def fragment_page(logo, album: Album) -> dict:
 
 
 GALLERY_FILTERS = (  # /club gallery show: key, name, emoji
+    ("legendaries", "All Legendaries", "👑"),
     ("shiny", "Shiny", "💎"),
     ("prismatic", "Prismatic", "🌈"),
     ("cosmic", "Cosmic", "🌌"),
@@ -5984,12 +6023,21 @@ GALLERY_FILTERS = (  # /club gallery show: key, name, emoji
     ("secret", "Secret", "🟣"),
 )
 GALLERY_TIER_SLOTS = {"shiny": 0, "prismatic": 1, "cosmic": 2, "eclipse": 3, "supernova": 4, "darkvoid": 5}
+LEGENDARY_TIERS = ("supernova", "eclipse", "darkvoid", "cosmic", "prismatic")  # what the All Legendaries filter puts together, rarest first
+
+
+def legendary_tier_of(album: Album, club_id: int) -> str | None:
+    """The rarest of the legendary versions (prismatic, cosmic, dark void, eclipse, supernova) the player owns of a club."""
+    owned = album.tiers.get(club_id, (0, 0, 0, 0, 0, 0))
+    return next((tier for tier in LEGENDARY_TIERS if owned[GALLERY_TIER_SLOTS[tier]] > 0), None)
 
 
 def gallery_filter_match(album: Album, club: Club, key: str) -> bool:
     """Does the player own this club in the version (or kind) the gallery is filtered by?"""
     if club.id not in album.owned_ids:
         return False
+    if key == "legendaries":
+        return legendary_tier_of(album, club.id) is not None
     if key == "legacy":
         return bool(club.is_legacy)
     if key == "secret":
@@ -6013,9 +6061,9 @@ def build_filtered_gallery(album: Album, key: str):
                 (
                     club,
                     True,
-                    key if key in GALLERY_TIER_SLOTS else album.tier_of(club.id),
+                    legendary_tier_of(album, club.id) if key == "legendaries" else key if key in GALLERY_TIER_SLOTS else album.tier_of(club.id),
                     album.numbers[club.id],
-                    album.tiers.get(club.id, (0, 0, 0, 0, 0, 0))[GALLERY_TIER_SLOTS[key]] if key in GALLERY_TIER_SLOTS else album.counts.get(club.id, 0),  # a version filter counts only that version's copies
+                    sum(album.tiers.get(club.id, (0, 0, 0, 0, 0, 0))[GALLERY_TIER_SLOTS[t]] for t in LEGENDARY_TIERS) if key == "legendaries" else album.tiers.get(club.id, (0, 0, 0, 0, 0, 0))[GALLERY_TIER_SLOTS[key]] if key in GALLERY_TIER_SLOTS else album.counts.get(club.id, 0),  # a version filter counts only that version's copies
                     owned_tiers(*album.tiers.get(club.id, (0, 0, 0, 0, 0, 0))),
                 )
             )
@@ -12609,29 +12657,40 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         view.message = await interaction.followup.send(embed=view.make_embed(), view=view, wait=True)
 
     @app_commands.command(name="gallery")
-    @app_commands.describe(show="Only show one version of your clubs, all together (the whole album if left empty)")
-    @app_commands.choices(show=[app_commands.Choice(name=f"{name} clubs", value=key) for key, name, _emoji in GALLERY_FILTERS])
-    async def gallery(self, interaction: discord.Interaction, show: app_commands.Choice[str] | None = None):
-        """See your clubs as a sticker album."""
+    @app_commands.describe(
+        show="Only show one version of the clubs, all together (the whole album if left empty)",
+        user="Look at someone else's gallery instead of yours (filters work too)",
+    )
+    @app_commands.choices(show=[app_commands.Choice(name=(name if key == "legendaries" else f"{name} clubs"), value=key) for key, name, _emoji in GALLERY_FILTERS])
+    async def gallery(self, interaction: discord.Interaction, show: app_commands.Choice[str] | None = None, user: discord.User | None = None):
+        """See your clubs (or another player's) as a sticker album."""
         await interaction.response.defer()
-        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        target = user or interaction.user
+        if target.bot:
+            await interaction.followup.send("Bots don't collect clubs.", ephemeral=True)
+            return
+        other = target.id != interaction.user.id
+        player, _ = await Player.objects.aget_or_create(discord_id=target.id)  # anyone can look, no friend step and no privacy setting
         album = await load_groups(player)
         if not album.clubs:
             await interaction.followup.send("There are no clubs yet.")
             return
+        owner = f"{target.display_name}'s" if other else "your"
         if show is not None:
             pages, family_pages, count = build_filtered_gallery(album, show.value)
             label = next(item for item in GALLERY_FILTERS if item[0] == show.value)
             if not pages:
-                await interaction.followup.send(f"You don't have any {label[2]} {label[1].lower()} clubs yet.")
+                kind = "legendary" if show.value == "legendaries" else label[1].lower()
+                who = f"{target.display_name} hasn't" if other else "You haven't"
+                await interaction.followup.send(f"{who} got any {label[2]} {kind} clubs yet.")
                 return
             album_title = clean_title((player.extra_data or {}).get(TITLE_KEY, ""))
             if not album_title:
-                name = clean_title(interaction.user.display_name, 18)
+                name = clean_title(target.display_name, 18)
                 album_title = f"{name}'s album" if name else "My album"
             view = GalleryView(
                 interaction.user.id, pages, family_pages, get_theme(player.extra_data), count, count, 0, 0, album.totals, album_title,
-                progress=f"{label[2]} **{count}** {label[1].lower()} club{'s' if count != 1 else ''}, in the order of your album",
+                progress=f"{label[2]} **{count}** {'legendary' if show.value == 'legendaries' else label[1].lower()} club{'s' if count != 1 else ''}, in the order of {owner} album",
             )
             embed, file = await view.render()
             view.message = await interaction.followup.send(embed=embed, file=file, view=view, wait=True)
@@ -12650,7 +12709,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
 
         album_title = clean_title((player.extra_data or {}).get(TITLE_KEY, ""))
         if not album_title:
-            name = clean_title(interaction.user.display_name, 18)
+            name = clean_title(target.display_name, 18)
             album_title = f"{name}'s album" if name else "My album"
 
         view = GalleryView(
@@ -12665,8 +12724,37 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             album.totals,
             album_title,
         )
+        try:
+            view.progress += "\n" + load_sibling("levels").level_line(player.extra_data)
+        except Exception:
+            log.exception("Could not add the level to the gallery")
         embed, file = await view.render()
         view.message = await interaction.followup.send(embed=embed, file=file, view=view, wait=True)
+
+    @app_commands.command(name="level")
+    async def level(self, interaction: discord.Interaction):
+        """See your player level (every 50 clubs you catch is a level) and the next rewards."""
+        try:
+            await load_sibling("levels").show_level(interaction)
+        except Exception:
+            log.exception("Could not show the player level")
+            if not interaction.response.is_done():
+                await interaction.response.send_message("Something went wrong, please try again.", ephemeral=True)
+
+    @app_commands.command(name="wheel")
+    async def wheel(self, interaction: discord.Interaction):
+        """Spin the lucky wheel: one free spin every day (UK midnight)."""
+        try:
+            await load_sibling("wheel").spin(interaction)
+        except Exception:
+            log.exception("Could not spin the wheel")
+            try:
+                if interaction.response.is_done():
+                    await interaction.followup.send("Something went wrong, please try again.", ephemeral=True)
+                else:
+                    await interaction.response.send_message("Something went wrong, please try again.", ephemeral=True)
+            except Exception:
+                pass
 
     @app_commands.command(name="theme")
     @app_commands.describe(style="The look of your gallery and showcase")
@@ -13290,9 +13378,14 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
         if frame not in FRAMES:
             frame = "none"
         image = await asyncio.to_thread(build_showcase, slots, get_theme(player.extra_data), frame)
+        level_text = ""
+        try:
+            level_text = load_sibling("levels").level_line(player.extra_data) + "\n\n"
+        except Exception:
+            log.exception("Could not add the level to the showcase")
         embed = discord.Embed(
             title=f"{interaction.user.display_name}'s favourite clubs",
-            description="\n".join(lines),
+            description=level_text + "\n".join(lines),
         )
         embed.set_image(url="attachment://showcase.png")
         await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(image), filename="showcase.png"))
@@ -16853,7 +16946,7 @@ def trade_problem(code: str, club, tier: str, user_id: int, you: bool) -> str:
 
 
 async def trade_choices(user_id: int, tier: str, current: str):
-    """The clubs a player can give in a trade of this version, the ones with the most copies first."""
+    """The clubs a player can give in a trade of this version, the ones with the most copies of that version first (then A to Z)."""
     if tier not in AUCTION_TIERS:
         return []
     player = await Player.objects.filter(discord_id=user_id).afirst()
@@ -16868,7 +16961,9 @@ async def trade_choices(user_id: int, tier: str, current: str):
         rows = rows.filter(club__name__icontains=current)
     listed = await listed_copies(player)
     choices = []
-    async for row in rows.select_related("club").order_by("-count", "club__name")[:80]:
+    ordered = [row async for row in rows.select_related("club").order_by("club__name")]
+    ordered.sort(key=lambda row: -copies_of(row, tier))  # stable, so the same number of copies stays A to Z
+    for row in ordered:
         if row.count - sum(n for (cid, _t), n in listed.items() if cid == row.club_id) < 2:
             continue  # copies already in an auction don't count
         if copies_of(row, tier) - listed.get((row.club_id, tier), 0) < 1:
@@ -16916,7 +17011,7 @@ async def drop_lost_token(user_id: int, club_id: int, tier: str):
 
 
 async def trade_offerable(user_id: int, tier: str, search: str = "") -> list:
-    """[(ownership row, most copies the player can give of this version right now)], the clubs with the most copies first.
+    """[(ownership row, most copies the player can give of this version right now)], the clubs with the most copies of that version first (then A to Z).
     A player always keeps at least 1 copy of a club (any version), and copies up in a running auction don't count."""
     if tier not in AUCTION_TIERS:
         return []
@@ -16932,7 +17027,9 @@ async def trade_offerable(user_id: int, tier: str, search: str = "") -> list:
         rows = rows.filter(club__name__icontains=search)
     listed = await listed_copies(player)
     out = []
-    async for row in rows.select_related("club").order_by("-count", "club__name"):
+    ordered = [row async for row in rows.select_related("club").order_by("club__name")]
+    ordered.sort(key=lambda row: -copies_of(row, tier))  # stable, so the same number of copies stays A to Z
+    for row in ordered:
         in_auction = sum(n for (cid, _t), n in listed.items() if cid == row.club_id)
         most = min(copies_of(row, tier) - listed.get((row.club_id, tier), 0), row.count - in_auction - 1)
         if most >= 1:
