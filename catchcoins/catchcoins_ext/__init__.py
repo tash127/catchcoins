@@ -32,11 +32,20 @@ from settings.models import settings
 
 CATCH_REWARD = 5  # coins for catching a ball
 
-DAILY_MIN = 25
-DAILY_MAX = 75
+DAILY_MIN = 250  # /earncoins daily pays a random amount between these, plus the streak bonus
+DAILY_MAX = 500
 DAILY_COOLDOWN = timedelta(hours=24)
 STREAK_GRACE = timedelta(hours=48)  # claim within this long to keep your streak
-WEEK_BONUS = 10  # extra bonus added for every 7 days of streak
+STREAK_DAY_BONUS = 2  # extra coins for every day of streak
+WEEK_BONUS = 50  # extra bonus added for every 7 days of streak
+STREAK_BONUS_CAP = 1000  # the streak bonus never goes above this (so a daily claim is at most DAILY_MAX + this)
+
+
+def streak_bonus(streak: int) -> int:
+    """The extra coins of /earncoins daily: 2 for every day of the streak and 50 for every 7 days, at most STREAK_BONUS_CAP."""
+    return min(STREAK_BONUS_CAP, STREAK_DAY_BONUS * streak + WEEK_BONUS * (streak // 7))
+
+
 DAILY_KEY = "catchcoins_last_daily"
 WEEKLY_KEY = "catchcoins_last_weekly"
 WEEKLY_MIN = 1000  # /earncoins weekly pays a random amount between these
@@ -2143,7 +2152,7 @@ def slot_art(tier: str, w: int, h: int, radius: int, logo_box=None, logo_cy=None
     mask = Image.new("L", (w, h), 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
     art.putalpha(mask)
-    if tier in ("eclipse", "supernova"):
+    if tier in ("eclipse", "supernova", "darkvoid"):
         try:
             art = load_sibling("shiny").brighten(art, tier)  # a tiny bit brighter, so it is easier to tell from the plain slots
         except Exception:
@@ -3533,7 +3542,7 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
 
     if page.get("logo") is not None:  # a league logo page: only the fragments you own, side by side
         area_w, area_h = width - 2 * pad, height - header - 2 * pad
-        picture = fragment_canvas(images.get("logo"), page["have"], area_w, area_h, 50)
+        picture = fragment_canvas(images.get("logo"), page["have"], area_w, area_h, 50, page.get("finished_tier"))
         mask = Image.new("L", picture.size, 0)
         ImageDraw.Draw(mask).rounded_rectangle([0, 0, area_w - 1, area_h - 1], radius=22, fill=255)
         canvas.paste(picture, (pad, header + pad), mask)
@@ -3589,7 +3598,7 @@ def build_gallery_page(page, images, theme, album_title: str) -> bytes:
             art = slot_art(tier, sw + 1, sh + 1, 22, (sw - 40, lh - name_room), 36 + (lh - name_room) // 2, True)
             canvas.paste(art, (x, y), art)
             draw.rounded_rectangle(box, radius=22, outline=outline, width=line_width)
-            if tier in ("eclipse", "supernova"):  # a shiny gradient border (amber and gold / violet, cyan and pink) instead of the flat outline
+            if tier in ("eclipse", "supernova", "darkvoid"):  # a shiny gradient border (amber and gold / violet, cyan and pink / blood red) instead of the flat outline
                 try:
                     border, edge = load_sibling("shiny").ring(sw, sh, 22, 6, tier, (position * 0.13) % 1)
                     canvas.paste(border, (x - edge, y - edge), border)
@@ -6008,7 +6017,18 @@ def paginate(groups):
 
 def fragment_page(logo, album: Album) -> dict:
     have = album.fragments.get(logo.id, [])
-    return {"title": logo_title(logo), "owned": len(have), "total": FRAGMENT_COUNT, "entries": [], "logo": logo, "have": have}
+    finished_tier = None
+    if len(set(have)) >= FRAGMENT_COUNT:  # all 16 fragments: the background of the rarest version you own of a club of this league
+        try:
+            tiers = [
+                best_tier(*album.tiers.get(club.id, (0, 0, 0, 0, 0, 0)))
+                for club in album.clubs
+                if club.id in album.owned_ids and club.family_id == logo.family_id
+            ]
+            finished_tier = load_sibling("logobg").rarest(tiers)
+        except Exception:
+            log.exception("Could not pick the background of a finished logo")
+    return {"title": logo_title(logo), "owned": len(have), "total": FRAGMENT_COUNT, "entries": [], "logo": logo, "have": have, "finished_tier": finished_tier}
 
 
 GALLERY_FILTERS = (  # /club gallery show: key, name, emoji
@@ -9527,14 +9547,22 @@ def render_puzzle(data: bytes, order: list[int], count: int, full: bool = False,
     return out.getvalue()
 
 
-def fragment_canvas(data: bytes | None, have, width: int, height: int, pad: int = PUZZLE_PAD) -> Image.Image:
-    """A league logo with only the fragments in `have` showing (no gaps between neighbours). One big ? if there are none."""
+def fragment_canvas(data: bytes | None, have, width: int, height: int, pad: int = PUZZLE_PAD, finished_tier: str | None = None) -> Image.Image:
+    """A league logo with only the fragments in `have` showing (no gaps between neighbours). One big ? if there are none.
+    finished_tier (the gallery passes it): when all the fragments are there, the logo gets a special background: the art of that tier
+    (the rarest version the player owns of a club of the league), or a gold design when it is "" (only normal clubs)."""
     canvas = Image.new("RGB", (width, height), PUZZLE_BG)
     shown = False
     if data is not None and have:
         try:
             logo = fit_logo(data, width - 2 * pad, height - 2 * pad)
             ox, oy = (width - logo.width) // 2, (height - logo.height) // 2
+            if finished_tier is not None and len(set(have)) >= FRAGMENT_COUNT:
+                try:
+                    lb = load_sibling("logobg")
+                    canvas = lb.shade(lb.background(width, height, finished_tier), (ox, oy, ox + logo.width, oy + logo.height)) if finished_tier else lb.background(width, height, "")
+                except Exception:
+                    log.exception("Could not draw the background of a finished logo")
             for index in sorted(have):
                 box = puzzle_box(logo.size, index)
                 piece = logo.crop(box)
@@ -10411,7 +10439,7 @@ class Scudettini(commands.GroupCog, name="earncoins"):
                     streak = previous + 1
                     revived = True
 
-            bonus = streak + WEEK_BONUS * (streak // 7)
+            bonus = streak_bonus(streak)
             reward = random.randint(DAILY_MIN, DAILY_MAX) + bonus
 
             data[DAILY_KEY] = now.isoformat()
@@ -10421,8 +10449,9 @@ class Scudettini(commands.GroupCog, name="earncoins"):
             await player.add_money(reward)
 
         text = (
-            f"You claimed {reward} {settings.currency_name}!\n"
-            f"You are currently on a streak of {streak}! (+{bonus} {settings.currency_name}!)"
+            f"🎁 You claimed your daily reward: **{reward:,}** {settings.currency_name}!\n"
+            f"🔥 Streak: **{streak} day{'s' if streak != 1 else ''}** (+{bonus:,} bonus {settings.currency_name} included)\n"
+            f"Come back <t:{int((now + DAILY_COOLDOWN).timestamp())}:R> for the next one."
         )
         if revived:
             text += (
@@ -12725,7 +12754,7 @@ class ClubGroup(commands.GroupCog, name=CLUB_GROUP):
             album_title,
         )
         try:
-            view.progress += "\n" + load_sibling("levels").level_line(player.extra_data)
+            view.progress += "\n" + load_sibling("levels").level_plain(player.extra_data)
         except Exception:
             log.exception("Could not add the level to the gallery")
         embed, file = await view.render()
