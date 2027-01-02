@@ -1124,6 +1124,9 @@ class BountyListing(models.Model):
     club = models.OneToOneField(Club, related_name="bounty_listing", on_delete=models.CASCADE)
     stock = models.PositiveSmallIntegerField(default=3, help_text="Copies left (shared by everyone). The listing goes when it reaches 0.")
     buyers = models.JSONField(default=list, blank=True, help_text="Discord IDs of the players who bought from this listing (one copy each). The bot fills this in by itself.")
+    announced = models.BooleanField(default=True, help_text="Has the new-listing message been posted in the market channel? The bot fills this in by itself.")
+    message_channel_id = models.BigIntegerField(null=True, blank=True, help_text="The channel of the new-listing message (the bot fills this in by itself).")
+    message_id = models.BigIntegerField(null=True, blank=True, help_text="The new-listing message (the bot fills this in by itself).")
     created = models.DateTimeField(auto_now_add=True)
     updated = models.DateTimeField(auto_now=True)
 
@@ -1133,6 +1136,29 @@ class BountyListing(models.Model):
 
     def __str__(self):
         return f"{self.club} x{self.stock}"
+
+
+class MarketSettings(models.Model):
+    """The Dark Void Market announcements (/sacrifice marketchannel, /sacrifice marketpingrole). There is only one row."""
+
+    channel_id = models.BigIntegerField(
+        null=True,
+        blank=True,
+        help_text="The channel where a message with a Buy button is posted when a club enters the Dark Void Market. Set it in Discord with "
+        "/sacrifice marketchannel (run it with no channel to turn the messages off), or type the channel's ID here.",
+    )
+    ping_role_id = models.BigIntegerField(
+        null=True,
+        blank=True,
+        help_text="A role that is pinged by those messages. Set it in Discord with /sacrifice marketpingrole, or type the role's ID here. Leave blank for no ping.",
+    )
+
+    class Meta:
+        verbose_name = "market settings"
+        verbose_name_plural = "market settings"
+
+    def __str__(self):
+        return "Dark Void Market settings"
 
 
 class BingoCard(models.Model):
