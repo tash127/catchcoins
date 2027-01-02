@@ -12064,8 +12064,8 @@ async def stock_listing(club_id: int):
         listing.buyers = []
         listing.announced = False
         await listing.asave(update_fields=["stock", "buyers", "announced", "updated"])
-    elif listing.stock < MARKET_STOCK:
-        listing.stock = MARKET_STOCK
+    else:  # topped up (or already full): the club was on the altar, so it is announced again when it is back on the market
+        listing.stock = max(listing.stock, MARKET_STOCK)
         listing.announced = False
         await listing.asave(update_fields=["stock", "announced", "updated"])
 
@@ -17609,7 +17609,8 @@ class BountyGroup(commands.GroupCog, name="sacrifice"):
         config = await market.load_settings()
         config.channel_id = channel.id if channel is not None else None
         await config.asave(update_fields=["channel_id"])
-        await BountyListing.objects.filter(announced=False).aupdate(announced=True)  # what is waiting now is not announced afterwards: only new clubs are
+        on_altar = [cid async for cid in Bounty.objects.filter(active=True).values_list("club_id", flat=True)]
+        await BountyListing.objects.filter(announced=False).exclude(club_id__in=on_altar).aupdate(announced=True)  # what is in the market now is not announced afterwards (clubs on the altar still are, when they come back)
         if channel is None:
             await interaction.response.send_message("✅ The Dark Void Market messages are off.", ephemeral=True)
         else:
