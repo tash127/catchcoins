@@ -712,6 +712,8 @@ async def announce_new(bot) -> int:
                 return 0
             await BountyListing.objects.filter(announced=False, stock__lte=0).aupdate(announced=True)  # sold out before it was ever announced: nothing to say
             blocked = {cid async for cid in Bounty.objects.filter(active=True).values_list("club_id", flat=True)}
+            if blocked:  # a listing whose club is on the altar is hidden from the market: it gets a new message the moment it is back
+                await BountyListing.objects.filter(club_id__in=blocked, announced=True).aupdate(announced=False)
             query = BountyListing.objects.select_related("club").filter(announced=False, stock__gt=0, club__enabled=True)
             if blocked:
                 query = query.exclude(club_id__in=blocked)
