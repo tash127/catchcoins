@@ -11895,7 +11895,7 @@ async def load_scout_rows() -> list[tuple[int, int, int, int]]:
 
 HELP_GROUPS = ("earncoins", GUESS_GROUP, CLUB_GROUP, "penalty", "auction", QUESTS_GROUP, "redcard", "derbyclash", "sangue", "season", "bank", "find", "clubtrade", "bingo", "picks", "sacrifice", "events", "transferagent", "champions", "adminclub")  # command groups that belong to the package
 HELP_TOP: tuple = ()  # single commands (none left: the guess modes are all in /guess now) that belong to the package
-HELP_ADMIN = ("club resetprogress", "adminclub itemgive", "adminclub spawnchannel", "auction channel", "auction pingrole", "derbyclash grant", "bank channel", "transferagent channel", "transferagent postnow", "transferagent role", "earncoins admin")  # only shown to admins
+HELP_ADMIN = ("club resetprogress", "adminclub itemgive", "adminclub spawnchannel", "auction channel", "auction pingrole", "sacrifice marketchannel", "sacrifice marketpingrole", "derbyclash grant", "bank channel", "transferagent channel", "transferagent postnow", "transferagent role", "earncoins admin")  # only shown to admins
 HELP_CATEGORIES = (
     ("📚", "Your collection", ("club gallery", "club collection", "club info", "club last", "clubtrade", "club showcase", "club favourite", "club theme", "club frame", "club title", "club leaderboards", "club inventory", "club help")),
     ("🪙", "Economy", ("club shop", "bank", "auction")),
@@ -12004,9 +12004,11 @@ SANGUE_BOUNTY_KINDS = ("normal", "shiny", "special")  # the 10 clubs of page 1 a
 BOUNTY_REFRESH_DAYS = 5  # a bounty nobody has put a copy into for this long is swapped for a new one (its copies go to the market)
 BOUNTY_FINISH_BONUS = 500  # extra coins for the player who gives the copy that fills a bounty
 MARKET_TIERS = ("normal", "shiny", "prismatic")  # sacrificed copies of these versions go on sale in /sacrifice market (as Dark Void copies)
-MARKET_PRICE = 5000  # every Dark Void copy costs the same
+MARKET_PRICE = 5000  # every Dark Void copy costs this, except legacy clubs
+LEGACY_MARKET_PRICE = 7500  # a legacy club in the Dark Void Market costs more
 MARKET_STOCK = 3  # copies on sale per club, shared by everyone (a sacrifice tops it up to 3, never above)
 BOUNTY_LOCK = asyncio.Lock()  # one bounty change at a time
+MARKET_BOT: list = [None]  # the bot, for the Dark Void Market messages (set when the /sacrifice commands load)
 
 
 def bounty_reward_text(kind: str) -> str:
@@ -12018,6 +12020,16 @@ def bounty_reward_text(kind: str) -> str:
 
 
 async def ensure_bounties() -> list:
+    """The running bounties (see _ensure_bounties). Any club that has just left the altar with copies waiting is announced in the market channel."""
+    out = await _ensure_bounties()
+    try:
+        load_sibling("market").schedule_announce(MARKET_BOT[0])
+    except Exception:
+        log.exception("Could not start the market announcements")
+    return out
+
+
+async def _ensure_bounties() -> list:
     """The running bounties, in order (5 normal, then 3 shiny, then 2 prismatic: page 1 and page 2). Finished ones are replaced here, and so are
     bounties that nobody gave a copy to for 5 days."""
     async with BOUNTY_LOCK:
@@ -12046,14 +12058,16 @@ async def stock_listing(club_id: int):
     """A club was sacrificed: its Dark Void listing is created with 3 copies, or topped up to 3 (never above). Copies are shared by everyone."""
     listing = await BountyListing.objects.filter(club_id=club_id).afirst()
     if listing is None:
-        await BountyListing.objects.acreate(club_id=club_id, stock=MARKET_STOCK, buyers=[])
+        await BountyListing.objects.acreate(club_id=club_id, stock=MARKET_STOCK, buyers=[], announced=False)  # announced when the club leaves the altar
     elif listing.stock <= 0:  # it sold out (and was still shown as sold out): a fresh listing, everyone can buy again
         listing.stock = MARKET_STOCK
         listing.buyers = []
-        await listing.asave(update_fields=["stock", "buyers", "updated"])
+        listing.announced = False
+        await listing.asave(update_fields=["stock", "buyers", "announced", "updated"])
     elif listing.stock < MARKET_STOCK:
         listing.stock = MARKET_STOCK
-        await listing.asave(update_fields=["stock", "updated"])
+        listing.announced = False
+        await listing.asave(update_fields=["stock", "announced", "updated"])
 
 
 def bounty_copies(row, kind: str) -> dict:
@@ -15393,6 +15407,10 @@ async def run_auction_tick(bot):
         await create_weekly_auction(bot)
     except Exception:
         log.exception("The weekly bot auction failed")
+    try:
+        await ensure_bounties()  # swaps bounties nobody fed for 5 days and announces the clubs that just entered the Dark Void Market
+    except Exception:
+        log.exception("The bounty check failed")
 
 
 # ---- the market picture
@@ -17560,6 +17578,55 @@ class BountyGroup(commands.GroupCog, name="sacrifice"):
 
     def __init__(self, bot):
         self.bot = bot
+
+    async def cog_load(self):
+        MARKET_BOT[0] = self.bot
+        try:
+            self.bot.add_dynamic_items(load_sibling("market").MarketBuyButton)  # the Buy button under a market announcement
+        except Exception:
+            log.exception("Could not add the market Buy button")
+
+    async def cog_unload(self):
+        try:
+            self.bot.remove_dynamic_items(load_sibling("market").MarketBuyButton)
+        except Exception:
+            pass
+
+    async def market_admin(self, interaction: discord.Interaction) -> bool:
+        allowed = await is_admin(interaction)
+        if not allowed and interaction.guild is not None:
+            allowed = bool(getattr(interaction.user, "guild_permissions", None) and interaction.user.guild_permissions.manage_guild)
+        if not allowed:
+            await interaction.response.send_message("Only admins (Manage Server) can change the market messages.", ephemeral=True)
+        return allowed
+
+    @app_commands.command(name="marketchannel", description="Admins: the channel where a message is posted when a club enters the Dark Void Market")
+    @app_commands.describe(channel="The channel for the messages (leave empty to turn them off)")
+    async def marketchannel(self, interaction: discord.Interaction, channel: discord.TextChannel | None = None):
+        if not await self.market_admin(interaction):
+            return
+        market = load_sibling("market")
+        config = await market.load_settings()
+        config.channel_id = channel.id if channel is not None else None
+        await config.asave(update_fields=["channel_id"])
+        await BountyListing.objects.filter(announced=False).aupdate(announced=True)  # what is waiting now is not announced afterwards: only new clubs are
+        if channel is None:
+            await interaction.response.send_message("✅ The Dark Void Market messages are off.", ephemeral=True)
+        else:
+            await interaction.response.send_message(f"✅ A message with a Buy button will be posted in {channel.mention} whenever a club enters the Dark Void Market.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+    @app_commands.command(name="marketpingrole", description="Admins: the role that is pinged when a club enters the Dark Void Market")
+    @app_commands.describe(role="The role to ping (leave empty to turn the ping off)")
+    async def marketpingrole(self, interaction: discord.Interaction, role: discord.Role | None = None):
+        if not await self.market_admin(interaction):
+            return
+        config = await load_sibling("market").load_settings()
+        config.ping_role_id = role.id if role is not None else None
+        await config.asave(update_fields=["ping_role_id"])
+        if role is None:
+            await interaction.response.send_message("✅ The market messages won't ping anyone.", ephemeral=True)
+        else:
+            await interaction.response.send_message(f"✅ {role.mention} will be pinged when a club enters the Dark Void Market.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(name="graveyard", description="See every club you have sacrificed, like your gallery")
     async def graveyard(self, interaction: discord.Interaction):
